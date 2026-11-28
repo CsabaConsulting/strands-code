@@ -61,7 +61,7 @@ from strands_code_cli.policy.diff_gate import (
 from strands_code_cli.policy.monty import MontyPythonInterpreter
 from strands_code_cli.policy.policy_gate import build_interventions
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
-from strands_code_cli.sandbox.box import box_app
+from strands_code_cli.sandbox.cli import box_app
 from strands_code_cli.session.session_index import (
     SessionIndex,
     resolve_session_prefix,

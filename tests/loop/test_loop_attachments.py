@@ -9,7 +9,7 @@ from prompt_toolkit.document import Document
 
 from strands_code_cli.dispatch.core import dispatch
 from strands_code_cli.loop.core import run_loop
-from strands_code_cli.routing.core import RoutingState
+from strands_code_cli.routing.strategy import RoutingState
 from strands_code_cli.session.session_index import SessionIndex
 from strands_code_cli.ui.completer import (
     AtFileCompleter,

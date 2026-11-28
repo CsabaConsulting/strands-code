@@ -18,7 +18,6 @@ import math
 import os
 import socket
 import time
-import unicodedata
 import urllib.error
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -40,6 +39,8 @@ from strands.types.exceptions import (
     ModelThrottledException,
     StructuredOutputException,
 )
+
+from strands_code_cli.platform_io import has_unsafe_chars, reject_json_constant
 
 logger = logging.getLogger(__name__)
 
@@ -80,17 +81,9 @@ class EngineResult:
     uncertain: bool = False
 
 
-def _is_control_or_format_char(ch: str) -> bool:
-    return ord(ch) < 0x20 or ord(ch) == 0x7F or unicodedata.category(ch) in ("Cc", "Cf")
-
-
-def _has_unsafe_chars(value: str) -> bool:
-    return any(ch.isspace() or _is_control_or_format_char(ch) for ch in value)
-
-
 def valid_model_id(value: object) -> bool:
     """True when a model id is a non-empty string without whitespace/controls."""
-    return isinstance(value, str) and bool(value) and not _has_unsafe_chars(value)
+    return isinstance(value, str) and bool(value) and not has_unsafe_chars(value)
 
 
 def read_env_api_key(name: str) -> str | None:
@@ -99,20 +92,18 @@ def read_env_api_key(name: str) -> str | None:
     if not raw:
         return None
     cleaned = raw.strip()
-    if not cleaned or any(_is_control_or_format_char(ch) for ch in cleaned):
+    if not cleaned or has_unsafe_chars(cleaned, allow_whitespace=True):
         return None
     return cleaned
-
-
-def _reject_json_constant(value: str) -> Any:
-    raise ValueError(f"invalid JSON constant: {value}")
 
 
 def _sanitize_uncertain_reason(reason: str | None) -> str:
     """Strip control characters and bound length on untrusted Uncertain.reason."""
     if not isinstance(reason, str):
         return "uncertain"
-    cleaned = "".join(ch for ch in reason if not _is_control_or_format_char(ch))
+    cleaned = "".join(
+        ch for ch in reason if not has_unsafe_chars(ch, allow_whitespace=True)
+    )
     cleaned = " ".join(cleaned.split())
     if not cleaned:
         return "uncertain"
@@ -121,7 +112,7 @@ def _sanitize_uncertain_reason(reason: str | None) -> str:
 
 def valid_base_url(value: str) -> bool:
     """True for http(s) URLs with host and no credentials, query, or fragment."""
-    if not isinstance(value, str) or not value or _has_unsafe_chars(value):
+    if not isinstance(value, str) or not value or has_unsafe_chars(value):
         return False
     try:
         parts = urlsplit(value)
@@ -163,7 +154,7 @@ def preflight_get(url: str, headers: dict[str, str]) -> dict[str, Any] | None:
             response = client.get(url, headers=headers)
         if not response.is_success:
             return None
-        data = json.loads(response.text, parse_constant=_reject_json_constant)
+        data = json.loads(response.text, parse_constant=reject_json_constant)
     except Exception:  # noqa: BLE001 — every preflight failure reads unready
         return None
     return data if isinstance(data, dict) else None
@@ -284,29 +275,41 @@ def _structured_error_class(exc: StructuredOutputException) -> str:
     return "invalid table"
 
 
-def failure_reason(exc: BaseException) -> str:
-    """Short failure class for one transport exception (never leaks secrets)."""
-    if isinstance(exc, (ModelThrottledException, ContextWindowOverflowException)):
+def _http_status_reason(exc: BaseException) -> str | None:
+    if isinstance(exc, ContextWindowOverflowException):
         cause = exc.__cause__
         if isinstance(cause, httpx.HTTPStatusError):
             return f"HTTP {cause.response.status_code}"
-        if isinstance(exc, ContextWindowOverflowException):
-            return "HTTP 413"
+        return "HTTP 413"
+    if isinstance(exc, ModelThrottledException):
+        cause = exc.__cause__
+        if isinstance(cause, httpx.HTTPStatusError):
+            return f"HTTP {cause.response.status_code}"
         return "HTTP 429"
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     if isinstance(exc, urllib.error.HTTPError):
         return f"HTTP {exc.code}"
+    return None
+
+
+def _network_reason(exc: BaseException) -> str | None:
     if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
         return "timeout"
-    if isinstance(exc, httpx.ConnectError):
-        return "refused" if _is_refused(exc) else "unreachable"
     if isinstance(exc, urllib.error.URLError):
         if isinstance(exc.reason, TimeoutError):
             return "timeout"
         return "refused" if _is_refused(exc) else "unreachable"
-    if isinstance(exc, (ConnectionError, OSError)):
+    if isinstance(exc, (httpx.ConnectError, ConnectionError, OSError)):
         return "refused" if _is_refused(exc) else "unreachable"
+    return None
+
+
+def failure_reason(exc: BaseException) -> str:
+    """Short failure class for one transport exception (never leaks secrets)."""
+    reason = _http_status_reason(exc) or _network_reason(exc)
+    if reason is not None:
+        return reason
     if isinstance(exc, StructuredOutputException):
         return _structured_error_class(exc)
     if isinstance(exc, ValueError):
@@ -416,16 +419,9 @@ def build_sdk_questions_and_criteria(
     return sdk_questions, criteria_by_q
 
 
-def build_folded_state_and_questions(
-    state: dict[str, Any],
-    raw_questions: dict[str, Any],
-    *,
-    model_id: str | None = None,
-    uncertainty: bool = False,
-    max_bytes: int = DECISION_BODY_MAX_BYTES,
-    strict: bool = False,
-) -> tuple[str, dict[str, Question], bool]:
-    """Fold ``{ask, directives, side}`` + criteria into SDK ``(state_str, questions)``."""
+def _fold_sdk_and_wire_questions(
+    raw_questions: dict[str, Any], *, uncertainty: bool
+) -> tuple[dict[str, Question], dict[str, Any]]:
     questions: dict[str, Question] = {}
     wire_questions: dict[str, Any] = {}
     for q_id, raw_q in raw_questions.items():
@@ -444,21 +440,36 @@ def build_folded_state_and_questions(
             "instructions": folded,
             "criteria": {choice: None for choice in choices},
         }
+    return questions, wire_questions
 
+
+def _envelope_wire_size(cand_envelope: dict[str, Any]) -> int:
+    compact = json.dumps(
+        cand_envelope, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    default = json.dumps(cand_envelope).encode("utf-8")
+    return max(len(compact), len(default))
+
+
+def build_folded_state_and_questions(
+    state: dict[str, Any],
+    raw_questions: dict[str, Any],
+    *,
+    model_id: str | None = None,
+    uncertainty: bool = False,
+    max_bytes: int = DECISION_BODY_MAX_BYTES,
+    strict: bool = False,
+) -> tuple[str, dict[str, Question], bool]:
+    """Fold ``{ask, directives, side}`` + criteria into SDK ``(state_str, questions)``."""
+    questions, wire_questions = _fold_sdk_and_wire_questions(
+        raw_questions, uncertainty=uncertainty
+    )
     compact_state = dict(state)
     state_str = json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
     envelope: dict[str, Any] = {"state": state_str, "questions": wire_questions}
     if model_id is not None:
         envelope["model"] = model_id
-
-    def _envelope_size(cand_envelope: dict[str, Any]) -> int:
-        compact = json.dumps(
-            cand_envelope, ensure_ascii=False, separators=(",", ":")
-        ).encode("utf-8")
-        default = json.dumps(cand_envelope).encode("utf-8")
-        return max(len(compact), len(default))
-
-    if _envelope_size(envelope) <= max_bytes:
+    if _envelope_wire_size(envelope) <= max_bytes:
         return state_str, questions, False
 
     ask = compact_state.get("ask")
@@ -471,11 +482,12 @@ def build_folded_state_and_questions(
         cand_state = json.dumps(
             {**compact_state, "ask": cand}, ensure_ascii=False, separators=(",", ":")
         )
-        return _envelope_size({**envelope, "state": cand_state})
+        return _envelope_wire_size({**envelope, "state": cand_state})
 
     fitted_ask = _truncate_ask_binary(ask, _measure, max_bytes)
-    compact_state = {**compact_state, "ask": fitted_ask}
-    state_str = json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
+    state_str = json.dumps(
+        {**compact_state, "ask": fitted_ask}, ensure_ascii=False, separators=(",", ":")
+    )
     if strict and _measure(fitted_ask) > max_bytes:
         raise ValueError("Decision payload exceeds size limit")
     return state_str, questions, True
@@ -529,6 +541,21 @@ def _parse_probabilities_table(raw_probs: Any, q_id: str) -> dict[str, float]:
     return probs
 
 
+def _assert_allowed_choice_keys(
+    choice: str,
+    probs: dict[str, float],
+    choices: list[str] | str,
+    q_id: str,
+    allow_unlisted_choices: bool,
+) -> None:
+    if allow_unlisted_choices or not isinstance(choices, list):
+        return
+    if choice not in choices or any(key not in choices for key in probs):
+        raise StructuredOutputException(
+            f"invalid table: choice {choice!r} outside allowed set for id=<{q_id}>"
+        )
+
+
 def _parse_custom_choice_answer(
     raw_answer: Any,
     choices: list[str] | str,
@@ -546,17 +573,42 @@ def _parse_custom_choice_answer(
         raise StructuredOutputException(
             f"invalid table: choice for question id=<{q_id}> missing from table"
         )
-    if (
-        not allow_unlisted_choices
-        and isinstance(choices, list)
-        and (choice not in choices or any(k not in choices for k in probs))
-    ):
-        raise StructuredOutputException(
-            f"invalid table: choice {choice!r} outside allowed set for id=<{q_id}>"
-        )
+    _assert_allowed_choice_keys(choice, probs, choices, q_id, allow_unlisted_choices)
     conf = raw_answer.get("confidence")
     conf_val = float(conf) if _is_unit_probability(conf) else probs[choice]
     return choice, probs, conf_val
+
+
+def _raise_if_failed_system_one_response(
+    response: httpx.Response, provider_name: str
+) -> None:
+    if response.is_success:
+        return
+    status = response.status_code
+    http_err = httpx.HTTPStatusError(
+        f"{provider_name} decision request failed with HTTP {status}",
+        request=response.request,
+        response=response,
+    )
+    if status == 413:
+        raise ContextWindowOverflowException(str(http_err)) from http_err
+    if status in _THROTTLE_STATUS:
+        raise ModelThrottledException(str(http_err)) from http_err
+    raise http_err
+
+
+def _extract_system_one_usage(
+    payload: dict[str, Any],
+) -> tuple[Usage | None, float | None]:
+    raw_usage = payload.get("usage")
+    if not isinstance(raw_usage, dict):
+        return None, None
+    in_tok = _count(raw_usage.get("input_tokens"))
+    out_tok = _count(raw_usage.get("output_tokens"))
+    usage_obj = Usage(
+        inputTokens=in_tok, outputTokens=out_tok, totalTokens=in_tok + out_tok
+    )
+    return usage_obj, _cost(raw_usage.get("cost"))
 
 
 def _parse_system_one_payload(
@@ -573,20 +625,9 @@ def _parse_system_one_payload(
     float | None,
     str | None,
 ]:
-    if not response.is_success:
-        status = response.status_code
-        http_err = httpx.HTTPStatusError(
-            f"{provider_name} decision request failed with HTTP {status}",
-            request=response.request,
-            response=response,
-        )
-        if status == 413:
-            raise ContextWindowOverflowException(str(http_err)) from http_err
-        if status in _THROTTLE_STATUS:
-            raise ModelThrottledException(str(http_err)) from http_err
-        raise http_err
+    _raise_if_failed_system_one_response(response, provider_name)
     try:
-        payload = json.loads(response.text, parse_constant=_reject_json_constant)
+        payload = json.loads(response.text, parse_constant=reject_json_constant)
     except ValueError as exc:
         raise StructuredOutputException("invalid body: non-JSON response") from exc
     if not isinstance(payload, dict):
@@ -613,16 +654,7 @@ def _parse_system_one_payload(
         probabilities[q_id] = probs
         confidence[q_id] = conf
 
-    raw_usage = payload.get("usage")
-    usage_obj: Usage | None = None
-    reported_cost: float | None = None
-    if isinstance(raw_usage, dict):
-        in_tok = _count(raw_usage.get("input_tokens"))
-        out_tok = _count(raw_usage.get("output_tokens"))
-        usage_obj = Usage(
-            inputTokens=in_tok, outputTokens=out_tok, totalTokens=in_tok + out_tok
-        )
-        reported_cost = _cost(raw_usage.get("cost"))
+    usage_obj, reported_cost = _extract_system_one_usage(payload)
     raw_model = payload.get("model")
     reported_model = raw_model if isinstance(raw_model, str) else None
     return answers, probabilities, confidence, usage_obj, reported_cost, reported_model
@@ -756,6 +788,35 @@ class OllamaDecisionModel(_SystemOneCustomDecisionModel):
         )
 
 
+def _first_uncertain_reason(result: DecisionResult) -> str | None:
+    for answer in result.answers.values():
+        if isinstance(answer, Uncertain):
+            return _sanitize_uncertain_reason(answer.reason)
+    return None
+
+
+def _convert_decision_answer(
+    q_id: str,
+    val: Any,
+    probs_map: dict[str, dict[str, float]],
+    conf_map: dict[str, float],
+    *,
+    llm_mode: bool,
+) -> dict[str, Any]:
+    if llm_mode:
+        return {"type": "llm_choice", "choice": val}
+    q_probs = probs_map.get(q_id) or {}
+    q_conf = conf_map.get(q_id)
+    entry: dict[str, Any] = {
+        "type": "choice",
+        "choice": val,
+        "probabilities": dict(q_probs),
+    }
+    if q_conf is not None:
+        entry["confidence"] = q_conf
+    return entry
+
+
 def decision_result_to_engine_result(
     result: DecisionResult,
     *,
@@ -774,18 +835,18 @@ def decision_result_to_engine_result(
         if reported_model is not None or llm_mode
         else result.metadata.model_id
     )
-    for q_id, answer in result.answers.items():
-        if isinstance(answer, Uncertain):
-            return EngineResult(
-                answers=None,
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                cost=cost,
-                model=model_name,
-                error=_sanitize_uncertain_reason(answer.reason),
-                truncated=truncated,
-                uncertain=True,
-            )
+    uncertain_reason = _first_uncertain_reason(result)
+    if uncertain_reason is not None:
+        return EngineResult(
+            answers=None,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost=cost,
+            model=model_name,
+            error=uncertain_reason,
+            truncated=truncated,
+            uncertain=True,
+        )
 
     probs_map = result.metadata.probabilities or {}
     conf_map = result.metadata.confidence or {}
@@ -801,20 +862,9 @@ def decision_result_to_engine_result(
                 error="invalid body",
                 truncated=truncated,
             )
-        val = result.answers[q_id]
-        if llm_mode:
-            answers[q_id] = {"type": "llm_choice", "choice": val}
-        else:
-            q_probs = probs_map.get(q_id) or {}
-            q_conf = conf_map.get(q_id)
-            entry: dict[str, Any] = {
-                "type": "choice",
-                "choice": val,
-                "probabilities": dict(q_probs),
-            }
-            if q_conf is not None:
-                entry["confidence"] = q_conf
-            answers[q_id] = entry
+        answers[q_id] = _convert_decision_answer(
+            q_id, result.answers[q_id], probs_map, conf_map, llm_mode=llm_mode
+        )
     return EngineResult(
         answers=answers,
         input_tokens=in_tok,

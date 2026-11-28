@@ -2598,6 +2598,7 @@ class TestConfigureStreamingForModel:
 
         import strands_code_cli.loop.core as loop_mod
         import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
         from strands_code_cli.session.session_index import SessionIndex
 
         update_calls = []
@@ -2610,7 +2611,7 @@ class TestConfigureStreamingForModel:
                 update_calls.append(kwargs)
 
         monkeypatch.setattr(
-            routing_mod,
+            routing_strategy_mod,
             "load_strategy",
             lambda: SimpleNamespace(
                 candidates=["us.meta.llama4-scout-17b-instruct-v1:0"], quiet=True
@@ -3137,11 +3138,12 @@ class TestGeminiCrossProviderSafety:
         # 3. Wired in loop/core.py _route_side_spawn
         import strands_code_cli.loop.core as loop_mod
         import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
 
         routed_gem = _FakeGemini({"thinking_config": {"thinking_level": "low"}})
         routed_gem.config["model_id"] = "gemini-2.5-pro"
         monkeypatch.setattr(
-            routing_mod,
+            routing_strategy_mod,
             "load_strategy",
             lambda: SimpleNamespace(candidates=["google/gemini-2.5-pro"], quiet=True),
         )
@@ -3468,9 +3470,10 @@ class TestConfigureBaseUrlAndResolveHarness:
 
         import strands_code_cli.loop.core as loop_mod
         import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
 
         monkeypatch.setattr(
-            routing_mod,
+            routing_strategy_mod,
             "load_strategy",
             lambda: SimpleNamespace(
                 candidates=["openai/gpt-6.1-terra", "anthropic/claude-haiku-5-5"],

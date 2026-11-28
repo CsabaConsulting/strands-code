@@ -12,24 +12,28 @@ import pytest
 
 from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.platform_io import is_in_strands_box
-from strands_code_cli.routing.core import (
+from strands_code_cli.routing.strategy import (
     RoutingCandidate,
     RoutingEngine,
     RoutingStrategy,
 )
 from strands_code_cli.sandbox.box import (
+    init_box_config,
+    launch_box_run,
+)
+from strands_code_cli.sandbox.doctor import (
+    discover_box_binaries,
+    format_doctor_report,
+    run_box_doctor,
+)
+from strands_code_cli.sandbox.providers import (
     CORE_PROVIDERS,
     OPTIONAL_PROFILES,
     default_box_config_dir,
     default_box_data_dir,
     detect_active_providers,
-    discover_box_binaries,
-    format_doctor_report,
-    init_box_config,
-    launch_box_run,
     repo_config_id,
     resolve_runtime_paths,
-    run_box_doctor,
 )
 
 
@@ -978,7 +982,7 @@ class TestSandboxSecurityAndDiagnostics:
         assert 'context.input.path like "*/.local/share/strands-box/*"' in dw
 
     def test_render_agent_env_filters_unsafe_xdg_paths(self, tmp_path):
-        from strands_code_cli.sandbox.box import _render_agent_env
+        from strands_code_cli.sandbox.render import _render_agent_env
 
         repo = tmp_path / "repo"
         repo.mkdir()
@@ -1009,25 +1013,28 @@ class TestBoxNyquistEdgeBranches:
     def test_shebang_atomic_write_and_dir_helper_edge_branches(
         self, tmp_path, monkeypatch
     ):
-        from strands_code_cli.sandbox import box as sandbox_box
+        from strands_code_cli import platform_io
+        from strands_code_cli.sandbox import providers as sandbox_providers
 
-        assert sandbox_box._shebang_interpreter(tmp_path / "missing") is None
-        assert sandbox_box._shebang_interpreter(tmp_path) is None
+        assert sandbox_providers._shebang_interpreter(tmp_path / "missing") is None
+        assert sandbox_providers._shebang_interpreter(tmp_path) is None
 
         empty_shebang = tmp_path / "empty_shebang.sh"
         empty_shebang.write_text("#!   \nexit 0\n", encoding="utf-8")
-        assert sandbox_box._shebang_interpreter(empty_shebang) is None
+        assert sandbox_providers._shebang_interpreter(empty_shebang) is None
 
-        assert sandbox_box._valid_nonroot_dir(None) is None
+        assert sandbox_providers._valid_nonroot_dir(None) is None
         repo_no_venv = tmp_path / "repo_no_venv"
         repo_no_venv.mkdir()
         assert (
-            sandbox_box._resolve_venv_dir(repo_no_venv, Path("/opt/custom/python3"))
+            sandbox_providers._resolve_venv_dir(
+                repo_no_venv, Path("/opt/custom/python3")
+            )
             is None
         )
 
-        monkeypatch.setattr(sandbox_box, "_valid_nonroot_dir", lambda _cand: None)
-        assert sandbox_box._system_arch_lib_dir() is None
+        monkeypatch.setattr(sandbox_providers, "_valid_nonroot_dir", lambda _cand: None)
+        assert sandbox_providers._system_arch_lib_dir() is None
 
         out_dir = tmp_path / "atomic_fail"
         out_dir.mkdir()
@@ -1037,20 +1044,28 @@ class TestBoxNyquistEdgeBranches:
 
         monkeypatch.setattr(os, "replace", _fail_replace)
         with pytest.raises(OSError, match="disk full"):
-            sandbox_box._atomic_write_text(out_dir / "box.toml", "x = 1\n")
+            platform_io.atomic_write_text(
+                out_dir / "box.toml",
+                "x = 1\n",
+                mode=0o600,
+                dir_mode=0o700,
+                refuse_ancestors=2,
+                label="box.toml",
+            )
         assert list(out_dir.iterdir()) == []
 
     def test_provider_detection_fallbacks_and_alias_egress_keys(
         self, tmp_path, monkeypatch
     ):
         from strands_code_cli.sandbox import box as sandbox_box
+        from strands_code_cli.sandbox import providers as sandbox_providers
 
         assert (
-            sandbox_box._provider_from_model_id("us.anthropic.claude-sonnet-4-6")
+            sandbox_providers._provider_from_model_id("us.anthropic.claude-sonnet-4-6")
             == "bedrock"
         )
         assert (
-            sandbox_box._provider_from_model_id(
+            sandbox_providers._provider_from_model_id(
                 "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude"
             )
             == "bedrock"
@@ -1065,13 +1080,13 @@ class TestBoxNyquistEdgeBranches:
             repo, config=ProviderConfig(), routing_strategy=or_strat, env={}
         )
 
-        assert sandbox_box._normalize_requested_providers(
+        assert sandbox_providers._normalize_requested_providers(
             ["google,,anthropic,"],
             allow_decisions_api=False,
             allow_github_skills=False,
         ) == ["google", "anthropic"]
 
-        google_spec = sandbox_box._egress_specs_for_providers(
+        google_spec = sandbox_providers._egress_specs_for_providers(
             ["google"],
             aws_region="us-west-2",
             aws_profile=None,
@@ -1079,7 +1094,7 @@ class TestBoxNyquistEdgeBranches:
         )[0]
         assert google_spec.secret_ref == "env://GEMINI_API_KEY"
 
-        meta_spec = sandbox_box._egress_specs_for_providers(
+        meta_spec = sandbox_providers._egress_specs_for_providers(
             ["meta"],
             aws_region="us-west-2",
             aws_profile=None,
@@ -1108,7 +1123,7 @@ class TestBoxNyquistEdgeBranches:
             env={},
         ) == ["bedrock"]
 
-        monkeypatch.setattr(sandbox_box, "load_strategy", _raise_val)
+        monkeypatch.setattr(sandbox_providers, "load_strategy", _raise_val)
         assert detect_active_providers(repo, config=ProviderConfig(), env={}) == [
             "bedrock"
         ]
@@ -1248,15 +1263,18 @@ class TestBoxNyquistEdgeBranches:
         self, tmp_path, monkeypatch
     ):
         from strands_code_cli.sandbox import box as sandbox_box
+        from strands_code_cli.sandbox import doctor as sandbox_doctor
+        from strands_code_cli.sandbox import providers as sandbox_providers
+        from strands_code_cli.sandbox import render as sandbox_render
 
         # Non-BMP TOML serialization succeeds while surrogates fail closed.
-        rendered = sandbox_box._toml_str("/tmp/🚀-repo")
+        rendered = sandbox_render._toml_str("/tmp/🚀-repo")
         assert tomllib.loads(f"v = {rendered}")["v"] == "/tmp/🚀-repo"
         with pytest.raises(ValueError, match="surrogate"):
-            sandbox_box._toml_str("/tmp/\ud800bad")
+            sandbox_render._toml_str("/tmp/\ud800bad")
 
         # LITELLM_API_KEY activates openrouter egress profile.
-        assert "openrouter" in sandbox_box._providers_from_env(
+        assert "openrouter" in sandbox_providers._providers_from_env(
             {"LITELLM_API_KEY": "sk-lt"}
         )
 
@@ -1264,7 +1282,7 @@ class TestBoxNyquistEdgeBranches:
         repo = tmp_path / "repo"
         repo.mkdir()
         rt = resolve_runtime_paths(repo, home=tmp_path)
-        env_default = sandbox_box._render_agent_env(
+        env_default = sandbox_render._render_agent_env(
             runtime=rt,
             providers=["anthropic"],
             aws_region="us-west-2",
@@ -1276,7 +1294,7 @@ class TestBoxNyquistEdgeBranches:
         # AppArmor sysctl OSError fails closed.
         bad_sysctl = tmp_path / "sysctl_dir"
         bad_sysctl.mkdir()
-        chk = sandbox_box._check_apparmor(bad_sysctl, tmp_path / "missing_prof")
+        chk = sandbox_doctor._check_apparmor(bad_sysctl, tmp_path / "missing_prof")
         assert chk.ok is False
 
         # 3-ancestor symlink in strands-box root & custom policy symlink caught by box doctor & run.
@@ -1290,7 +1308,7 @@ class TestBoxNyquistEdgeBranches:
         cfg_dw = nested / "policy.dw"
         cfg_dw.write_text("", encoding="utf-8")
         cfg_toml.write_text('name = "demo"\n', encoding="utf-8")
-        doc_chk = sandbox_box._check_box_config(cfg_toml, cfg_dw)
+        doc_chk = sandbox_doctor._check_box_config(cfg_toml, cfg_dw)
         assert doc_chk.ok is False and "Symlink" in doc_chk.detail
         with pytest.raises(ValueError, match="Refusing symlink parent"):
             sandbox_box._validate_launch_config(cfg_toml)
@@ -1382,7 +1400,7 @@ def test_host_strands_box_or_dogwood_validates_generated_policy(tmp_path):
     import subprocess
     import tempfile
 
-    from strands_code_cli.sandbox.box import CORE_PROVIDERS
+    from strands_code_cli.sandbox.providers import CORE_PROVIDERS
 
     # Keep fake_home short so the box broker UNIX socket stays within Linux's 108-byte limit.
     with tempfile.TemporaryDirectory(prefix="sbx-") as short_tmp:
@@ -1665,7 +1683,7 @@ class TestMontyBinaryBoxGrant:
 
 
 def test_provider_from_model_id_unwraps_litellm_gemini():
-    from strands_code_cli.sandbox.box import _provider_from_model_id
+    from strands_code_cli.sandbox.providers import _provider_from_model_id
 
     assert _provider_from_model_id("gemini/gemini-2.5-pro") == "google"
     assert _provider_from_model_id("litellm/gemini/gemini-2.5-pro") is None

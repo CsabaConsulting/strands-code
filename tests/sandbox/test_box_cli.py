@@ -7,7 +7,8 @@ from typer.testing import CliRunner
 from strands_code_cli.dispatch.core import _policy_message
 from strands_code_cli.entry import main as entry_main
 from strands_code_cli.sandbox import box as sandbox_box
-from strands_code_cli.sandbox.box import BoxDoctorCheck, BoxDoctorReport
+from strands_code_cli.sandbox import doctor as sandbox_doctor
+from strands_code_cli.sandbox.doctor import BoxDoctorCheck, BoxDoctorReport
 
 
 class TestPolicyStatusBoxIndicator:
@@ -94,7 +95,7 @@ class TestBoxCliSubcommands:
     def test_box_doctor_returns_zero_when_ready(self, monkeypatch):
         self._forbid_preflight(monkeypatch)
         monkeypatch.setattr(
-            sandbox_box,
+            sandbox_doctor,
             "run_box_doctor",
             lambda **_kw: BoxDoctorReport(
                 checks=(BoxDoctorCheck("binary_layout", True, "Found all binaries"),),
@@ -108,7 +109,7 @@ class TestBoxCliSubcommands:
     def test_box_doctor_exits_one_with_remediation_on_failure(self, monkeypatch):
         self._forbid_preflight(monkeypatch)
         monkeypatch.setattr(
-            sandbox_box,
+            sandbox_doctor,
             "run_box_doctor",
             lambda **_kw: BoxDoctorReport(
                 checks=(

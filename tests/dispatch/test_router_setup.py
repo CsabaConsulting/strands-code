@@ -14,28 +14,36 @@ import pytest
 import yaml
 
 import strands_code_cli.routing.core as routing_mod
+import strands_code_cli.routing.strategy as routing_strategy_mod
+import strands_code_cli.routing.validate as routing_validate_mod
 from strands_code_cli.dispatch.core import _SETUP_DONE, dispatch
-from strands_code_cli.routing.core import (
+from strands_code_cli.routing.strategy import (
     NATIVE_JEV_ALIAS,
     NATIVE_JEV_PIN,
-    EngineResult,
     load_strategy,
 )
+from strands_code_cli.routing.transports import EngineResult
 from strands_code_cli.session.session_index import SessionIndex
 
 
 @pytest.fixture(autouse=True)
 def _hermetic_native_env(monkeypatch):
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    monkeypatch.setattr(routing_mod, "local_engine_ready", lambda base, tag: True)
+    monkeypatch.setattr(
+        routing_validate_mod, "local_engine_ready", lambda base, tag: True
+    )
 
 
 def _setup_paths(monkeypatch, tmp_path):
     """Point both strategy defaults at tmp files; return (repo, global)."""
     repo = tmp_path / "repo" / ".agent" / "routing.yaml"
     glob = tmp_path / "home" / "routing.yaml"
-    monkeypatch.setattr(routing_mod, "default_repo_strategy_path", lambda: repo)
-    monkeypatch.setattr(routing_mod, "default_global_strategy_path", lambda: glob)
+    monkeypatch.setattr(
+        routing_strategy_mod, "default_repo_strategy_path", lambda: repo
+    )
+    monkeypatch.setattr(
+        routing_strategy_mod, "default_global_strategy_path", lambda: glob
+    )
     return (repo, glob)
 
 
@@ -166,10 +174,8 @@ class TestSetupOrderProposal:
     def test_decisions_api_and_llm_setup_auto_enables_routing_state(
         self, tmp_path, monkeypatch
     ):
-        from strands_code_cli.routing.core import (
-            DECISIONS_API_DEFAULT_MODEL,
-            RoutingState,
-        )
+        from strands_code_cli.routing.strategy import RoutingState
+        from strands_code_cli.routing.transports import DECISIONS_API_DEFAULT_MODEL
 
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
@@ -215,7 +221,9 @@ class TestSetupOrderProposal:
     def test_daemon_unready_prints_skip_note(self, tmp_path, monkeypatch, capsys):
         _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: False)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: False
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(monkeypatch, ["repo", "good/cheap", "decide/cheap"])
         _scripted_input(monkeypatch, ["", "", "", "d", ""])

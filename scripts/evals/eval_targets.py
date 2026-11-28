@@ -31,7 +31,8 @@ from strands_code_cli.memory.skills import SkillIndex
 from strands_code_cli.platform_io import refuse_symlink
 from strands_code_cli.policy.codeact import CodeactStint
 from strands_code_cli.policy.policy_gate import PLAN_MUTATING_TOOLS, PolicyGateHandler
-from strands_code_cli.routing.core import RoutingEngine, RoutingStrategy, decide
+from strands_code_cli.routing.core import decide
+from strands_code_cli.routing.strategy import RoutingEngine, RoutingStrategy
 from strands_code_cli.session.session_index import SessionIndex
 
 _CWD_LOCK = threading.Lock()

@@ -21,6 +21,9 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 
 import strands_code_cli.routing.core as routing_mod
+import strands_code_cli.routing.questions as routing_questions_mod
+import strands_code_cli.routing.strategy as routing_strategy_mod
+import strands_code_cli.routing.transports as routing_transports_mod
 from strands_code_cli.cost.cost_context import (
     AUTO_COMPACT_PCT,
     MODEL_PRICING,
@@ -375,7 +378,7 @@ def _route_side_spawn(
     kwargs: dict,
     live_model: Any,
     current_model: str,
-    routing: routing_mod.RoutingState | None,
+    routing: routing_strategy_mod.RoutingState | None,
     routing_events: list | None,
 ) -> None:
     """One spawn-time side decision mutating the replayed kwargs (D-04).
@@ -395,7 +398,7 @@ def _route_side_spawn(
     if routing is not None and not routing.is_on():
         return
     try:
-        strategy = routing_mod.load_strategy()
+        strategy = routing_strategy_mod.load_strategy()
     except ValueError:
         return
     if strategy is None or not strategy.candidates:
@@ -527,13 +530,13 @@ def _route_side_spawn(
     if not strategy.quiet:
         print_plain(
             console,
-            routing_mod.format_routed_line(
+            routing_questions_mod.format_routed_line(
                 model=pick.model,
                 effort=pick.effort,
                 model_confidence=pick.model_confidence,
                 effort_confidence=pick.effort_confidence,
                 tie_break=pick.tie_break,
-                truncated=routing_mod.TRUNCATION_MARKER in detail,
+                truncated=routing_transports_mod.TRUNCATION_MARKER in detail,
                 prev_model=current_model,
                 ask=question,
                 side=True,
@@ -545,7 +548,7 @@ def _route_side_spawn(
 def _btw_context_for(
     agent: Any,
     *,
-    routing: routing_mod.RoutingState | None = None,
+    routing: routing_strategy_mod.RoutingState | None = None,
     routing_events: list | None = None,
 ) -> BtwContext:
     """Session side-channel state closing over the parent factory kwargs.
@@ -1186,7 +1189,7 @@ def apply_model_action(
 def _record_routing_event(
     routing_events: list | None,
     *,
-    strategy: routing_mod.RoutingStrategy,
+    strategy: routing_strategy_mod.RoutingStrategy,
     side: bool,
     model: str,
     effort: str,
@@ -1225,31 +1228,35 @@ def _record_routing_event(
             "output_tokens": usage[1],
             "decision_cost": usage[2],
             "held": held,
-            "decision_model": routing_mod.decision_model_for(strategy, decision_engine),
+            "decision_model": routing_strategy_mod.decision_model_for(
+                strategy, decision_engine
+            ),
         }
     )
 
 
-def _emit_chain_skip_notes(strategy: routing_mod.RoutingStrategy) -> None:
+def _emit_chain_skip_notes(strategy: routing_strategy_mod.RoutingStrategy) -> None:
     """Print each listed-but-keyless engine note once per session (D-03).
 
     The ``skip_notes`` knob alone governs: notes print even under
     ``quiet``. Already-emitted notes stay silent.
     """
     if strategy.engine.skip_notes:
-        for note in routing_mod.chain_skip_notes(strategy):
+        for note in routing_strategy_mod.chain_skip_notes(strategy):
             if note not in _emitted_chain_skip_notes:
                 _emitted_chain_skip_notes.add(note)
                 print_plain(console, note)
 
 
 def _decide_routed_pick(
-    strategy: routing_mod.RoutingStrategy,
+    strategy: routing_strategy_mod.RoutingStrategy,
     current_model: str,
     ask_text: str,
-    routing: routing_mod.RoutingState | None,
+    routing: routing_strategy_mod.RoutingState | None,
     routing_events: list | None,
-) -> tuple[routing_mod.RoutingPick | None, str, tuple[int, int, float | None], str]:
+) -> tuple[
+    routing_strategy_mod.RoutingPick | None, str, tuple[int, int, float | None], str
+]:
     """Run the routing decision, holding current on any failure (D-08).
 
     A decide exception or a None pick records a held event and prints
@@ -1282,7 +1289,9 @@ def _decide_routed_pick(
         )
         print_plain(
             console,
-            routing_mod.format_hold_line(current=current_model, detail="decide failed"),
+            routing_questions_mod.format_hold_line(
+                current=current_model, detail="decide failed"
+            ),
         )
         return None, "decide", (0, 0, None), "decide failed"
     if pick is None:
@@ -1303,7 +1312,10 @@ def _decide_routed_pick(
             held=True,
         )
         print_plain(
-            console, routing_mod.format_hold_line(current=current_model, detail=detail)
+            console,
+            routing_questions_mod.format_hold_line(
+                current=current_model, detail=detail
+            ),
         )
         return None, engine, usage, detail
     return pick, engine, usage, detail
@@ -1311,8 +1323,8 @@ def _decide_routed_pick(
 
 def _apply_routed_pick(
     agent: Any,
-    pick: routing_mod.RoutingPick,
-    strategy: routing_mod.RoutingStrategy,
+    pick: routing_strategy_mod.RoutingPick,
+    strategy: routing_strategy_mod.RoutingStrategy,
     current_model: str,
     rich: RichHistory | None,
     index: SessionIndex,
@@ -1361,7 +1373,7 @@ def _apply_routed_pick(
         )
         print_plain(
             console,
-            routing_mod.format_hold_line(
+            routing_questions_mod.format_hold_line(
                 current=current_model,
                 detail=f"effort {pick.effort!r} unsupported by {pick.model}",
             ),
@@ -1394,7 +1406,7 @@ def _apply_routed_pick(
         )
         print_plain(
             console,
-            routing_mod.format_hold_line(
+            routing_questions_mod.format_hold_line(
                 current=current_model, detail="resolve failed"
             ),
         )
@@ -1426,14 +1438,16 @@ def _apply_routed_pick(
     )
     print_plain(
         console,
-        routing_mod.format_hold_line(current=current_model, detail="resolve failed"),
+        routing_questions_mod.format_hold_line(
+            current=current_model, detail="resolve failed"
+        ),
     )
     return (current_model, False)
 
 
 def _print_routed_note(
-    strategy: routing_mod.RoutingStrategy,
-    pick: routing_mod.RoutingPick,
+    strategy: routing_strategy_mod.RoutingStrategy,
+    pick: routing_strategy_mod.RoutingPick,
     detail: str,
     prev_model: str,
     ask_text: str,
@@ -1445,13 +1459,13 @@ def _print_routed_note(
     """
     if not strategy.quiet:
         try:
-            routed_line = routing_mod.format_routed_line(
+            routed_line = routing_questions_mod.format_routed_line(
                 model=pick.model,
                 effort=pick.effort,
                 model_confidence=pick.model_confidence,
                 effort_confidence=pick.effort_confidence,
                 tie_break=pick.tie_break,
-                truncated=routing_mod.TRUNCATION_MARKER in detail,
+                truncated=routing_transports_mod.TRUNCATION_MARKER in detail,
                 prev_model=prev_model,
                 ask=ask_text,
             )
@@ -1470,7 +1484,7 @@ def _route_pre_turn(
     index: SessionIndex,
     session_id: str,
     stash_path: Path | None,
-    routing: routing_mod.RoutingState | None = None,
+    routing: routing_strategy_mod.RoutingState | None = None,
     routing_events: list | None = None,
 ) -> str:
     """Pre-turn routing hook: decide, switch, note; returns the model id.
@@ -1498,7 +1512,7 @@ def _route_pre_turn(
     if routing is not None and not routing.is_on():
         return current_model
     try:
-        strategy = routing_mod.load_strategy()
+        strategy = routing_strategy_mod.load_strategy()
     except ValueError as exc:
         logger.warning("Routing disabled for this ask: %s", exc)
         print_plain(console, f"Routing disabled ({exc}).")
@@ -1962,7 +1976,7 @@ def _dispatch_turn_input(
     memory_mode: MemoryModeState,
     curate_queue: CurateQueue,
     init_state: InitState,
-    routing: routing_mod.RoutingState | None,
+    routing: routing_strategy_mod.RoutingState | None,
     routing_events: list | None,
     interface: CodeactState,
     stint: CodeactStint,
@@ -2274,19 +2288,19 @@ def _print_skill_warnings(skills: Any) -> None:
         print_plain(console, warning, style="yellow")
 
 
-def _init_routing_state() -> routing_mod.RoutingState:
+def _init_routing_state() -> routing_strategy_mod.RoutingState:
     """Boot the session routing toggle: on when a strategy configures, else off.
 
     Boot once, decide per ask: each ask re-reads the strategy file
     for pause/quiet/candidates while the paused flag rides the session.
     """
     try:
-        boot_strategy = routing_mod.load_strategy()
+        boot_strategy = routing_strategy_mod.load_strategy()
     except ValueError as exc:
         logger.warning("Routing disabled: %s", exc)
         print_plain(console, f"Routing disabled ({exc}).")
         boot_strategy = None
-    return routing_mod.RoutingState(
+    return routing_strategy_mod.RoutingState(
         initial=(
             "on" if boot_strategy is not None and boot_strategy.candidates else "off"
         )
@@ -2496,15 +2510,15 @@ def _finish_model_switch(
     session_id: str,
     rich: RichHistory,
     stash_path: Path | None,
-    routing: routing_mod.RoutingState | None,
+    routing: routing_strategy_mod.RoutingState | None,
 ) -> None:
     explicit_save(agent)
     index.ensure(session_id)
     index.set_model(session_id, message)
     rich.save(stash_path)
-    if routing_mod.warn_applies(routing):
+    if routing_strategy_mod.warn_applies(routing):
         routing.set("off")
-        print_plain(console, routing_mod.ROUTING_MANUAL_OFF_NOTE)
+        print_plain(console, routing_strategy_mod.ROUTING_MANUAL_OFF_NOTE)
 
 
 def _set_review_read_only(agent: Any, active: bool, enter: bool) -> None:
@@ -2546,7 +2560,7 @@ def _run_routed_attachment_turn(
     session_id: str,
     rich: RichHistory,
     stash_path: Path | None,
-    routing: routing_mod.RoutingState | None,
+    routing: routing_strategy_mod.RoutingState | None,
     routing_events: list,
 ) -> tuple[str, bool]:
     """Run routing, resolve attachments post-routing, invoke agent, and consume follow-ups."""

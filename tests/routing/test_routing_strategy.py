@@ -16,17 +16,20 @@ import pytest
 import yaml
 
 import strands_code_cli.routing.core as routing_mod
+import strands_code_cli.routing.strategy as routing_strategy_mod
+import strands_code_cli.routing.transports as routing_transports_mod
+import strands_code_cli.routing.validate as routing_validate_mod
 from strands_code_cli.dispatch.core import (
     _SETUP_DONE,
     _setup_decision_entries,
     dispatch,
 )
-from strands_code_cli.routing.core import (
+from strands_code_cli.routing.strategy import (
     RoutingCandidate,
     load_strategy,
     save_strategy,
-    validate_strategy,
 )
+from strands_code_cli.routing.validate import validate_strategy
 from strands_code_cli.session.session_index import SessionIndex
 
 
@@ -153,8 +156,11 @@ class TestStrategyLoad:
         path = _write(tmp_path / "routing.yaml", _strategy_yaml())
         strategy = load_strategy(global_path=path, repo_path=tmp_path / "absent.yaml")
         assert strategy is not None
-        assert strategy.tie_margin == routing_mod.DEFAULT_TIE_MARGIN
-        assert strategy.confidence_threshold == routing_mod.DEFAULT_CONFIDENCE_THRESHOLD
+        assert strategy.tie_margin == routing_strategy_mod.DEFAULT_TIE_MARGIN
+        assert (
+            strategy.confidence_threshold
+            == routing_strategy_mod.DEFAULT_CONFIDENCE_THRESHOLD
+        )
 
     def test_knobs_load_explicit_values(self, tmp_path):
         path = _write(
@@ -173,15 +179,17 @@ class TestStrategyLoad:
             tmp_path / "routing.yaml",
             _strategy_yaml(extra="tie_margin: wide\nconfidence_threshold: true\n"),
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
         assert strategy is not None
-        assert strategy.tie_margin == routing_mod.DEFAULT_TIE_MARGIN
+        assert strategy.tie_margin == routing_strategy_mod.DEFAULT_TIE_MARGIN
         # YAML bools are not numbers: true must not become 1.0.
         assert strategy.confidence_threshold == (
-            routing_mod.DEFAULT_CONFIDENCE_THRESHOLD
+            routing_strategy_mod.DEFAULT_CONFIDENCE_THRESHOLD
         )
         assert "tie_margin" in caplog.text
         assert "confidence_threshold" in caplog.text
@@ -193,14 +201,16 @@ class TestStrategyLoad:
             tmp_path / "routing.yaml",
             _strategy_yaml(extra="tie_margin: 2.0\nconfidence_threshold: -1.0\n"),
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
         assert strategy is not None
-        assert strategy.tie_margin == routing_mod.DEFAULT_TIE_MARGIN
+        assert strategy.tie_margin == routing_strategy_mod.DEFAULT_TIE_MARGIN
         assert strategy.confidence_threshold == (
-            routing_mod.DEFAULT_CONFIDENCE_THRESHOLD
+            routing_strategy_mod.DEFAULT_CONFIDENCE_THRESHOLD
         )
         assert "outside 0..1" in caplog.text
 
@@ -276,7 +286,9 @@ class TestStrategyLoad:
             "directives: d\n"
             "engine: {order: [native, bogus, native, openrouter]}\n",
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
@@ -291,7 +303,9 @@ class TestStrategyLoad:
             tmp_path / "routing.yaml",
             "candidates: [{id: a/1}]\ndirectives: d\nengine: {order: native}\n",
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
@@ -308,7 +322,9 @@ class TestStrategyLoad:
             "directives: d\n"
             "engine: {order: [native], native_model: 42}\n",
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
@@ -325,7 +341,9 @@ class TestStrategyLoad:
             "directives: d\n"
             "engine: {order: [native], skip_notes: sometimes}\n",
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
@@ -377,8 +395,12 @@ def _setup_paths(monkeypatch, tmp_path):
     """Point both strategy defaults at tmp files; return (repo, global)."""
     repo = tmp_path / "repo" / ".agent" / "routing.yaml"
     glob = tmp_path / "home" / "routing.yaml"
-    monkeypatch.setattr(routing_mod, "default_repo_strategy_path", lambda: repo)
-    monkeypatch.setattr(routing_mod, "default_global_strategy_path", lambda: glob)
+    monkeypatch.setattr(
+        routing_strategy_mod, "default_repo_strategy_path", lambda: repo
+    )
+    monkeypatch.setattr(
+        routing_strategy_mod, "default_global_strategy_path", lambda: glob
+    )
     return (repo, glob)
 
 
@@ -530,7 +552,9 @@ class TestRouteSetup:
         repo_path, global_path = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         calls = _scripted_radio(
             monkeypatch,
@@ -564,7 +588,9 @@ class TestRouteSetup:
         repo_path, global_path = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(
             monkeypatch,
@@ -587,7 +613,9 @@ class TestRouteSetup:
         repo_path, global_path = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(monkeypatch, ["repo", None])  # ESC at the primary radio
         _scripted_input(monkeypatch, ["no"])  # decline the proposal first
@@ -600,7 +628,9 @@ class TestRouteSetup:
         repo_path, global_path = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         _scripted_input(monkeypatch, [""])  # empty scope answer aborts
         action, message = _run_setup(tmp_path)
@@ -612,7 +642,9 @@ class TestRouteSetup:
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(
             monkeypatch,
@@ -637,7 +669,9 @@ class TestRouteSetup:
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         _scripted_input(
             monkeypatch,
@@ -670,7 +704,9 @@ class TestRouteSetup:
         import strands_code_cli.cost.live_pricing as live_pricing_mod
 
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(live_pricing_mod, "fetch_openrouter_models", lambda: None)
         monkeypatch.setattr(
             live_pricing_mod, "fetch_openrouter_decision_models", lambda: None
@@ -704,7 +740,9 @@ class TestRouteSetup:
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(
             monkeypatch,
@@ -746,7 +784,9 @@ class TestRouteSetup:
         # from the radio, the decider falls back to a typed id with
         # no default assumed.
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(
             live_pricing_mod, "fetch_openrouter_decision_models", lambda: None
         )
@@ -774,7 +814,9 @@ class TestRouteSetup:
             ],
         )
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(monkeypatch, ["repo", "good/cheap", _SETUP_DONE])
         _scripted_input(monkeypatch, ["", "typed/decider", "", "", "d", ""])
@@ -789,7 +831,9 @@ class TestRouteSetup:
         repo_path, global_path = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         _scripted_input(
             monkeypatch,
@@ -811,7 +855,9 @@ class TestRouteSetup:
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         _scripted_input(
             monkeypatch,
@@ -833,7 +879,9 @@ class TestRouteSetup:
         _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(
             monkeypatch,
@@ -851,7 +899,9 @@ class TestRouteSetup:
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _setup_catalog(monkeypatch)
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda b, t: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda b, t: True
+        )
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
         _scripted_radio(
             monkeypatch,
@@ -884,7 +934,9 @@ class TestRouteSetup:
                 "API_KEY": "sk-live-456",
             },
         }
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             path = save_strategy(
                 data, "global", global_path=tmp_path / "cfg" / "g.yaml"
             )
@@ -910,7 +962,9 @@ class TestRouteSetup:
                 "TYPESAFE_API_KEY": "ts-[REDACTED]",
             },
         }
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             path = save_strategy(
                 data, "global", global_path=tmp_path / "cfg" / "g.yaml"
             )
@@ -1190,7 +1244,9 @@ class TestRouteValidate:
                 candidates=("\n  - {id: good/1}\n  - {id: bad/1, bogus: true}\n")
             ),
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
@@ -1206,9 +1262,13 @@ class TestRouteValidate:
         import strands_code_cli.routing.transports as transports
 
         repo = _write(tmp_path / "r.yaml", _strategy_yaml())
-        monkeypatch.setattr(routing_mod, "default_repo_strategy_path", lambda: repo)
         monkeypatch.setattr(
-            routing_mod, "default_global_strategy_path", lambda: tmp_path / "g.yaml"
+            routing_strategy_mod, "default_repo_strategy_path", lambda: repo
+        )
+        monkeypatch.setattr(
+            routing_strategy_mod,
+            "default_global_strategy_path",
+            lambda: tmp_path / "g.yaml",
         )
 
         def _boom(*args, **kwargs):
@@ -1523,14 +1583,16 @@ class TestRouteValidate:
 
 class TestBoolLevelNormalization:
     def test_false_level_parses_to_off_string(self):
-        candidate = routing_mod._parse_candidate(
+        candidate = routing_strategy_mod._parse_candidate(
             {"id": "x", "levels": ["auto", False]}, 0
         )
         assert candidate is not None
         assert candidate.levels == ["auto", "off"]
 
     def test_true_level_parses_to_on_string(self):
-        candidate = routing_mod._parse_candidate({"id": "x", "levels": [True]}, 0)
+        candidate = routing_strategy_mod._parse_candidate(
+            {"id": "x", "levels": [True]}, 0
+        )
         assert candidate is not None
         assert candidate.levels == ["on"]
 
@@ -1546,7 +1608,7 @@ class TestBoolLevelNormalization:
 
     def test_skip_reason_accepts_bool_levels(self):
         assert (
-            routing_mod._candidate_skip_reason(
+            routing_strategy_mod._candidate_skip_reason(
                 {"id": "x", "levels": ["auto", False]}, 0
             )
             is None
@@ -1554,11 +1616,14 @@ class TestBoolLevelNormalization:
 
     def test_int_level_still_skips(self):
         assert (
-            routing_mod._candidate_skip_reason({"id": "x", "levels": ["auto", 3]}, 0)
+            routing_strategy_mod._candidate_skip_reason(
+                {"id": "x", "levels": ["auto", 3]}, 0
+            )
             == "'levels' not a string list"
         )
         assert (
-            routing_mod._parse_candidate({"id": "x", "levels": ["auto", 3]}, 0) is None
+            routing_strategy_mod._parse_candidate({"id": "x", "levels": ["auto", 3]}, 0)
+            is None
         )
 
 
@@ -1636,7 +1701,9 @@ class TestOptInDecisionsAPIAndLLMStrategy:
                 "jev_api_key": "jev-secret-2",
             },
         }
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             path = save_strategy(
                 data, "global", global_path=tmp_path / "cfg" / "g.yaml"
             )
@@ -1656,24 +1723,27 @@ class TestOptInDecisionsAPIAndLLMStrategy:
         import sys
 
         monkeypatch.setattr(
-            routing_mod,
+            routing_validate_mod,
             "_preflight_get",
             lambda *_a, **_kw: (_ for _ in ()).throw(
                 AssertionError("invalid URL must skip preflight")
             ),
         )
         assert (
-            routing_mod.local_engine_ready("gopher://daemon.local/", "nimble") is False
+            routing_validate_mod.local_engine_ready("gopher://daemon.local/", "nimble")
+            is False
         )
         assert (
-            routing_mod.local_engine_ready("http://user:pass@127.0.0.1:11434", "nimble")
+            routing_validate_mod.local_engine_ready(
+                "http://user:pass@127.0.0.1:11434", "nimble"
+            )
             is False
         )
 
         monkeypatch.setenv("TYPESAFE_API_KEY", "   ")
         monkeypatch.setenv("JEV_API_KEY", "\t\n")
-        assert routing_mod.native_engine_ready() is False
-        assert routing_mod.decisions_api_engine_ready() is False
+        assert routing_validate_mod.native_engine_ready() is False
+        assert routing_validate_mod.decisions_api_engine_ready() is False
 
         bad_yaml = _write(
             tmp_path / "bad_models.yaml",
@@ -1681,7 +1751,9 @@ class TestOptInDecisionsAPIAndLLMStrategy:
             "directives: d\n"
             'engine: {order: [decisions_api, llm], decisions_api_model: "bad\\r\\nid", llm_model: "openai/gpt-4o-mini\\u001b[31m"}\n',
         )
-        with caplog.at_level(logging.WARNING, logger="strands_code_cli.routing.core"):
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
             loaded = load_strategy(
                 global_path=tmp_path / "absent.yaml", repo_path=bad_yaml
             )
@@ -1689,7 +1761,7 @@ class TestOptInDecisionsAPIAndLLMStrategy:
         assert loaded.engine.decisions_api_model is None
         assert loaded.engine.llm_model is None
         assert "contains whitespace or control characters" in caplog.text
-        notes = routing_mod.chain_skip_notes(loaded)
+        notes = routing_strategy_mod.chain_skip_notes(loaded)
         assert "decisions_api engine skipped: JEV_API_KEY not set" in notes
 
         report = validate_strategy(
@@ -1736,35 +1808,39 @@ class TestPhase17NyquistStrategyAndCoreBranches:
         assert loaded.engine.decisions_api_model is None
         assert loaded.engine.llm_model is None
 
-        state = routing_mod.RoutingState()
-        assert "Strategy: none configured" in routing_mod.route_status_text(state, None)
-        off_strategy = routing_mod.RoutingStrategy(
-            candidates=[RoutingCandidate(id="a/1")],
-            engine=routing_mod.RoutingEngine(order=[]),
+        state = routing_strategy_mod.RoutingState()
+        assert "Strategy: none configured" in routing_strategy_mod.route_status_text(
+            state, None
         )
-        assert "Engine: off" in routing_mod.route_status_text(state, off_strategy)
+        off_strategy = routing_strategy_mod.RoutingStrategy(
+            candidates=[RoutingCandidate(id="a/1")],
+            engine=routing_strategy_mod.RoutingEngine(order=[]),
+        )
+        assert "Engine: off" in routing_strategy_mod.route_status_text(
+            state, off_strategy
+        )
 
     def test_nyquist_llm_effort_uncertain_stale_choice_and_effort_faults(
         self, monkeypatch
     ):
-        strategy = routing_mod.RoutingStrategy(
+        strategy = routing_strategy_mod.RoutingStrategy(
             candidates=[
                 RoutingCandidate(id="a/1", levels=["low", "high"]),
                 RoutingCandidate(id="b/2", levels=["low"]),
             ],
             directives="d",
-            engine=routing_mod.RoutingEngine(
+            engine=routing_strategy_mod.RoutingEngine(
                 order=["llm"], llm_model="openai/gpt-4o-mini"
             ),
         )
 
         def _fake_llm(*, llm_model, state, questions, timeout=10):
             if "pick_model" in questions:
-                return routing_mod.EngineResult(
+                return routing_transports_mod.EngineResult(
                     answers={"pick_model": {"type": "llm_choice", "choice": "a/1"}},
                     model=llm_model,
                 )
-            return routing_mod.EngineResult(
+            return routing_transports_mod.EngineResult(
                 answers=None, uncertain=True, error="uncertain", model=llm_model
             )
 
@@ -1780,7 +1856,7 @@ class TestPhase17NyquistStrategyAndCoreBranches:
         assert (
             routing_mod._select_model_from_result(
                 "llm",
-                routing_mod.EngineResult(
+                routing_transports_mod.EngineResult(
                     answers={
                         "pick_model": {"type": "llm_choice", "choice": "stale/model"}
                     }
@@ -1791,13 +1867,13 @@ class TestPhase17NyquistStrategyAndCoreBranches:
         )
         assert routing_mod._evaluate_effort_answer(
             "llm",
-            routing_mod.EngineResult(
+            routing_transports_mod.EngineResult(
                 answers={"pick_effort": {"type": "llm_choice", "choice": "   "}}
             ),
         ) == (None, None, None)
         assert routing_mod._evaluate_effort_answer(
             "openrouter",
-            routing_mod.EngineResult(
+            routing_transports_mod.EngineResult(
                 answers={
                     "pick_effort": {
                         "type": "choice",
@@ -1819,7 +1895,7 @@ class TestPhase17NyquistStrategyAndCoreBranches:
                 ),
                 (
                     "openrouter",
-                    lambda *_a: routing_mod.EngineResult(
+                    lambda *_a: routing_transports_mod.EngineResult(
                         answers={"pick_effort": {"type": "bogus"}}
                     ),
                 ),
@@ -1841,7 +1917,9 @@ class TestPhase17NyquistStrategyAndCoreBranches:
             [
                 (
                     "openrouter",
-                    lambda *_a: routing_mod.EngineResult(answers=None, error="refused"),
+                    lambda *_a: routing_transports_mod.EngineResult(
+                        answers=None, error="refused"
+                    ),
                 )
             ],
         )

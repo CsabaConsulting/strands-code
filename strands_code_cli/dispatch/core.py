@@ -64,7 +64,7 @@ from strands_code_cli.ui.output import print_plain, prompt_inline
 if TYPE_CHECKING:
     from strands_code_cli.memory.skills import SkillIndex
     from strands_code_cli.policy.codeact import CodeactState
-    from strands_code_cli.routing.core import RoutingState
+    from strands_code_cli.routing.strategy import RoutingState
 
 USAGE_HINT = build_usage_hint()
 
@@ -737,14 +737,14 @@ def _model_message(rest: str, current_model: str | None) -> tuple:
 
 def _routing_holder(routing: RoutingState | None) -> RoutingState:
     """Loop-owned holder when present, else a throwaway off default."""
-    from strands_code_cli.routing.core import RoutingState
+    from strands_code_cli.routing.strategy import RoutingState
 
     return routing if routing is not None else RoutingState(initial="off")
 
 
 def _routing_warns(routing: RoutingState | None) -> bool:
     """True when a /model selection must pass the warn-and-cancel dialog."""
-    from strands_code_cli.routing.core import warn_applies
+    from strands_code_cli.routing.strategy import warn_applies
 
     return warn_applies(routing)
 
@@ -758,7 +758,7 @@ def _model_warn_action(selection: str) -> tuple:
     unclear answer fails closed to keep-routing. Never swaps inline —
     success returns ``("model", selection)`` like the wrapped path.
     """
-    from strands_code_cli.routing.core import MODEL_ROUTING_KEEP_REPLY
+    from strands_code_cli.routing.strategy import MODEL_ROUTING_KEEP_REPLY
 
     safe_selection = sanitize_display(selection)
 
@@ -1094,7 +1094,7 @@ def _setup_pick_candidates_typed(entries: list[dict[str, Any]]) -> list[str] | N
 
 def _setup_prompt_model_id(prompt: str, *, default: str | None = None) -> str | None:
     """Prompt for one model id validated by ``valid_model_id`` (1 re-prompt)."""
-    from strands_code_cli.routing.core import valid_model_id
+    from strands_code_cli.routing.transports import valid_model_id
 
     for attempt in range(2):
         prompt_inline(console, prompt)
@@ -1124,7 +1124,7 @@ def _setup_typed_id_list(prompt: str) -> list[str] | None:
     control characters) reject with one re-prompt and abort fail-closed
     on a second bad attempt. Empty input aborts.
     """
-    from strands_code_cli.routing.core import valid_model_id
+    from strands_code_cli.routing.transports import valid_model_id
 
     for attempt in range(2):
         prompt_inline(console, f"{sanitize_display(prompt)} (empty aborts): ")
@@ -1282,7 +1282,7 @@ def _setup_pick_order_typed(available: list[str]) -> list[str] | None:
 
 def _setup_engine_order() -> list[str] | None:
     """Order proposal auto-detecting keyed engines plus 5-engine builder."""
-    from strands_code_cli.routing.core import (
+    from strands_code_cli.routing.validate import (
         decisions_api_engine_ready,
         local_engine_ready,
         native_engine_ready,
@@ -1324,7 +1324,7 @@ def _setup_pick_native_model() -> str | None:
     choice prints a drift warning naming the per-verdict snapshot
     logging; the pin stays quiet.
     """
-    from strands_code_cli.routing.core import NATIVE_JEV_ALIAS, NATIVE_JEV_PIN
+    from strands_code_cli.routing.strategy import NATIVE_JEV_ALIAS, NATIVE_JEV_PIN
 
     picked = _setup_ask(
         "Pick the native Jev model (pin recommended)",
@@ -1411,7 +1411,7 @@ def _setup_gather_candidates(
 
 def _setup_decisions_api_model() -> str | None:
     """Prompt for decisions_api model id (empty takes default)."""
-    from strands_code_cli.routing.core import DECISIONS_API_DEFAULT_MODEL
+    from strands_code_cli.routing.transports import DECISIONS_API_DEFAULT_MODEL
 
     return _setup_prompt_model_id(
         f"Decisions API model id [{DECISIONS_API_DEFAULT_MODEL}] (empty takes default): ",
@@ -1475,7 +1475,7 @@ def _setup_finalize(
     routing: RoutingState | None = None,
 ) -> str:
     """Confirm notes/directives, write the strategy, enable routing, report outcome."""
-    from strands_code_cli.routing.core import save_strategy
+    from strands_code_cli.routing.strategy import save_strategy
 
     skip_notes = _setup_confirm(
         "Print a one-line note when a listed engine is skipped", default=True
@@ -1550,13 +1550,9 @@ def _route_validate_message() -> str:
     append a note leaving validity unchanged (T-9-01: HTTP classes
     map to notes, never bodies; no key echo).
     """
-    from strands_code_cli.routing.core import (
-        NATIVE_JEV_PIN,
-        decide_via_typesafe,
-        load_strategy,
-        native_engine_ready,
-        validate_strategy,
-    )
+    from strands_code_cli.routing.core import decide_via_typesafe
+    from strands_code_cli.routing.strategy import NATIVE_JEV_PIN, load_strategy
+    from strands_code_cli.routing.validate import native_engine_ready, validate_strategy
 
     report = validate_strategy()
     if not report.valid:
@@ -1614,7 +1610,7 @@ def _route_message(rest: str, routing: RoutingState | None) -> str:
 
     Bare ``/route`` reports status like bare ``/mode``.
     """
-    from strands_code_cli.routing.core import (
+    from strands_code_cli.routing.strategy import (
         ROUTE_USAGE,
         load_strategy,
         route_status_text,

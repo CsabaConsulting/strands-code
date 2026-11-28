@@ -21,7 +21,8 @@ from pathlib import Path
 
 import pytest
 
-import strands_code_cli.routing.core as routing_mod
+import strands_code_cli.routing.strategy as routing_strategy_mod
+import strands_code_cli.routing.transports as routing_transports_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER = REPO_ROOT / "scripts" / "route-probe.py"
@@ -115,9 +116,10 @@ class TestCalibrationBaseline:
     def test_shipped_knobs_equal_baseline_derived_values(self):
         derived = _load_baseline()["derived"]
         assert (
-            routing_mod.DEFAULT_CONFIDENCE_THRESHOLD == derived["confidence_threshold"]
+            routing_strategy_mod.DEFAULT_CONFIDENCE_THRESHOLD
+            == derived["confidence_threshold"]
         )
-        assert routing_mod.DEFAULT_TIE_MARGIN == derived["tie_margin"]
+        assert routing_strategy_mod.DEFAULT_TIE_MARGIN == derived["tie_margin"]
 
     def test_baseline_records_snapshots_distributions_and_derivation(self):
         baseline = _load_baseline()
@@ -141,9 +143,7 @@ class TestCalibrationBaseline:
             ), f"{pid}: native record shape drift"
 
     def test_no_provisional_markers_remain_in_routing(self):
-        for line in (
-            routing_mod.__file__ and Path(routing_mod.__file__).read_text().splitlines()
-        ):
+        for line in Path(routing_strategy_mod.__file__).read_text().splitlines():
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue
@@ -356,7 +356,7 @@ class TestNativeProbeArm:
                     "kwargs": kwargs,
                 }
             )
-            return routing_mod.EngineResult(
+            return routing_transports_mod.EngineResult(
                 answers={"pick_model": dict(self.CANNED)},
                 input_tokens=100,
                 output_tokens=5,

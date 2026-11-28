@@ -586,7 +586,7 @@ class TestRoutingEntries:
         ]
 
     def test_native_entry_renders_computed_spend_in_estimated_lane(self):
-        from strands_code_cli.routing.core import TYPESAFE_INPUT_USD_PER_MTOK
+        from strands_code_cli.routing.transports import TYPESAFE_INPUT_USD_PER_MTOK
 
         event = _routed_event(
             engine="native",

@@ -15,6 +15,36 @@ import pytest
 
 from strands_code_cli.routing.core import (
     _ENGINE_REGISTRY,
+    _chain_for,
+    _typesafe_attempt,
+    _validate_effort_answer,
+    decide,
+    decide_via_decisions_api,
+    decide_via_llm,
+    decide_via_ollama,
+    decide_via_openrouter,
+    decide_via_typesafe,
+    gate_model,
+    validate_choice_answer,
+    validate_routed_effort,
+)
+from strands_code_cli.routing.questions import (
+    build_decision_state,
+    build_effort_question,
+    build_model_question,
+    format_routed_line,
+)
+from strands_code_cli.routing.strategy import (
+    RoutingCandidate,
+    RoutingEngine,
+    RoutingPick,
+    RoutingState,
+    RoutingStrategy,
+    chain_skip_notes,
+    decision_model_for,
+    load_strategy,
+)
+from strands_code_cli.routing.transports import (
     DECISION_BODY_MAX_BYTES,
     OLLAMA_DEFAULT_HOST,
     OPENROUTER_DECISIONS_URL,
@@ -22,33 +52,11 @@ from strands_code_cli.routing.core import (
     TYPESAFE_DECISIONS_URL,
     TYPESAFE_INPUT_USD_PER_MTOK,
     EngineResult,
-    RoutingCandidate,
-    RoutingEngine,
-    RoutingPick,
-    RoutingState,
-    RoutingStrategy,
-    _chain_for,
-    _fit_decision_payload,
-    _typesafe_attempt,
-    _validate_effort_answer,
-    build_decision_state,
-    build_effort_question,
-    build_model_question,
-    chain_skip_notes,
-    decide,
-    decide_via_decisions_api,
-    decide_via_llm,
-    decide_via_ollama,
-    decide_via_openrouter,
-    decide_via_typesafe,
-    decision_model_for,
-    format_routed_line,
-    gate_model,
-    load_strategy,
+    fit_decision_payload,
+)
+from strands_code_cli.routing.validate import (
     local_engine_ready,
     native_engine_ready,
-    validate_choice_answer,
-    validate_routed_effort,
 )
 
 HAIKU = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
@@ -274,7 +282,7 @@ class TestDecisionBuilders:
         assert HAIKU not in question["criteria"]  # levels only, never models
 
     def test_effort_question_uses_known_level_prose(self):
-        from strands_code_cli.routing.core import _EFFORT_CRITERIA
+        from strands_code_cli.routing.questions import _EFFORT_CRITERIA
 
         candidate = RoutingCandidate(id=HAIKU, levels=["low", "high"])
         question = build_effort_question(candidate=candidate, directives="")
@@ -544,13 +552,13 @@ class TestBodyBound:
 
     def test_fit_passes_small_payload_through_untouched(self):
         payload = self._payload("hi")
-        fitted, truncated = _fit_decision_payload(payload)
+        fitted, truncated = fit_decision_payload(payload)
         assert truncated is False
         assert fitted is payload  # no copy when nothing shrinks
 
     def test_fit_shrinks_only_the_ask(self):
         payload = self._payload("x" * 200_000)
-        fitted, truncated = _fit_decision_payload(payload)
+        fitted, truncated = fit_decision_payload(payload)
         assert truncated is True
         assert len(json.dumps(fitted).encode("utf-8")) <= DECISION_BODY_MAX_BYTES
         assert fitted["state"]["ask"] != ""  # absorbed, not emptied
@@ -561,19 +569,19 @@ class TestBodyBound:
 
     def test_fit_with_empty_ask_reports_no_shrink(self):
         payload = self._payload("", criteria="c" * 70_000)
-        fitted, truncated = _fit_decision_payload(payload)
+        fitted, truncated = fit_decision_payload(payload)
         assert truncated is False  # nothing left to tighten
         assert fitted is payload
 
     def test_fit_handles_multibyte_ask(self):
         payload = self._payload("é" * 40_000)  # 80 KiB on the wire
-        fitted, truncated = _fit_decision_payload(payload)
+        fitted, truncated = fit_decision_payload(payload)
         assert truncated is True
         assert len(json.dumps(fitted).encode("utf-8")) <= DECISION_BODY_MAX_BYTES
 
     def test_fit_ignores_missing_state(self):
         payload = {"model": "m", "blob": "x" * 70_000}
-        fitted, truncated = _fit_decision_payload(payload)
+        fitted, truncated = fit_decision_payload(payload)
         assert truncated is False
         assert fitted is payload
 
@@ -1413,7 +1421,7 @@ class TestLocalEngine:
             "local_base_url: 'ftp://files.local/ollama'}\n",
             encoding="utf-8",
         )
-        with caplog.at_level("WARNING", logger="strands_code_cli.routing.core"):
+        with caplog.at_level("WARNING", logger="strands_code_cli.routing.strategy"):
             strategy = load_strategy(
                 global_path=path, repo_path=tmp_path / "missing.yaml"
             )
@@ -1717,7 +1725,7 @@ class TestLocalEngine:
         assert local_engine_ready(OLLAMA_DEFAULT_HOST, "") is False
 
     def test_none_base_probes_the_default_daemon(self, monkeypatch):
-        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.validate as routing_validate_mod
 
         gets: list = []
 
@@ -1727,7 +1735,7 @@ class TestLocalEngine:
                 return {"version": "0.40.3"}
             return {"models": [{"name": "nimble"}]}
 
-        monkeypatch.setattr(routing_mod, "_preflight_get", _fake_get)
+        monkeypatch.setattr(routing_validate_mod, "_preflight_get", _fake_get)
         monkeypatch.delenv("OLLAMA_HOST", raising=False)
         assert local_engine_ready(None, "nimble") is True
         assert gets[0] == f"{OLLAMA_DEFAULT_HOST}/api/version"
@@ -1861,9 +1869,11 @@ class TestNativeEngine:
         ],
     )
     def test_order_drives_chain_verbatim(self, monkeypatch, order, expected):
-        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.validate as routing_validate_mod
 
-        monkeypatch.setattr(routing_mod, "local_engine_ready", lambda *args: True)
+        monkeypatch.setattr(
+            routing_validate_mod, "local_engine_ready", lambda *args: True
+        )
         strategy = _strategy(
             engine=RoutingEngine(
                 order=list(order),
@@ -1957,7 +1967,7 @@ class TestNativeEngine:
         )
 
     def test_openrouter_skip_note_when_key_missing(self, monkeypatch):
-        from strands_code_cli.routing.core import chain_skip_notes
+        from strands_code_cli.routing.strategy import chain_skip_notes
 
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         strategy = _strategy(
@@ -2197,11 +2207,9 @@ class TestNativeFaults:
 
 class TestDecisionsAPIAndLLMEngines:
     def test_decisions_api_gates_and_emits_skip_note_when_keyless(self, monkeypatch):
-        from strands_code_cli.routing.core import (
-            DECISIONS_API_DEFAULT_MODEL,
-            decisions_api_engine_ready,
-            route_status_text,
-        )
+        from strands_code_cli.routing.strategy import route_status_text
+        from strands_code_cli.routing.transports import DECISIONS_API_DEFAULT_MODEL
+        from strands_code_cli.routing.validate import decisions_api_engine_ready
 
         monkeypatch.delenv("JEV_API_KEY", raising=False)
         assert decisions_api_engine_ready() is False
@@ -2250,7 +2258,7 @@ class TestDecisionsAPIAndLLMEngines:
         self, monkeypatch
     ):
         import strands_code_cli.routing.core as routing_mod
-        from strands_code_cli.routing.core import route_status_text
+        from strands_code_cli.routing.strategy import route_status_text
 
         strategy = _strategy(
             engine=RoutingEngine(
@@ -2787,7 +2795,7 @@ class TestSingleCandidateFastPath:
         from types import SimpleNamespace
 
         import strands_code_cli.loop.core as loop_mod
-        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
 
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
@@ -2795,7 +2803,9 @@ class TestSingleCandidateFastPath:
         strategy = _strategy(
             candidates=[RoutingCandidate(id=HAIKU, levels=["low", "high"])],
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         events: list = []
         model = loop_mod._route_pre_turn(
             SimpleNamespace(),

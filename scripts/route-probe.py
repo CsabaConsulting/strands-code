@@ -120,19 +120,23 @@ def _ensure_production_imports() -> None:
 _ensure_production_imports()
 
 from strands_code_cli.routing.core import (  # noqa: E402
-    RoutingCandidate,
-    RoutingEngine,
-    RoutingStrategy,
-    build_decision_state,
-    build_effort_question,
-    build_model_question,
     decide_via_ollama,
     decide_via_openrouter,
     decide_via_typesafe,
     gate_model,
-    local_engine_ready,
     validate_choice_answer,
 )
+from strands_code_cli.routing.questions import (  # noqa: E402
+    build_decision_state,
+    build_effort_question,
+    build_model_question,
+)
+from strands_code_cli.routing.strategy import (  # noqa: E402
+    RoutingCandidate,
+    RoutingEngine,
+    RoutingStrategy,
+)
+from strands_code_cli.routing.validate import local_engine_ready  # noqa: E402
 
 
 def load_probes(path: Path = PROBE_FILE) -> list[dict]:

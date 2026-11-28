@@ -21,20 +21,22 @@ from strands.models.model import Model
 
 import strands_code_cli.loop.core as loop_mod
 import strands_code_cli.routing.core as routing_mod
+import strands_code_cli.routing.strategy as routing_strategy_mod
+import strands_code_cli.routing.transports as routing_transports_mod
 from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
 from strands_code_cli.memory.skills import SkillIndex
 from strands_code_cli.model.provider_config import ProviderConfig
-from strands_code_cli.routing.core import (
+from strands_code_cli.routing.strategy import (
     MODEL_ROUTING_KEEP_REPLY,
     ROUTE_USAGE,
     ROUTING_MANUAL_OFF_NOTE,
     ROUTING_OFF_REPLY,
-    EngineResult,
     RoutingCandidate,
     RoutingEngine,
     RoutingState,
     RoutingStrategy,
 )
+from strands_code_cli.routing.transports import EngineResult
 from strands_code_cli.session.session_index import SessionIndex
 
 HAIKU = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
@@ -164,7 +166,7 @@ class TestPreTurnHook:
     def test_unconfigured_iteration_never_calls_engine(
         self, tmp_path, monkeypatch, capsys
     ):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: None)
+        monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: None)
 
         def _boom(**kwargs):
             raise AssertionError("engine must not run unconfigured")
@@ -182,7 +184,9 @@ class TestPreTurnHook:
     def test_configured_pick_routes_through_apply_into_served_turn(
         self, tmp_path, monkeypatch, capsys
     ):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(
             routing_mod, "decide_via_openrouter", lambda **kw: _table_result(HAIKU)
         )
@@ -205,7 +209,9 @@ class TestPreTurnHook:
     def test_same_model_pick_skips_switch_but_prints_line(
         self, tmp_path, monkeypatch, capsys
     ):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(
             routing_mod,
             "decide_via_openrouter",
@@ -226,7 +232,9 @@ class TestPreTurnHook:
     def test_engine_failure_holds_current_byte_identical(
         self, tmp_path, monkeypatch, capsys
     ):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(
             routing_mod,
             "decide_via_openrouter",
@@ -263,7 +271,9 @@ class TestPreTurnHook:
                 RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
             ]
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         # "off" passes effort validation so the pick reaches the resolve
         # guard, which must still hold with history untouched.
         monkeypatch.setattr(
@@ -288,7 +298,9 @@ class TestPreTurnHook:
     def test_quiet_strategy_suppresses_routed_line(self, tmp_path, monkeypatch, capsys):
         strategy = _strategy()
         strategy.quiet = True
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         monkeypatch.setattr(
             routing_mod, "decide_via_openrouter", lambda **kw: _table_result(HAIKU)
         )
@@ -368,7 +380,9 @@ class TestPreTurnHook:
 
         strategy = _strategy()
         strategy.quiet = True
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
 
         def _boom(*args, **kwargs):
             raise RuntimeError("almanac down")
@@ -420,7 +434,7 @@ class TestPreTurnHook:
         out = capsys.readouterr().out
         flat = " ".join(out.split())  # console width may wrap the line
         assert len(_routed_lines(out)) == 1
-        assert routing_mod.TRUNCATION_MARKER in flat
+        assert routing_transports_mod.TRUNCATION_MARKER in flat
 
     def test_hold_line_carries_truncation_marker(self, tmp_path, monkeypatch, capsys):
         events: list = []
@@ -435,7 +449,7 @@ class TestPreTurnHook:
         out = capsys.readouterr().out
         flat = " ".join(out.split())  # console width may wrap the note
         assert "openrouter 400" in flat
-        assert routing_mod.TRUNCATION_MARKER in flat
+        assert routing_transports_mod.TRUNCATION_MARKER in flat
 
     def test_normal_routed_line_has_no_marker(self, tmp_path, monkeypatch, capsys):
         events: list = []
@@ -452,7 +466,9 @@ class TestPreTurnHook:
     ):
         # nova-micro advertises "low" but supports no thinking: the pick
         # gates yet the passthrough effort fails validation.
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(
             routing_mod,
             "decide_via_openrouter",
@@ -481,7 +497,9 @@ class TestPreTurnHook:
     ):
         import strands_harness.models as harness_models
 
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(
             routing_mod, "decide_via_openrouter", lambda **kw: _table_result(HAIKU)
         )
@@ -511,7 +529,9 @@ class TestPreTurnHook:
                 RoutingCandidate(id=SONNET, levels=["low", "high"]),
             ]
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         monkeypatch.setattr(
             routing_mod,
             "decide_via_openrouter",
@@ -544,7 +564,9 @@ class TestPreTurnHook:
         )
         strategy.confidence_threshold = 0.4
         strategy.tie_margin = 0.05
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         prices = {HAIKU: (3.0, 15.0), SONNET: (0.5, 2.0)}
         monkeypatch.setattr(routing_mod, "price_for", lambda mid: prices.get(mid))
         monkeypatch.setattr(
@@ -565,7 +587,9 @@ class TestPreTurnHook:
 
     def test_empty_candidates_skip_silently(self, tmp_path, monkeypatch, capsys):
         strategy = _strategy(candidates=[])
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
 
         def _boom(**kwargs):
             raise AssertionError("no candidates: no decision call")
@@ -612,7 +636,9 @@ class TestChainSkipNotes:
         loop_mod._emitted_chain_skip_notes.clear()
 
     def _drive_two_asks(self, tmp_path, monkeypatch, strategy):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         monkeypatch.setattr(
             routing_mod, "decide_via_openrouter", lambda **kw: _table_result(HAIKU)
         )
@@ -684,7 +710,9 @@ class TestRoutingToggle:
         assert routing.is_paused() is False
 
     def test_route_off_skips_engine_seam(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
 
         def _boom(**kwargs):
             raise AssertionError("toggled off: engine must not run")
@@ -708,7 +736,9 @@ class TestRoutingToggle:
         assert "Routing held" not in out
 
     def test_route_on_re_enables_hook(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(
             routing_mod, "decide_via_openrouter", lambda **kw: _table_result(HAIKU)
         )
@@ -732,7 +762,9 @@ class TestRoutingToggle:
         source = tmp_path / "routing.yaml"
         strategy = _strategy()
         strategy.source = source
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         action, message = dispatch(
             "/route status",
             session_id="s",
@@ -747,7 +779,9 @@ class TestRoutingToggle:
         assert "2 candidates" in message
 
     def test_bare_route_reports_status(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         action, message = dispatch(
             "/route",
             session_id="s",
@@ -770,7 +804,9 @@ class TestRoutingToggle:
         assert "/route [on|off|status|setup" in USAGE_HINT
 
     def _configured(self, monkeypatch):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
 
     def test_model_with_routing_on_radio_cancel_keeps_routing(
         self, tmp_path, monkeypatch
@@ -891,7 +927,7 @@ class TestRoutingToggle:
     def test_model_unconfigured_skips_warn_entirely(self, tmp_path, monkeypatch):
         import strands_code_cli.ui.choice as choice_mod
 
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: None)
+        monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: None)
         monkeypatch.setattr(
             choice_mod,
             "radio_choice",
@@ -912,7 +948,9 @@ class TestRoutingToggle:
         assert (action, message) == ("model", HAIKU)
 
     def test_route_skill_shadowed_while_builtin_wins(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         skills_dir = tmp_path / ".agent" / "skills"
         _write_skill(skills_dir, "route")
         skills = SkillIndex(skills_dir=skills_dir)
@@ -958,7 +996,7 @@ def _hook(tmp_path, monkeypatch, strategy, engine_result, events):
     """Drive the pre-turn hook directly with a canned engine result."""
     from strands_code_cli.loop.core import _route_pre_turn
 
-    monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+    monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: strategy)
     monkeypatch.setattr(
         routing_mod, "decide_via_openrouter", lambda **kw: engine_result
     )
@@ -983,7 +1021,7 @@ def _hook_with_routing(tmp_path, monkeypatch, strategy, engine_result, events, r
     """Drive the pre-turn hook directly with a caller-owned toggle."""
     from strands_code_cli.loop.core import _route_pre_turn
 
-    monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+    monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: strategy)
     monkeypatch.setattr(
         routing_mod, "decide_via_openrouter", lambda **kw: engine_result
     )
@@ -1150,7 +1188,7 @@ class TestCostRouting:
         ]
 
     def test_skipped_ask_appends_no_event(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: None)
+        monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: None)
         events: list = []
         agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
         from strands_code_cli.loop.core import _route_pre_turn
@@ -1192,7 +1230,7 @@ def _capture_build(calls):
 
 def _side_ctx(monkeypatch, agent, engine, events, strategy=None):
     monkeypatch.setattr(
-        routing_mod,
+        routing_strategy_mod,
         "load_strategy",
         lambda **kw: _strategy() if strategy is None else strategy,
     )
@@ -1299,7 +1337,9 @@ class TestSideRouting:
         def _boom(**kwargs):
             raise AssertionError("routing off: no decision call")
 
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(routing_mod, "decide_via_openrouter", _boom)
         builds: list = []
         monkeypatch.setattr(loop_mod, "build_btw_agent", _capture_build(builds))
@@ -1317,7 +1357,7 @@ class TestSideRouting:
         def _boom(**kwargs):
             raise AssertionError("unconfigured: no decision call")
 
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: None)
+        monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: None)
         monkeypatch.setattr(routing_mod, "decide_via_openrouter", _boom)
         builds: list = []
         monkeypatch.setattr(loop_mod, "build_btw_agent", _capture_build(builds))
@@ -1333,7 +1373,9 @@ class TestSideRouting:
         def _boom(**kwargs):
             raise AssertionError("paused turn: no decision call")
 
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: _strategy())
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
         monkeypatch.setattr(routing_mod, "decide_via_openrouter", _boom)
         builds: list = []
         monkeypatch.setattr(loop_mod, "build_btw_agent", _capture_build(builds))
@@ -1669,7 +1711,9 @@ class TestOptInEngineLoopAndBtw:
             directives="trivial asks go cheap",
             engine=RoutingEngine(order=["decisions_api"]),
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         saved: list[str] = []
         _no_persist(monkeypatch, saved)
         stash = [{"role": "user", "content": [{"text": "prior"}]}]
@@ -1729,7 +1773,9 @@ class TestOptInEngineLoopAndBtw:
                 order=["decisions_api", "openrouter"], decision_model="cheap/decider"
             ),
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         monkeypatch.setattr(
             routing_mod, "decide_via_openrouter", lambda **kw: _table_result(HAIKU)
         )
@@ -1763,7 +1809,9 @@ class TestOptInEngineLoopAndBtw:
             directives="trivial asks go cheap",
             engine=RoutingEngine(order=["llm"], llm_model="openai/gpt-4o-mini"),
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         saved: list[str] = []
         _no_persist(monkeypatch, saved)
 
@@ -1837,12 +1885,14 @@ class TestOptInEngineLoopAndBtw:
             directives="trivial asks go cheap",
             engine=RoutingEngine(order=["native"], native_model="jev-1.13.0"),
         )
-        monkeypatch.setattr(routing_mod, "load_strategy", lambda **kw: strategy)
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
         monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
         monkeypatch.setattr(
             routing_mod,
             "decide_via_typesafe",
-            lambda **kw: routing_mod.EngineResult(
+            lambda **kw: routing_transports_mod.EngineResult(
                 answers={
                     "pick_model": {
                         "type": "choice",
@@ -1888,7 +1938,7 @@ class TestOptInEngineLoopAndBtw:
         self, tmp_path, monkeypatch, capsys
     ):
         from strands_code_cli.policy.diff_gate import DiffModeState
-        from strands_code_cli.routing.core import RoutingPick
+        from strands_code_cli.routing.strategy import RoutingPick
 
         strategy = RoutingStrategy(
             candidates=[

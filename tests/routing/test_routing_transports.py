@@ -1224,11 +1224,13 @@ class TestPhase17NyquistBranches:
         import strands_code_cli.model.provider_config as provider_cfg
         import strands_code_cli.model.resolve as resolve_mod
         import strands_code_cli.routing.core as rc
+        import strands_code_cli.routing.questions as rq
+        import strands_code_cli.routing.strategy as rs
 
         # 1. Unlisted probability keys rejected by BOTH core and custom wire parser (no StopIteration).
         cands = [
-            rc.RoutingCandidate(id="m1", criteria="c1"),
-            rc.RoutingCandidate(id="m2", criteria="c2"),
+            rs.RoutingCandidate(id="m1", criteria="c1"),
+            rs.RoutingCandidate(id="m2", criteria="c2"),
         ]
         assert (
             rc.validate_choice_answer(
@@ -1288,7 +1290,7 @@ class TestPhase17NyquistBranches:
             encoding="utf-8",
         )
         with pytest.warns(UserWarning, match="non-loopback"):
-            strat = rc.load_strategy(
+            strat = rs.load_strategy(
                 global_path=tmp_path / "absent_global.yaml", repo_path=repo_yaml
             )
         assert strat is not None and strat.engine.local_base_url is None
@@ -1369,7 +1371,7 @@ class TestPhase17NyquistBranches:
 
         assert transports._cost(-5.0) is None
         assert (
-            len(rc._criteria_text(rc.RoutingCandidate(id="m", criteria="z" * 900)))
+            len(rq._criteria_text(rs.RoutingCandidate(id="m", criteria="z" * 900)))
             == 500
         )
         missing_q = transports.decision_result_to_engine_result(
