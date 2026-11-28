@@ -68,14 +68,28 @@ def _setup_finish_directives(sess, line="Trivial asks go cheap."):
     send(sess, "Enter")  # blank line finishes
 
 
-def scenario_n1():
-    """N1: setup with a key proposes the native-first order.
+def _verify_n1_saved_and_validate(workdir: str, sess: str) -> None:
+    """Assert N1 saved strategy file contents and /route validate output."""
+    text = wait_for(sess, r"Routing strategy saved \(repo\)", 60, "saved")
+    assert "1 candidate, engine order native, openrouter, local" in text, (
+        "summary mismatch"
+    )
+    saved = strategy_text(workdir)
+    assert "api_key" not in saved, "key material in strategy file"
+    assert strategy_order(workdir) == ["native", "openrouter", "local"]
+    assert f"native_model: {NATIVE_PIN}" in saved, "pin not saved"
+    send(sess, "/cost refresh", "Enter")
+    wait_for(sess, r"OpenRouter:", 120, "refresh-done")
+    send(sess, "/route validate", "Enter")
+    text = wait_for(sess, r"Routing strategy VALID", 60, "valid")
+    assert f"native: engine ok (snapshot {NATIVE_SNAPSHOT})" in text, (
+        "ping did not name the snapshot"
+    )
+    assert "SKIP" not in text and "INVALID" not in text, "validate flags set"
 
-    Accepts the proposal and completes setup; the saved file must
-    carry order [native, openrouter, local] with the pinned Jev id
-    and no key material, and validate must report VALID with the
-    native ping naming the serving snapshot.
-    """
+
+def scenario_n1():
+    """N1: setup with a key proposes the native-first order."""
     workdir = ensure_workdir("w5")
     sess = "uatr8n1"
     start_cli(sess, workdir)
@@ -91,13 +105,12 @@ def scenario_n1():
         send(sess, "Enter")  # empty accepts the proposed order
         _setup_single_cheapest_candidate(sess)
         time.sleep(4)  # let the decision options render past the title
-        text = pane_text(sess)
-        tail = text.split("Pick the decision model")[-1]
+        tail = pane_text(sess).split("Pick the decision model")[-1]
         assert "per 1M" in tail, "decision radio lacks live prices (typed fallback?)"
         send(sess, "Enter")  # cheapest decisions-catalog entry
         wait_for(sess, r"Local decision model tag", 60, "local-tag")
         send(sess, "Enter")  # empty takes nimble
-        text = wait_for(sess, r"Pick the native Jev model", 60, "native-radio")
+        wait_for(sess, r"Pick the native Jev model", 60, "native-radio")
         time.sleep(3)  # let the radio options render past the title
         tail = pane_text(sess).split("Pick the native Jev model")[-1]
         assert NATIVE_PIN in tail, "native radio lacks the pin"
@@ -105,22 +118,7 @@ def scenario_n1():
         wait_for(sess, r"Print a one-line note", 60, "skip-notes")
         send(sess, "Enter")  # skip notes stay on (default)
         _setup_finish_directives(sess)
-        text = wait_for(sess, r"Routing strategy saved \(repo\)", 60, "saved")
-        assert "1 candidate, engine order native, openrouter, local" in text, (
-            "summary mismatch"
-        )
-        saved = strategy_text(workdir)
-        assert "api_key" not in saved, "key material in strategy file"
-        assert strategy_order(workdir) == ["native", "openrouter", "local"]
-        assert f"native_model: {NATIVE_PIN}" in saved, "pin not saved"
-        send(sess, "/cost refresh", "Enter")
-        wait_for(sess, r"OpenRouter:", 120, "refresh-done")
-        send(sess, "/route validate", "Enter")
-        text = wait_for(sess, r"Routing strategy VALID", 60, "valid")
-        assert f"native: engine ok (snapshot {NATIVE_SNAPSHOT})" in text, (
-            "ping did not name the snapshot"
-        )
-        assert "SKIP" not in text and "INVALID" not in text, "validate flags set"
+        _verify_n1_saved_and_validate(workdir, sess)
         print("N1 PASS", flush=True)
     finally:
         save(sess, "n1", LOGDIR8)

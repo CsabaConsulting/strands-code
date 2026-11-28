@@ -104,24 +104,27 @@ def _parse_strategies(raw: Sequence[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(items))
 
 
+def _summarize_case_row(
+    idx: int, passed: bool, cases: list[Any], scores: list[Any], reasons: list[Any]
+) -> dict[str, Any]:
+    case_meta = cases[idx] if idx < len(cases) and isinstance(cases[idx], dict) else {}
+    return {
+        "name": str(case_meta.get("name", f"case-{idx}")),
+        "test_pass": bool(passed),
+        "score": float(scores[idx]) if idx < len(scores) else 0.0,
+        "reason": str(reasons[idx]) if idx < len(reasons) else "",
+    }
+
+
 def _summarize_eval_report(*, suite: str, mode: str, report: Any) -> dict[str, Any]:
     cases = list(getattr(report, "cases", []) or [])
     scores = list(getattr(report, "scores", []) or [])
     passes = list(getattr(report, "test_passes", []) or [])
     reasons = list(getattr(report, "reasons", []) or [])
-    rows: list[dict[str, Any]] = []
-    for idx, passed in enumerate(passes):
-        case_meta = (
-            cases[idx] if idx < len(cases) and isinstance(cases[idx], dict) else {}
-        )
-        rows.append(
-            {
-                "name": str(case_meta.get("name", f"case-{idx}")),
-                "test_pass": bool(passed),
-                "score": float(scores[idx]) if idx < len(scores) else 0.0,
-                "reason": str(reasons[idx]) if idx < len(reasons) else "",
-            }
-        )
+    rows = [
+        _summarize_case_row(idx, passed, cases, scores, reasons)
+        for idx, passed in enumerate(passes)
+    ]
     return {
         "suite": suite,
         "mode": mode,

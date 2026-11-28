@@ -1058,8 +1058,7 @@ class TestSkillsMarketplaceEndToEnd:
         _, installed = dispatch(
             "/skills install audit@acme", session_id="s1", index=s_idx, skills=index
         )
-        assert "Installed acme:audit." in installed
-        assert "scripts/check.py" in installed
+        assert "Installed acme:audit." in installed and "scripts/check.py" in installed
 
         _, shown = dispatch(
             "/skills show acme:audit", session_id="s1", index=s_idx, skills=index
@@ -1308,36 +1307,19 @@ class TestPhase18NyquistSkillsAndDispatch:
         live_dir.symlink_to(tmp_path)
         assert index.remove("acme:live") is False
 
-    def test_dispatch_skills_list_marketplace_and_browse_branches(
-        self, tmp_path, monkeypatch
-    ):
+    def test_dispatch_skills_drift_and_error_usage_branches(self, tmp_path):
         drift_ws = tmp_path / "drift_ws"
         drift_dir = _write_locked_marketplace_skill(drift_ws, "acme", "drift")
         (drift_dir / "SKILL.md").write_text(
             "---\nname: drift\ndescription: Altered\n---\n", encoding="utf-8"
         )
         drift_idx = SkillIndex(skills_dir=drift_ws / ".agent" / "skills")
+        s_idx = _session_index(drift_ws)
         _, empty_warn_list = dispatch(
-            "/skills",
-            session_id="s1",
-            index=_session_index(drift_ws),
-            skills=drift_idx,
+            "/skills", session_id="s1", index=s_idx, skills=drift_idx
         )
         assert "No skills loaded" in empty_warn_list
         assert "Skipped hash-drifted skill 'acme:drift'" in empty_warn_list
-
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        _mock_github_bundle(monkeypatch, ws)
-        s_idx = _session_index(ws)
-        skills = SkillIndex(skills_dir=ws / ".agent" / "skills")
-
-        _commits_ok = _write_locked_marketplace_skill(
-            ws, "acme", "pinned", commit_sha="b" * 40
-        )
-        skills.reload()
-        _, pop_list = dispatch("/skills", session_id="s1", index=s_idx, skills=skills)
-        assert "acme:pinned (@ bbbbbbb)" in pop_list
 
         for bad_cmd, needle in (
             ("/skills marketplace", "No marketplaces configured."),
@@ -1353,8 +1335,21 @@ class TestPhase18NyquistSkillsAndDispatch:
             ("/skills marketplace remove nope", "Unknown marketplace 'nope'."),
             ("/skills marketplace remove local", "Invalid marketplace namespace"),
         ):
-            _, reply = dispatch(bad_cmd, session_id="s1", index=s_idx, skills=skills)
+            _, reply = dispatch(bad_cmd, session_id="s1", index=s_idx, skills=drift_idx)
             assert needle in reply
+
+    def test_dispatch_skills_list_marketplace_and_browse_branches(
+        self, tmp_path, monkeypatch
+    ):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        _mock_github_bundle(monkeypatch, ws)
+        s_idx = _session_index(ws)
+        skills = SkillIndex(skills_dir=ws / ".agent" / "skills")
+        _write_locked_marketplace_skill(ws, "acme", "pinned", commit_sha="b" * 40)
+        skills.reload()
+        _, pop_list = dispatch("/skills", session_id="s1", index=s_idx, skills=skills)
+        assert "acme:pinned (@ bbbbbbb)" in pop_list
 
         local_cat = ws / "local_cat"
         (local_cat / "skills" / "two").mkdir(parents=True)
@@ -1400,9 +1395,7 @@ class TestPhase18NyquistSkillsAndDispatch:
         )
         assert removed == "Removed marketplace 'acme'."
 
-    def test_dispatch_install_update_sync_show_and_remove_branches(
-        self, tmp_path, monkeypatch
-    ):
+    def test_dispatch_install_update_and_sync_branches(self, tmp_path, monkeypatch):
         ws = tmp_path / "ws"
         ws.mkdir()
         monkeypatch.chdir(ws)
@@ -1411,18 +1404,14 @@ class TestPhase18NyquistSkillsAndDispatch:
         assert (
             "No marketplace skills installed."
             in dispatch("/skills update", session_id="s1", index=s_idx, skills=None)[1]
-        )
-        assert (
-            "No marketplace skills locked"
+            and "No marketplace skills locked"
             in dispatch("/skills sync", session_id="s1", index=s_idx, skills=None)[1]
         )
         assert (
-            "Usage: /skills show <name>"
-            == dispatch("/skills show", session_id="s1", index=s_idx, skills=None)[1]
-        )
-        assert (
-            "Usage: /skills remove <name>"
-            == dispatch("/skills remove", session_id="s1", index=s_idx, skills=None)[1]
+            dispatch("/skills show", session_id="s1", index=s_idx, skills=None)[1]
+            == "Usage: /skills show <name>"
+            and dispatch("/skills remove", session_id="s1", index=s_idx, skills=None)[1]
+            == "Usage: /skills remove <name>"
         )
 
         _mock_github_bundle(monkeypatch, ws)
@@ -1442,7 +1431,6 @@ class TestPhase18NyquistSkillsAndDispatch:
                 skills=skills,
             )[1]
         )
-
         dispatch(
             "/skills marketplace add acme/skills --name acme",
             session_id="s1",
@@ -1471,6 +1459,7 @@ class TestPhase18NyquistSkillsAndDispatch:
         )
         assert "Expecting" in sync_err
 
+    def test_dispatch_ambiguous_symlink_and_drifted_remove_branches(self, tmp_path):
         ws2 = tmp_path / "ws2"
         _write_locked_marketplace_skill(ws2, "alpha", "lint")
         _write_locked_marketplace_skill(ws2, "beta", "lint")
@@ -1508,20 +1497,20 @@ class TestPhase18NyquistSkillsAndDispatch:
         )
         assert refreshes == ["ok"]
         assert (
-            "Refused to remove symlinked skill 'acme:sym'."
-            == dispatch(
+            dispatch(
                 "/skills remove acme:sym", session_id="s1", index=s_idx2, skills=idx2
             )[1]
+            == "Refused to remove symlinked skill 'acme:sym'."
         )
         assert (
-            "Removed skill 'acme:drifted'."
-            == dispatch(
+            dispatch(
                 "/skills remove acme:drifted",
                 session_id="s1",
                 index=s_idx2,
                 skills=idx2,
                 harness_skills_refresh=lambda: None,
             )[1]
+            == "Removed skill 'acme:drifted'."
         )
         assert not drifted_dir.exists()
 
@@ -1558,8 +1547,10 @@ class TestPhase18NyquistSkillsAndDispatch:
         _write_locked_marketplace_skill(ws2, "beta", "lint")
         uniq_dir = _write_locked_marketplace_skill(ws2, "gamma", "unique")
         sources = discover_plugin_sources(ws2 / ".agent" / "skills")
-        assert str(uniq_dir) in sources
-        assert all("alpha" not in s and "beta" not in s for s in sources)
+        joined = "\n".join(sources)
+        assert (
+            str(uniq_dir) in sources and "alpha" not in joined and "beta" not in joined
+        )
 
         # /skills remove validates ns/sname and surfaces reload errors; show sanitizes ANSI.
         s_idx = _session_index(ws2)
@@ -1577,10 +1568,13 @@ class TestPhase18NyquistSkillsAndDispatch:
             skills=idx,
             harness_skills_refresh=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
         )[1]
-        assert "Removed skill 'gamma:unique'." in msg
-        assert "Skills reload failed" in msg
+        assert "Removed skill 'gamma:unique'." in msg and "Skills reload failed" in msg
 
-        # Unknown --flag tokens reject cleanly across every /skills verb (D-03).
+    def test_unknown_flag_tokens_rejected_across_skills_verbs(self, tmp_path):
+        ws2 = tmp_path / "ws_flags"
+        _write_locked_marketplace_skill(ws2, "gamma", "unique")
+        s_idx = _session_index(ws2)
+        idx = SkillIndex(skills_dir=ws2 / ".agent" / "skills")
         for bad_cmd in (
             "/skills sync --nope",
             "/skills reload --nope",

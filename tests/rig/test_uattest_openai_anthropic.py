@@ -34,13 +34,12 @@ class TestOpenAIAnthropicRig:
         assert '"o1": scenario_o1' in src
         assert '"an1": scenario_an1' in src
 
-    def test_scenario_o1_and_an1_contract_constants_and_isolation(self):
+    def test_scenario_o1_and_an1_constants_and_aws_isolation(self):
         mod = _load("scenarios_openai_anthropic", OA_ANTHROPIC)
         assert mod.RIG_OPENAI_PRIMARY == "openai/gpt-6.2-sol"
         assert mod.RIG_OPENAI_SECONDARY == "openai/gpt-6.1-terra"
         assert mod.RIG_ANTHROPIC_PRIMARY == "anthropic/claude-sonnet-5-5"
         assert mod.RIG_ANTHROPIC_SECONDARY == "anthropic/claude-haiku-5-5"
-
         rig_src = inspect.getsource(mod._run_provider_rig)
         for aws_var in (
             "-u AWS_ACCESS_KEY_ID",
@@ -50,6 +49,10 @@ class TestOpenAIAnthropicRig:
             "-u AWS_DEFAULT_PROFILE",
         ):
             assert aws_var in rig_src
+
+    def test_provider_rig_shared_contracts(self):
+        mod = _load("scenarios_openai_anthropic", OA_ANTHROPIC)
+        rig_src = inspect.getsource(mod._run_provider_rig)
         for needle in (
             "XDG_CONFIG_HOME",
             "config.yaml",
@@ -63,18 +66,17 @@ class TestOpenAIAnthropicRig:
         ):
             assert needle in rig_src
 
+    def test_provider_rig_openai_and_anthropic_scenarios(self):
+        mod = _load("scenarios_openai_anthropic", OA_ANTHROPIC)
         o1_src = inspect.getsource(mod.scenario_o1)
-        assert "RIG_OPENAI_PRIMARY" in o1_src
-        assert "RIG_OPENAI_SECONDARY" in o1_src
-        assert "OPENAI_SENTINEL_15" in o1_src
-        assert "1.05M" in o1_src
+        assert "RIG_OPENAI_PRIMARY" in o1_src and "RIG_OPENAI_SECONDARY" in o1_src
+        assert "OPENAI_SENTINEL_15" in o1_src and "1.05M" in o1_src
         assert "O1 PASS" in o1_src
-
         an1_src = inspect.getsource(mod.scenario_an1)
-        assert "RIG_ANTHROPIC_PRIMARY" in an1_src
-        assert "RIG_ANTHROPIC_SECONDARY" in an1_src
-        assert "ANTHROPIC_SENTINEL_15" in an1_src
-        assert "1.00M" in an1_src
+        assert (
+            "RIG_ANTHROPIC_PRIMARY" in an1_src and "RIG_ANTHROPIC_SECONDARY" in an1_src
+        )
+        assert "ANTHROPIC_SENTINEL_15" in an1_src and "1.00M" in an1_src
         assert "AN1 PASS" in an1_src
 
     def test_usage_end_regex_matches_cache_aware_usage_lines(self):

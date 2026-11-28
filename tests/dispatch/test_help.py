@@ -53,16 +53,23 @@ class TestHelpCommandRegistry:
         )
         assert action == "reply"
         assert msg is not None
-        assert "Built-in commands:" in msg
-        assert "Files, Search & Review:" in msg
-        assert "/help [command|skill]" in msg
-        assert "/file [filter]" in msg
-        assert "/review [--staged|<base-ref>] [focus...]" in msg
-        assert "/local:audit-deps" in msg
-        assert "/local:review [shadowed by built-in]" in msg
-        assert "Warnings:" in msg
-        assert "Skill 'review' shadowed by builtin '/review'" in msg
-        assert "Tampered drift lockfile" in msg
+        self._assert_bare_help_content(msg)
+
+    @staticmethod
+    def _assert_bare_help_content(msg: str) -> None:
+        for expected in (
+            "Built-in commands:",
+            "Files, Search & Review:",
+            "/help [command|skill]",
+            "/file [filter]",
+            "/review [--staged|<base-ref>] [focus...]",
+            "/local:audit-deps",
+            "/local:review [shadowed by built-in]",
+            "Warnings:",
+            "Skill 'review' shadowed by builtin '/review'",
+            "Tampered drift lockfile",
+        ):
+            assert expected in msg
         assert "\x1b" not in msg
         assert "\u202e" not in msg
 
@@ -112,14 +119,13 @@ class TestHelpCommandRegistry:
             index=SessionIndex(tmp_path / "sessions"),
             skills=skills,
         )
-        assert action == "reply"
-        assert msg is not None
-        assert "Built-in commands:" in msg
-        assert "/local:help [shadowed by built-in]" in msg
+        assert action == "reply" and msg is not None
+        assert (
+            "Built-in commands:" in msg and "/local:help [shadowed by built-in]" in msg
+        )
 
         detail = help_message("local:help", skills)
-        assert "shadowed by built-in" in detail
-        assert "Shadowed help skill" in detail
+        assert "shadowed by built-in" in detail and "Shadowed help skill" in detail
         assert "rename the skill to invoke it" in detail
         assert "invoke with /local:help" not in detail
 
@@ -129,8 +135,8 @@ class TestHelpCommandRegistry:
             index=SessionIndex(tmp_path / "sessions"),
             skills=skills,
         )
-        assert ns_act == "reply"
-        assert ns_msg is not None and "Unknown command" in ns_msg
+        assert ns_act == "reply" and ns_msg is not None
+        assert "Unknown command" in ns_msg
 
     def test_empty_skills_details_and_ambiguous_skill_help(self, tmp_path):
         from strands_code_cli.memory.skills import SkillEntry

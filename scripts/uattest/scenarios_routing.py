@@ -116,65 +116,59 @@ def routed_line_with_confidences(text, side=False):
     return lines[-1]
 
 
-def scenario_r1():
-    """R1: /route setup against the live split catalogs + /route validate.
+def _run_r1_setup_wizard(sess: str) -> str:
+    """Drive R1 /route setup wizard prompts and return saved confirmation pane text."""
+    send(sess, "/route setup", "Enter")
+    wait_for(sess, r"Where should the strategy live", 60, "scope-radio")
+    send(sess, "Down", "Enter")  # repo scope
+    text = wait_for(sess, r"Proposed engine order:", 60, "order-proposal")
+    assert "openrouter" in text, "proposal lacks openrouter"
+    send(sess, "Enter")  # empty accepts the proposed order
+    text = wait_for(sess, r"Pick a candidate model", 120, "candidate-radio")
+    assert "per 1M" in text, "candidate radio lacks live prices (typed fallback?)"
+    send(sess, "Enter")  # cheapest first
+    for _ in range(3):  # Done radio (same title) until decision radio
+        time.sleep(4)
+        text = pane_text(sess)
+        if "Pick the decision model" in text:
+            break
+        assert "Pick a candidate model" in text, "lost the setup flow"
+        send(sess, "Enter")  # Done is the default once picks exist
+    else:
+        raise AssertionError("decision radio never arrived")
+    time.sleep(4)  # let the decision options render past the title
+    tail = pane_text(sess).split("Pick the decision model")[-1]
+    assert "per 1M" in tail, "decision radio lacks live prices (typed fallback?)"
+    send(sess, "Enter")  # cheapest decisions-catalog entry
+    wait_for(sess, r"Local decision model tag", 60, "local-tag")
+    send(sess, "Enter")  # empty takes nimble
+    text = wait_for(
+        sess,
+        r"Pick the native Jev model|Print a one-line note",
+        60,
+        "native-or-skip",
+    )
+    if "Pick the native Jev model" in text.split("Local decision model tag")[-1]:
+        time.sleep(3)
+        tail = pane_text(sess).split("Pick the native Jev model")[-1]
+        assert "jev-1.13.0" in tail, "native radio lacks the pin"
+        send(sess, "Enter")
+        wait_for(sess, r"Print a one-line note", 60, "skip-notes")
+    send(sess, "Enter")  # skip notes stay on (default)
+    wait_for(sess, r"Enter one directive per line", 60, "directives")
+    send(sess, "Trivial asks go cheap.", "Enter")
+    time.sleep(2)
+    send(sess, "Enter")  # blank line finishes
+    return wait_for(sess, r"Routing strategy saved \(repo\)", 60, "saved")
 
-    Repo scope keeps the user's global config untouched. Asserts the
-    order proposal is accepted, the candidate radio carried live
-    chat-catalog prices, the decision radio carried live
-    decisions-catalog prices (split-catalog setup, not the typed
-    fallback), the file round-trips the enumerated id with no key
-    material, and validate reports VALID against the cached
-    decisions catalog.
-    """
+
+def scenario_r1():
+    """R1: /route setup against the live split catalogs + /route validate."""
     workdir = ensure_workdir("w1")
     sess = "uatr8r1"
     start_cli(sess, workdir)
     try:
-        send(sess, "/route setup", "Enter")
-        wait_for(sess, r"Where should the strategy live", 60, "scope-radio")
-        send(sess, "Down", "Enter")  # repo scope
-        text = wait_for(sess, r"Proposed engine order:", 60, "order-proposal")
-        assert "openrouter" in text, "proposal lacks openrouter"
-        send(sess, "Enter")  # empty accepts the proposed order
-        text = wait_for(sess, r"Pick a candidate model", 120, "candidate-radio")
-        assert "per 1M" in text, "candidate radio lacks live prices (typed fallback?)"
-        send(sess, "Enter")  # cheapest first
-        for _ in range(3):  # Done radio (same title) until decision radio
-            time.sleep(4)
-            text = pane_text(sess)
-            if "Pick the decision model" in text:
-                break
-            assert "Pick a candidate model" in text, "lost the setup flow"
-            send(sess, "Enter")  # Done is the default once picks exist
-        else:
-            raise AssertionError("decision radio never arrived")
-        time.sleep(4)  # let the decision options render past the title
-        text = pane_text(sess)
-        tail = text.split("Pick the decision model")[-1]
-        assert "per 1M" in tail, "decision radio lacks live prices (typed fallback?)"
-        send(sess, "Enter")  # cheapest decisions-catalog entry
-        wait_for(sess, r"Local decision model tag", 60, "local-tag")
-        send(sess, "Enter")  # empty takes nimble
-        # Native pick appears only with a key in the environment.
-        text = wait_for(
-            sess,
-            r"Pick the native Jev model|Print a one-line note",
-            60,
-            "native-or-skip",
-        )
-        if "Pick the native Jev model" in text.split("Local decision model tag")[-1]:
-            time.sleep(3)  # let the radio options render past the title
-            tail = pane_text(sess).split("Pick the native Jev model")[-1]
-            assert "jev-1.13.0" in tail, "native radio lacks the pin"
-            send(sess, "Enter")  # pin (default)
-            wait_for(sess, r"Print a one-line note", 60, "skip-notes")
-        send(sess, "Enter")  # skip notes stay on (default)
-        wait_for(sess, r"Enter one directive per line", 60, "directives")
-        send(sess, "Trivial asks go cheap.", "Enter")
-        time.sleep(2)
-        send(sess, "Enter")  # blank line finishes
-        text = wait_for(sess, r"Routing strategy saved \(repo\)", 60, "saved")
+        text = _run_r1_setup_wizard(sess)
         assert "Live catalog unreachable" not in text, "catalog fetch failed"
         assert "Decisions catalog unreachable" not in text, "decisions fetch failed"
         assert re.search(r"1 candidate, engine order ", text), "summary mismatch"
@@ -257,15 +251,31 @@ def scenario_r2():
         stop_cli(sess)
 
 
-def scenario_r3():
-    """R3: end-to-end routed turn on Bedrock + toggle round-trip.
+def _assert_r3_initial_turn_and_cost(sess: str) -> None:
+    """Verify initial routed turn and /cost openrouter breakdown in R3."""
+    send(sess, "/route validate", "Enter")
+    text = wait_for(sess, r"Routing strategy VALID", 60, "valid")
+    assert "not in the cached decisions catalog" not in text, "decision id cache miss"
+    send(sess, "/route on", "Enter")
+    wait_for(sess, r"Routing on", 60, "explicit-on")
+    send(sess, "Reply with exactly these 3 words: alpha beta gamma", "Enter")
+    text, _ = wait_routed(sess, 120, "routed-line")
+    routed_line_with_confidences(text)
+    assert "Routing held" not in text, "openrouter engine held current"
+    text, _ = wait_main_end(sess)
+    assert "alpha beta gamma" in text.lower(), "turn not served"
+    cost_before = len(re.findall(r"Routing:", pane_text(sess)))
+    send(sess, "/cost", "Enter")
+    text = wait_for_new(sess, r"Routing:", 60, "cost-routing", before=cost_before)
+    assert "via openrouter" in text and re.search(
+        r"\[model \d+%, effort \d+%]", text
+    ), "cost entry lacks confidences"
+    assert re.search(r"via openrouter \$\d+\.\d{4}", text), "cost entry lacks spend"
+    assert "[held]" not in text, "held marker in cost report"
 
-    Decision via the live decisions catalog cheapest id; the routed
-    turn serves on Bedrock with both confidences on the Routed line;
-    /cost shows the compact Routing entry with reported spend. Then
-    /route off suppresses routing for a turn and /route on restores
-    it; any hold note must match the held-on shape.
-    """
+
+def scenario_r3():
+    """R3: end-to-end routed turn on Bedrock + toggle round-trip."""
     workdir = ensure_workdir("w3")
     decision = live_decision_id()
     print(f"[r3] decision model: {decision}", flush=True)
@@ -292,30 +302,8 @@ def scenario_r3():
                 f"  decision_model: {decision}\n"
             ),
         )
-        send(sess, "/route validate", "Enter")
-        text = wait_for(sess, r"Routing strategy VALID", 60, "valid")
-        assert "not in the cached decisions catalog" not in text, (
-            "decision id cache miss"
-        )
-        send(sess, "/route on", "Enter")  # file landed after boot; enable explicitly
-        wait_for(sess, r"Routing on", 60, "explicit-on")
-        send(sess, "Reply with exactly these 3 words: alpha beta gamma", "Enter")
-        text, _ = wait_routed(sess, 120, "routed-line")
-        routed_line_with_confidences(text)
-        assert "Routing held" not in text, "openrouter engine held current"
-        text, _ = wait_main_end(sess)
-        assert "alpha beta gamma" in text.lower(), "turn not served"
-        cost_before = len(re.findall(r"Routing:", pane_text(sess)))
-        send(sess, "/cost", "Enter")
-        text = wait_for_new(sess, r"Routing:", 60, "cost-routing", before=cost_before)
-        assert "via openrouter" in text, "decision engine not openrouter"
-        assert re.search(r"\[model \d+%, effort \d+%]", text), (
-            "cost entry lacks confidences"
-        )
-        assert re.search(r"via openrouter \$\d+\.\d{4}", text), "cost entry lacks spend"
-        assert "[held]" not in text, "held marker in cost report"
-        snap = pane_text(sess)
-        routed_before = snap.count("Routed \u2192")
+        _assert_r3_initial_turn_and_cost(sess)
+        routed_before = pane_text(sess).count("Routed \u2192")
         off_before = len(re.findall(r"Routing off", pane_text(sess)))
         send(sess, "/route off", "Enter")
         wait_for_new(sess, r"Routing off", 60, "off", before=off_before)
@@ -332,8 +320,6 @@ def scenario_r3():
         text, _ = wait_routed(sess, 120, "routed-again", after=marked)
         final_cost_before = oncheck_cost_before
         if text.count("Routed \u2192") != routed_before + 1:
-            # Transient decision-API failure holds (D-08); the product
-            # retries next ask, so the rig gets one retry too.
             print("[r3] held once, retrying the ask", flush=True)
             assert HOLD_NOTE_RE.search(text), "hold note shape mismatch"
             held_text, _ = wait_main_end(sess, after=oncheck_cost_before)

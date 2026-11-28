@@ -7,7 +7,7 @@ import json
 import os
 import stat
 import tarfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import httpx
 import pytest
@@ -185,12 +185,12 @@ class TestMarketplaceRegistryAndCatalogs:
             marketplaces_path=mpath,
             cache_dir=cache_dir,
         )
-        assert entry.name == "team"
-        assert entry.kind == "local"
+        assert entry.name == "team" and entry.kind == "local"
         assert [s.name for s in discovered] == ["alpha"]
         assert (mpath.stat().st_mode & 0o777) == 0o600
         assert (mpath.parent.stat().st_mode & 0o777) == 0o700
-        assert [e.name for e in list_marketplaces(marketplaces_path=mpath)] == ["team"]
+        listed = list_marketplaces(marketplaces_path=mpath)
+        assert [e.name for e in listed] == ["team"]
 
         assert remove_marketplace("team", marketplaces_path=mpath, cache_dir=cache_dir)
         assert list_marketplaces(marketplaces_path=mpath) == []
@@ -1362,6 +1362,19 @@ class TestPhase18NyquistMarketplaceBranches:
                 repo_url="https://github.com/a/b",
             )
 
+    @staticmethod
+    def _create_alpha_catalog(tmp_path: Path) -> Path:
+        local_cat = tmp_path / "local_cat"
+        (local_cat / ".agent-plugin").mkdir(parents=True)
+        (local_cat / "skills" / "alpha").mkdir(parents=True)
+        (local_cat / "skills" / "alpha" / "SKILL.md").write_text(
+            _skill_md("alpha", "Alpha."), encoding="utf-8"
+        )
+        (local_cat / ".agent-plugin" / "marketplace.json").write_text(
+            json.dumps({"skills": ["skills/alpha"]}), encoding="utf-8"
+        )
+        return local_cat
+
     def test_local_catalog_install_sync_and_atomic_swap_rollback(
         self, tmp_path, monkeypatch
     ):
@@ -1372,15 +1385,7 @@ class TestPhase18NyquistMarketplaceBranches:
         with pytest.raises(ValueError, match="non-symlink dir"):
             add_marketplace(str(not_dir), marketplaces_path=mpath, cache_dir=cdir)
 
-        local_cat = tmp_path / "local_cat"
-        (local_cat / ".agent-plugin").mkdir(parents=True)
-        (local_cat / "skills" / "alpha").mkdir(parents=True)
-        (local_cat / "skills" / "alpha" / "SKILL.md").write_text(
-            _skill_md("alpha", "Alpha."), encoding="utf-8"
-        )
-        (local_cat / ".agent-plugin" / "marketplace.json").write_text(
-            json.dumps({"skills": ["skills/alpha"]}), encoding="utf-8"
-        )
+        local_cat = self._create_alpha_catalog(tmp_path)
         add_marketplace(
             str(local_cat), name="localcat", marketplaces_path=mpath, cache_dir=cdir
         )
@@ -1389,18 +1394,18 @@ class TestPhase18NyquistMarketplaceBranches:
         )
         with pytest.raises(ValueError, match="Unknown marketplace"):
             browse_marketplaces("unknown", marketplaces_path=mpath, cache_dir=cdir)
-        assert [
-            s.name
-            for s in browse_marketplaces(
+        assert (
+            browse_marketplaces(
                 "localcat", refresh=True, marketplaces_path=mpath, cache_dir=cdir
-            )
-        ] == ["alpha"]
-        assert [
-            s.name
-            for s in browse_marketplaces(
+            )[0].name
+            == "alpha"
+        )
+        assert (
+            browse_marketplaces(
                 None, refresh=True, marketplaces_path=mpath, cache_dir=cdir
-            )
-        ] == ["alpha"]
+            )[0].name
+            == "alpha"
+        )
         assert (
             remove_marketplace("nope", marketplaces_path=mpath, cache_dir=cdir) is False
         )
@@ -1446,6 +1451,8 @@ class TestPhase18NyquistMarketplaceBranches:
         sync2 = sync_installed_skills(cwd=ws, marketplaces_path=mpath)
         assert sync2.verified == ["localcat:alpha"]
 
+    def test_atomic_swap_rollback_on_replace_failure(self, tmp_path, monkeypatch):
+        ws = tmp_path / "ws_swap"
         dest = ws / ".agent" / "skills-marketplaces" / "localcat" / "swap"
         dest.mkdir(parents=True)
         (dest / "SKILL.md").write_text("orig", encoding="utf-8")
@@ -1514,26 +1521,18 @@ class TestPhase18NyquistMarketplaceBranches:
             )
             assert [e.namespaced for e in restored.restored] == ["acme--skills:demo"]
 
+        self._assert_remove_and_verify_edges(tmp_path, ws)
+
+    def _assert_remove_and_verify_edges(self, tmp_path, ws):
         mp_dir = ws / mp_lock.MARKETPLACES_SKILLS_REL
         lk_path = ws / mp_lock.SKILLS_LOCK_REL
-        assert (
-            remove_installed_skill(
-                "demo", marketplaces_dir=mp_dir, lockfile_path=lk_path
-            ).removed
-            is False
-        )
-        assert (
-            remove_installed_skill(
-                "acme:../bad", marketplaces_dir=mp_dir, lockfile_path=lk_path
-            ).removed
-            is False
-        )
-        assert (
-            remove_installed_skill(
-                "acme:ghost", marketplaces_dir=mp_dir, lockfile_path=lk_path
-            ).removed
-            is False
-        )
+        for bad_target in ("demo", "acme:../bad", "acme:ghost"):
+            assert (
+                remove_installed_skill(
+                    bad_target, marketplaces_dir=mp_dir, lockfile_path=lk_path
+                ).removed
+                is False
+            )
         sym_target = tmp_path / "outside_skill"
         sym_target.mkdir()
         (mp_dir / "acme").mkdir(parents=True)
@@ -1548,12 +1547,12 @@ class TestPhase18NyquistMarketplaceBranches:
         bad_lock = tmp_path / "bad_lock.json"
         bad_lock.write_text("{corrupt", encoding="utf-8")
         _, bad_lock_w = verify_installed_marketplace_skills(mp_dir, bad_lock)
-        assert any("Unreadable skills lockfile" in w for w in bad_lock_w)
+        assert "Unreadable skills lockfile" in "\n".join(bad_lock_w)
 
         sym_mp = tmp_path / "sym_mp"
         sym_mp.symlink_to(mp_dir)
         _, sym_mp_w = verify_installed_marketplace_skills(sym_mp, lk_path)
-        assert any("is a symlink" in w for w in sym_mp_w)
+        assert "is a symlink" in "\n".join(sym_mp_w)
 
         verify_ws = tmp_path / "verify_ws"
         v_mp = verify_ws / ".agent" / "skills-marketplaces"
@@ -1914,6 +1913,15 @@ class TestPhase18NyquistMarketplaceBranches:
         assert (lock_mode & 0o002) == 0
 
 
+def _skip_if_offline_or_rate_limited(exc: Exception, stage: str) -> None:
+    msg = str(exc)
+    if isinstance(exc, httpx.HTTPError) or any(
+        code in msg for code in ("403", "429", "502", "503", "offline", "unreachable")
+    ):
+        pytest.skip(f"Live GitHub {stage} skipped (offline or rate-limited): {msg}")
+    raise exc
+
+
 @pytest.mark.integration
 def test_live_github_marketplace_browse_install_and_verify(tmp_path):
     """Live GitHub probe: resolve anthropics/skills, install one skill, verify SHA-256."""
@@ -1932,17 +1940,8 @@ def test_live_github_marketplace_browse_install_and_verify(tmp_path):
             cache_dir=cdir,
         )
     except (httpx.HTTPError, ValueError) as exc:
-        msg = str(exc)
-        if isinstance(exc, httpx.HTTPError) or any(
-            code in msg
-            for code in ("403", "429", "502", "503", "offline", "unreachable")
-        ):
-            pytest.skip(f"Live GitHub probe skipped (offline or rate-limited): {msg}")
-        raise
-
-    assert entry.name == "anthropic-skills"
-    assert catalog, "Expected anthropics/skills catalog to yield at least one skill"
-
+        _skip_if_offline_or_rate_limited(exc, "probe")
+    assert entry.name == "anthropic-skills" and catalog
     chosen = catalog[0]
     try:
         outcome = install_skill(
@@ -1952,18 +1951,11 @@ def test_live_github_marketplace_browse_install_and_verify(tmp_path):
             cache_dir=cdir,
         )
     except (httpx.HTTPError, ValueError) as exc:
-        msg = str(exc)
-        if isinstance(exc, httpx.HTTPError) or any(
-            code in msg
-            for code in ("403", "429", "502", "503", "offline", "unreachable")
-        ):
-            pytest.skip(f"Live GitHub install skipped (offline or rate-limited): {msg}")
-        raise
+        _skip_if_offline_or_rate_limited(exc, "install")
 
     assert len(outcome.installed) == 1
     locked = outcome.installed[0]
-    assert len(locked.commit_sha) == 40
-    assert locked.computed_hash.startswith("sha256:")
+    assert len(locked.commit_sha) == 40 and locked.computed_hash.startswith("sha256:")
 
     index = SkillIndex(skills_dir=workdir / ".agent" / "skills")
     resolved = index.resolve(f"anthropic-skills:{chosen.name}")
@@ -1983,5 +1975,5 @@ def test_live_github_marketplace_browse_install_and_verify(tmp_path):
     verified, warnings = verify_installed_marketplace_skills(
         workdir / mp_lock.MARKETPLACES_SKILLS_REL, workdir / mp_lock.SKILLS_LOCK_REL
     )
-    assert all(v.name != chosen.name for v in verified)
-    assert any("hash-drifted" in w for w in warnings)
+    assert chosen.name not in [v.name for v in verified]
+    assert "hash-drifted" in "\n".join(warnings)

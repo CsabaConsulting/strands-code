@@ -72,26 +72,39 @@ def _write_xdg_model(xdg: str, model_id: str) -> None:
         handle.write(f"model: {model_id}\n")
 
 
+def _nonempty_lines(text: str) -> list[str]:
+    return [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+
+
+def _has_bare_prompt(lines: list[str]) -> bool:
+    return (
+        bool(lines)
+        and lines[-1] == ">"
+        and "Memory proposal" not in "\n".join(lines[-12:])
+    )
+
+
+def _is_idle_prompt_ready(sess: str) -> str | None:
+    """Return pane text if settled at bare ``>`` without Memory proposal, else None."""
+    lines = _nonempty_lines(pane_text(sess))
+    if "Memory proposal" in "\n".join(lines[-12:]):
+        send(sess, "Enter")
+        time.sleep(2)
+        return None
+    if not lines or lines[-1] != ">":
+        return None
+    time.sleep(2)
+    refreshed = pane_text(sess)
+    return refreshed if _has_bare_prompt(_nonempty_lines(refreshed)) else None
+
+
 def _wait_idle_prompt(sess: str, timeout: int = 30) -> str:
     """Wait until the trailing prompt is idle, dismissing any Memory proposal."""
     end = time.time() + timeout
     while time.time() < end:
-        text = pane_text(sess)
-        lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
-        if "Memory proposal" in "\n".join(lines[-12:]):
-            send(sess, "Enter")
-            time.sleep(2)
-            continue
-        if lines and lines[-1] == ">":
-            time.sleep(2)
-            refreshed = pane_text(sess)
-            post_lines = [ln.rstrip() for ln in refreshed.splitlines() if ln.strip()]
-            if (
-                post_lines
-                and post_lines[-1] == ">"
-                and "Memory proposal" not in "\n".join(post_lines[-12:])
-            ):
-                return refreshed
+        ready = _is_idle_prompt_ready(sess)
+        if ready is not None:
+            return ready
         time.sleep(1)
     raise AssertionError("TIMEOUT waiting for idle prompt")
 

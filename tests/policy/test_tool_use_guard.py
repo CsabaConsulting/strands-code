@@ -178,10 +178,19 @@ class TestRejectCallerToolUseHook:
 
 
 class TestThreeSiteHookRegistration:
+    @staticmethod
+    def _assert_rejects_caller_tool_use(agent, uid: str) -> None:
+        assert getattr(agent, "_reject_tool_use_hook_registered", False) is True
+        agent.model = _RecordingModel()
+        res = agent([{"toolUse": {"toolUseId": uid, "name": "shell", "input": {}}}])
+        assert CALLER_TOOL_USE_ERROR in str(res) and agent.model.called is False
+
     def test_all_three_cli_agent_factories_register_guard_hook(
         self, tmp_path, monkeypatch
     ):
         from strands_harness.tools.subagent import AgentSpec
+
+        from strands_code_cli.policy.monty import close_agent_repls
 
         monkeypatch.chdir(tmp_path)
         main_agent = build_agent(
@@ -189,28 +198,14 @@ class TestThreeSiteHookRegistration:
             tmp_path / "sessions",
             model="bedrock/us.anthropic.claude-sonnet-4-6",
         )
-        assert getattr(main_agent, "_reject_tool_use_hook_registered", False) is True
-        main_agent.model = _RecordingModel()
-        res_main = main_agent(
-            [{"toolUse": {"toolUseId": "m1", "name": "shell", "input": {}}}]
-        )
-        assert CALLER_TOOL_USE_ERROR in str(res_main)
-        assert main_agent.model.called is False
+        self._assert_rejects_caller_tool_use(main_agent, "m1")
 
         parent_kwargs = dict(main_agent._harness_kwargs)
         parent_kwargs["memory"] = False
         parent_kwargs["model"] = "bedrock/us.anthropic.claude-sonnet-4-6"
         parent_kwargs["_parent_agent"] = main_agent
         btw_agent, _ = build_btw_agent(parent_kwargs, [], "side question?")
-        assert getattr(btw_agent, "_reject_tool_use_hook_registered", False) is True
-        btw_agent.model = _RecordingModel()
-        res_btw = btw_agent(
-            [{"toolUse": {"toolUseId": "b1", "name": "shell", "input": {}}}]
-        )
-        assert CALLER_TOOL_USE_ERROR in str(res_btw)
-        assert btw_agent.model.called is False
-
-        from strands_code_cli.policy.monty import close_agent_repls
+        self._assert_rejects_caller_tool_use(btw_agent, "b1")
 
         sub_kwargs = dict(main_agent._harness_kwargs)
         sub_kwargs["memory"] = False
@@ -219,13 +214,6 @@ class TestThreeSiteHookRegistration:
         child_agent = sub_tool._builder(
             AgentSpec(task="inspect", model="bedrock/us.anthropic.claude-sonnet-4-6")
         )
-        assert getattr(child_agent, "_reject_tool_use_hook_registered", False) is True
-        child_agent.model = _RecordingModel()
-        res_child = child_agent(
-            [{"toolUse": {"toolUseId": "c1", "name": "shell", "input": {}}}]
-        )
-        assert CALLER_TOOL_USE_ERROR in str(res_child)
-        assert child_agent.model.called is False
-        close_agent_repls(child_agent)
-        close_agent_repls(btw_agent)
-        close_agent_repls(main_agent)
+        self._assert_rejects_caller_tool_use(child_agent, "c1")
+        for ag in (child_agent, btw_agent, main_agent):
+            close_agent_repls(ag)

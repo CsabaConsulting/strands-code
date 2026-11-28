@@ -164,12 +164,10 @@ class TestPreflightGate:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
         assert preflight_credentials(probe=_no_creds) == "openai/gpt-6.2-sol"
 
-    def test_meta_ambient_auto_pick_priority_and_helpers(self, monkeypatch, capsys):
+    def test_meta_credential_helpers(self):
         from strands_code_cli.model.credentials import (
-            META_DEFAULT_BASE_URL,
             has_meta_credentials,
             meta_api_key,
-            meta_base_url,
         )
 
         assert has_meta_credentials({}) is False
@@ -181,6 +179,13 @@ class TestPreflightGate:
         )
         assert meta_api_key({"META_API_KEY": " sec "}) == "sec"
         assert meta_api_key({}) is None
+
+    def test_meta_base_url_helper(self):
+        from strands_code_cli.model.credentials import (
+            META_DEFAULT_BASE_URL,
+            meta_base_url,
+        )
+
         assert meta_base_url({}) == META_DEFAULT_BASE_URL
         assert (
             meta_base_url({"META_BASE_URL": "https://meta-proxy.local/v1/"})
@@ -194,11 +199,11 @@ class TestPreflightGate:
             with pytest.raises(ValueError):
                 meta_base_url({"META_BASE_URL": bad_url})
 
+    def test_meta_ambient_auto_pick_priority(self, monkeypatch):
         monkeypatch.setenv("MODEL_API_KEY", "any-meta-token")
         assert (
             preflight_credentials(probe=_no_creds) == "meta/muse-spark-1.3-contributor"
         )
-        # Priority: OpenAI beats Meta; Meta beats OpenRouter error
         monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
         assert (
             preflight_credentials(probe=_no_creds) == "meta/muse-spark-1.3-contributor"
@@ -213,6 +218,9 @@ class TestPreflightGate:
         assert (
             preflight_credentials(probe=_no_creds) == "meta/muse-spark-1.3-contributor"
         )
+
+    def test_meta_preflight_base_url_and_explicit_key(self, monkeypatch, capsys):
+        monkeypatch.setenv("META_API_KEY", "fallback-token")
         monkeypatch.setenv("META_BASE_URL", "ftp://bad.example/v1")
         with pytest.raises(typer.Exit) as exc_info:
             preflight_credentials(probe=_no_creds)

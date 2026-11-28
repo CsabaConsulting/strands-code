@@ -36,7 +36,7 @@ class TestUpstreamRig:
         src = DRIVER.read_text()
         assert '"u1"' in src and '"u2"' in src and '"u3"' in src
 
-    def test_scenarios_use_shared_constants_and_xdg_isolation(self):
+    def test_scenarios_use_shared_constants(self):
         assert upstream.RIG_MISTRAL_2402 == "mistral.mistral-large-2402-v1:0"
         assert upstream.RIG_PIXTRAL_2502 == "us.mistral.pixtral-large-2502-v1:0"
         assert upstream.RIG_SONNET_46 == "bedrock/us.anthropic.claude-sonnet-4-6"
@@ -45,14 +45,17 @@ class TestUpstreamRig:
             upstream.RIG_HAIKU_45
             == "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
         )
+
+    def test_scenarios_use_xdg_isolation_and_constant_names(self):
         src_u1 = inspect.getsource(upstream.scenario_u1)
         src_u2 = inspect.getsource(upstream.scenario_u2)
         src_u3 = inspect.getsource(upstream.scenario_u3)
         assert "RIG_MISTRAL_2402" in src_u1 and "RIG_PIXTRAL_2502" in src_u1
         assert "RIG_SONNET_46" in src_u2 and "RIG_NOVA_2_LITE" in src_u2
         assert "RIG_HAIKU_45" in src_u3
-        for src in (src_u1, src_u2, src_u3):
-            assert "XDG_CONFIG_HOME" in src
+        assert "XDG_CONFIG_HOME" in src_u1
+        assert "XDG_CONFIG_HOME" in src_u2
+        assert "XDG_CONFIG_HOME" in src_u3
 
     def test_usage_end_regex_matches_priced_and_unpriced_lines(self):
         assert upstream.USAGE_END_RE.search("turn output\n  1.00K (1%) $0.00\n> ")
@@ -61,7 +64,7 @@ class TestUpstreamRig:
         assert upstream.USAGE_END_RE.search("  6.00K (5%) $0.00 actual\n")
         assert not upstream.USAGE_END_RE.search("turn output\n> ")
 
-    def test_scenario_contracts(self):
+    def test_u1_scenario_contracts(self):
         u1 = inspect.getsource(upstream.scenario_u1)
         assert "streaming disabled for" in u1
         assert "UNARY_TOOL_SENTINEL_13" in u1
@@ -69,6 +72,7 @@ class TestUpstreamRig:
         assert "_write_xdg_capabilities" not in u1
         assert "U1 PASS" in u1
 
+    def test_u2_scenario_contracts(self):
         u2 = inspect.getsource(upstream.scenario_u2)
         assert "--session-id" in u2
         assert "of 1.00M" in u2
@@ -76,6 +80,7 @@ class TestUpstreamRig:
         assert "391" in u2
         assert "U2 PASS" in u2
 
+    def test_u3_scenario_contracts(self):
         u3 = inspect.getsource(upstream.scenario_u3)
         hitl_pat = r"Approve\? \[main\] shell — echo HITL_OK_13"
         assert hitl_pat in u3

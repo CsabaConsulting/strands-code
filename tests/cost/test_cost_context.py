@@ -782,6 +782,18 @@ class TestContextOps:
         report = context_report(agent, "mystery/acme-1")
         assert "n/a" in report
 
+    @staticmethod
+    def _assert_tool_pairs_balanced(messages: list[dict[str, Any]]) -> None:
+        uses: list[str] = []
+        results: list[str] = []
+        for message in messages:
+            for block in message.get("content", []):
+                if "toolUse" in block:
+                    uses.append(block["toolUse"]["toolUseId"])
+                if "toolResult" in block:
+                    results.append(block["toolResult"]["toolUseId"])
+        assert sorted(uses) == sorted(results)
+
     def test_compact_preserves_pairs_and_replays_last_user(self, tmp_path):
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
         agent.messages.extend(_pair_history())
@@ -792,20 +804,7 @@ class TestContextOps:
         assert len(agent.messages) < n_before
         texts = _texts(agent)
         assert any(SUMMARY_MARKER in t for t in texts)
-        # Pair atomicity: no orphan toolUse without its toolResult and vice versa.
-        uses = [
-            block["toolUse"]["toolUseId"]
-            for message in agent.messages
-            for block in message.get("content", [])
-            if "toolUse" in block
-        ]
-        results = [
-            block["toolResult"]["toolUseId"]
-            for message in agent.messages
-            for block in message.get("content", [])
-            if "toolResult" in block
-        ]
-        assert sorted(uses) == sorted(results)
+        self._assert_tool_pairs_balanced(agent.messages)
         assert any("latest ask" in t for t in texts)
 
     def test_compact_never_emits_tool_result_summary(self, tmp_path):
@@ -948,19 +947,7 @@ class TestCostRouterBranches:
         texts = _texts(agent)
         assert any(SUMMARY_MARKER in t for t in texts)
         assert any("latest ask" in t for t in texts)
-        uses = {
-            block["toolUse"]["toolUseId"]
-            for msg in agent.messages
-            for block in msg.get("content", [])
-            if "toolUse" in block
-        }
-        results = {
-            block["toolResult"]["toolUseId"]
-            for msg in agent.messages
-            for block in msg.get("content", [])
-            if "toolResult" in block
-        }
-        assert sorted(uses) == sorted(results)
+        TestContextOps._assert_tool_pairs_balanced(agent.messages)
 
     def test_clear_keeps_session_id_exact_reply(self, tmp_path):
         from strands_code_cli.dispatch.core import dispatch
@@ -1530,41 +1517,34 @@ class TestCacheAwareUsageAndCost:
             0,
         )
 
-    def test_meta_muse_static_pricing_50x_cache_window_usage_and_scrub(
-        self, monkeypatch
+    @pytest.mark.parametrize(
+        ("model_id", "expected_price", "expected_cache"),
+        [
+            (
+                "meta/muse-spark-1.3-contributor",
+                (0.10, 0.20),
+                (0.10, 0.002, 0.10, 0.20),
+            ),
+            ("meta/muse-spark-1.3", (1.25, 4.25), (1.25, 0.15, 1.25, 4.25)),
+            ("meta/muse-wonder-1.0", (4.00, 20.00), (4.00, 0.20, 4.00, 20.00)),
+            ("meta/muse-ember-1.0", (0.10, 0.50), (0.10, 0.004, 0.10, 0.50)),
+        ],
+    )
+    def test_meta_muse_static_pricing_and_windows(
+        self, monkeypatch, model_id, expected_price, expected_cache
     ):
+        monkeypatch.setattr(live_pricing, "openrouter_entry", lambda _id: None)
+        monkeypatch.setattr(live_pricing, "litellm_entry", lambda _id: None)
+        assert cost_context.price_for(model_id) == expected_price
+        assert cost_context.cache_prices_for(model_id) == pytest.approx(expected_cache)
+        assert window_for(model_id) == 1_048_576
+
+    def test_meta_muse_inclusive_usage_and_scrub(self, monkeypatch):
         from strands_code_cli.cost.cost_context import scrub_credentials
         from strands_code_cli.loop.metrics import record_turn_metrics
 
         monkeypatch.setattr(live_pricing, "openrouter_entry", lambda _id: None)
         monkeypatch.setattr(live_pricing, "litellm_entry", lambda _id: None)
-
-        assert cost_context.price_for("meta/muse-spark-1.3-contributor") == (0.10, 0.20)
-        assert cost_context.price_for("meta/muse-spark-1.3") == (1.25, 4.25)
-        assert cost_context.price_for("meta/muse-wonder-1.0") == (4.00, 20.00)
-        assert cost_context.price_for("meta/muse-ember-1.0") == (0.10, 0.50)
-
-        assert cost_context.cache_prices_for(
-            "meta/muse-spark-1.3-contributor"
-        ) == pytest.approx((0.10, 0.002, 0.10, 0.20))
-        assert cost_context.cache_prices_for("meta/muse-ember-1.0") == pytest.approx(
-            (0.10, 0.004, 0.10, 0.50)
-        )
-        assert cost_context.cache_prices_for("meta/muse-wonder-1.0") == pytest.approx(
-            (4.00, 0.20, 4.00, 20.00)
-        )
-        assert cost_context.cache_prices_for("meta/muse-spark-1.3") == pytest.approx(
-            (1.25, 0.15, 1.25, 4.25)
-        )
-        for mid in (
-            "meta/muse-spark-1.3-contributor",
-            "meta/muse-spark-1.3",
-            "meta/muse-wonder-1.0",
-            "meta/muse-ember-1.0",
-        ):
-            assert window_for(mid) == 1_048_576
-
-        # Probe-verified inclusive inputTokens on Meta /v1/responses
         turns: list[dict[str, Any]] = []
         line = record_turn_metrics(
             self._usage_result(1250, 129, cache_read=226, total_tok=1379),

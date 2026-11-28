@@ -175,19 +175,24 @@ class TestRadioChoice:
             assert text.count("(*)") == 1
             assert not text.endswith("\n")
 
+    @staticmethod
+    def _render_window(values, selected: int, top: int, visible: int) -> str:
+        return "".join(
+            chunk
+            for _, chunk in choice_module._choice_fragments(
+                values, selected, top=top, visible=visible
+            )
+        )
+
     def test_window_renders_visible_slice_only(self):
         # Long lists (Bedrock discovery returns 50+ models) render only the
         # visible window so the frame fits the terminal; the highlight must
         # sit on the selected row inside the window.
         values = [(f"v{i}", f"Model-{i:02d}") for i in range(10)]
-        text = "".join(
-            chunk
-            for _, chunk in choice_module._choice_fragments(values, 7, top=5, visible=4)
-        )
+        text = self._render_window(values, 7, top=5, visible=4)
         assert "Model-07" in text
         assert text.count("(*)") == 1
-        marked = [line for line in text.split("\n") if "(*)" in line]
-        assert marked == [" (*) Model-07"]
+        assert [line for line in text.split("\n") if "(*)" in line] == [" (*) Model-07"]
         for label in ("Model-00", "Model-04", "Model-09"):
             assert label not in text
         assert not text.endswith("\n")
@@ -321,12 +326,7 @@ class TestDialogGuard:
         assert get_typeahead(probe) == []
         assert stdin_guard.held() is False  # released on the error path
 
-    def test_dialog_sanitizes_title_and_option_labels(self):
-        import io
-
-        from prompt_toolkit.input.defaults import create_pipe_input
-        from prompt_toolkit.output.plain_text import PlainTextOutput
-
+    def test_choice_fragments_sanitize_option_labels(self):
         frags = choice_module._choice_fragments(
             [("v", "ok \x1b[31mred\x1b[0m\x1b]52;c;cHdu\x07\u202e")], 0
         )
@@ -334,6 +334,12 @@ class TestDialogGuard:
         assert rendered_opts == " (*) ok red"
         assert "\x1b" not in rendered_opts
         assert "\u202e" not in rendered_opts
+
+    def test_dialog_sanitizes_title_and_option_labels(self):
+        import io
+
+        from prompt_toolkit.input.defaults import create_pipe_input
+        from prompt_toolkit.output.plain_text import PlainTextOutput
 
         buf = io.StringIO()
         with create_pipe_input() as inp:

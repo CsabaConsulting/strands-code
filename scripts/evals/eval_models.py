@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-import unicodedata
 from typing import Any
 
 from strands_code_cli.model.resolve import resolve_harness_model
+from strands_code_cli.platform_io import has_unsafe_chars
 
 SUPPORTED_PROVIDER_PREFIXES: tuple[str, ...] = (
     "bedrock/",
@@ -32,9 +32,7 @@ def validate_model_spec(model_ref: str | None) -> str:
             f"{SUPPORTED_PROVIDER_PREFIXES!r}"
         )
     _prefix, model_id = normalized.split("/", 1)
-    if not model_id or any(
-        ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf") for ch in model_id
-    ):
+    if not model_id or has_unsafe_chars(model_id):
         raise ValueError(
             "Model identifier after provider prefix must be non-empty and free of whitespace or control characters"
         )

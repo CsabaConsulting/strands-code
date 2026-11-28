@@ -638,31 +638,35 @@ class TestEngineChain:
         decide(_strategy(), current_model=SONNET, side=False, ask="hi")
         assert len(seen) == 2  # model call first, effort call second
         for call in seen:
-            assert call["url"] == OPENROUTER_DECISIONS_URL
-            assert call["url"] == "https://openrouter.ai/api/alpha/decisions"
-            assert call["body"]["model"] == "cheap/decider"
+            assert (
+                call["url"]
+                == OPENROUTER_DECISIONS_URL
+                == "https://openrouter.ai/api/alpha/decisions"
+                and call["body"]["model"] == "cheap/decider"
+                and call["auth"] == "Bearer " + "test-key"
+                and call["timeout"] == 10
+            )
             assert call["body"]["state"] == {
                 "ask": "hi",
                 "directives": "trivial asks go cheap",
                 "side": False,
             }
-            assert "response_format" not in call["body"]  # no legacy JSON mode
-            assert "messages" not in call["body"] and "max_tokens" not in call["body"]
-            assert call["auth"] == "Bearer " + "test-key"  # header-only
-            assert call["timeout"] == 10
+            assert (
+                "response_format" not in call["body"]
+                and "messages" not in call["body"]
+                and "max_tokens" not in call["body"]
+            )
         first, second = seen[0]["body"], seen[1]["body"]
-        assert set(first["questions"]) == {"pick_model"}  # sequential, never merged
-        assert first["questions"]["pick_model"]["type"] == "choice"
-        assert set(first["questions"]["pick_model"]["criteria"]) == {
-            HAIKU,
-            NOVA_MICRO,
-        }
-        assert set(second["questions"]) == {"pick_effort"}
-        assert second["questions"]["pick_effort"]["type"] == "choice"
-        assert set(second["questions"]["pick_effort"]["criteria"]) == {
-            "low",
-            "high",
-        }
+        assert (
+            set(first["questions"]) == {"pick_model"}
+            and first["questions"]["pick_model"]["type"] == "choice"
+        )
+        assert set(first["questions"]["pick_model"]["criteria"]) == {HAIKU, NOVA_MICRO}
+        assert (
+            set(second["questions"]) == {"pick_effort"}
+            and second["questions"]["pick_effort"]["type"] == "choice"
+        )
+        assert set(second["questions"]["pick_effort"]["criteria"]) == {"low", "high"}
 
     def test_openrouter_reports_snapshot_and_cost(self, monkeypatch):
         _mock_httpx(
@@ -1767,17 +1771,20 @@ class TestLocalEngine:
 def _assert_native_calls(seen: list[dict[str, Any]]) -> None:
     assert len(seen) == 2
     for call in seen:
-        assert call["url"] == TYPESAFE_DECISIONS_URL
-        assert call["url"] == "https://api.typesafe.ai/v1/systemone"
-        assert call["body"]["model"] == NATIVE_PIN
-        assert isinstance(call["body"]["state"], str)
+        assert (
+            call["url"]
+            == TYPESAFE_DECISIONS_URL
+            == "https://api.typesafe.ai/v1/systemone"
+        )
+        assert call["body"]["model"] == NATIVE_PIN and isinstance(
+            call["body"]["state"], str
+        )
         assert json.loads(call["body"]["state"]) == {
             "ask": "hi",
             "directives": "trivial asks go cheap",
             "side": False,
         }
-        assert call["auth"] == "Bearer " + "test-native-key"
-        assert call["timeout"] == 10
+        assert call["auth"] == "Bearer " + "test-native-key" and call["timeout"] == 10
     assert (
         "Cheap small model for trivial asks"
         in seen[0]["body"]["questions"]["pick_model"]["instructions"]
@@ -2287,15 +2294,18 @@ class TestDecisionsAPIAndLLMEngines:
         pick, eng, usage, _ = decide(
             strategy, current_model=SONNET, side=False, ask="hi"
         )
-        assert pick == RoutingPick(
-            model=HAIKU,
-            effort="low",
-            model_confidence=None,
-            effort_confidence=None,
-            tie_break=False,
+        assert (
+            pick
+            == RoutingPick(
+                model=HAIKU,
+                effort="low",
+                model_confidence=None,
+                effort_confidence=None,
+                tie_break=False,
+            )
+            and eng == "llm"
+            and usage == (80, 20, pytest.approx(0.001))
         )
-        assert eng == "llm"
-        assert usage == (80, 20, pytest.approx(0.001))
 
         # Uncertain halts immediately without falling back to openrouter
         monkeypatch.setattr(
@@ -2311,8 +2321,9 @@ class TestDecisionsAPIAndLLMEngines:
         held_pick, held_eng, _, held_detail = decide(
             strategy, current_model=SONNET, side=False, ask="hi"
         )
-        assert held_pick is None and held_eng == "llm"
-        assert held_detail == "llm uncertain"
+        assert (
+            held_pick is None and held_eng == "llm" and held_detail == "llm uncertain"
+        )
 
         # System One engines reject non-choice llm_choice payloads
         monkeypatch.setattr(
@@ -2325,8 +2336,11 @@ class TestDecisionsAPIAndLLMEngines:
         bad_pick, bad_eng, _, bad_detail = decide(
             _strategy(), current_model=SONNET, side=False, ask="hi"
         )
-        assert bad_pick is None and bad_eng == "openrouter"
-        assert "invalid table" in bad_detail
+        assert (
+            bad_pick is None
+            and bad_eng == "openrouter"
+            and "invalid table" in bad_detail
+        )
 
 
 class TestRoutedEffort:
@@ -2924,17 +2938,21 @@ class TestLiveEngines:
             effort_confidence=0.7,
             tie_break=False,
         )
-        assert engine == "local"
-        assert usage == (120, 16, None)
-        assert seen["path"] == "/v1/systemone"
-        assert seen["gets"] == ["/api/version", "/api/tags"]  # preflight first
-        assert len(seen["bodies"]) == 2  # model call, then the effort call
+        assert engine == "local" and usage == (120, 16, None)
+        assert (
+            seen["path"] == "/v1/systemone"
+            and seen["gets"] == ["/api/version", "/api/tags"]
+            and len(seen["bodies"]) == 2
+        )
         for body in seen["bodies"]:
-            assert body["model"] == "stub-model"
-            assert body["keep_alive"] == "5m"
-            assert set(body["state"]) == {"ask", "directives", "side"}
-        assert seen["bodies"][0]["questions"]["pick_model"]["type"] == "choice"
-        assert set(seen["bodies"][1]["questions"]) == {"pick_effort"}
+            assert (
+                body["model"] == "stub-model"
+                and body["keep_alive"] == "5m"
+                and set(body["state"]) == {"ask", "directives", "side"}
+            )
+        assert seen["bodies"][0]["questions"]["pick_model"]["type"] == "choice" and set(
+            seen["bodies"][1]["questions"]
+        ) == {"pick_effort"}
 
     @pytest.mark.integration
     def test_openrouter_live_decision_returns_typed_table(self):
@@ -3045,6 +3063,22 @@ class TestLiveEngines:
         assert cost == in_tok * TYPESAFE_INPUT_USD_PER_MTOK / 1_000_000
         assert cost == in_tok * 0.042 / 1_000_000
 
+    @staticmethod
+    def _resolve_ollama_test_model(names: list[str]) -> str:
+        import os
+
+        wanted = os.environ.get("OLLAMA_TEST_MODEL")
+        if wanted:
+            assert wanted in names, (
+                f"OLLAMA_TEST_MODEL {wanted} not pulled (daemon has {sorted(names)})"
+            )
+            return wanted
+        if any(name == "nimble" or name.startswith("nimble:") for name in names):
+            return "nimble"
+        if "tev1:0.8b" in names:
+            return "tev1:0.8b"
+        pytest.skip("no decision model pulled in the daemon")
+
     @pytest.mark.integration
     def test_ollama_live_daemon_decision_returns_typed_table(self):
         import os
@@ -3067,22 +3101,8 @@ class TestLiveEngines:
             for model in tags.get("models", [])
             if isinstance(model, dict) and model.get("name")
         ]
-        wanted = os.environ.get("OLLAMA_TEST_MODEL")
-        if wanted:
-            assert wanted in names, (
-                f"OLLAMA_TEST_MODEL {wanted} not pulled (daemon has {sorted(names)})"
-            )
-            model = wanted
-        elif any(name == "nimble" or name.startswith("nimble:") for name in names):
-            model = "nimble"
-        elif "tev1:0.8b" in names:
-            model = "tev1:0.8b"
-        else:
-            pytest.skip("no decision model pulled in the daemon")
-        candidates = [
-            RoutingCandidate(id="live/a"),
-            RoutingCandidate(id="live/b"),
-        ]
+        model = self._resolve_ollama_test_model(names)
+        candidates = [RoutingCandidate(id="live/a"), RoutingCandidate(id="live/b")]
         state = build_decision_state(
             ask="live probe", directives="live probe", side=False
         )
@@ -3100,10 +3120,8 @@ class TestLiveEngines:
         )
         answer = validate_choice_answer(result.answers.get("pick_model"), candidates)
         assert answer is not None, "live answer failed typed validation"
-        probs = answer["probabilities"]
-        assert abs(sum(probs.values()) - 1.0) < 1e-6
-        assert result.model, "live response logged no serving snapshot"
-        assert result.cost is None, "local decisions report zero spend"
+        assert abs(sum(answer["probabilities"].values()) - 1.0) < 1e-6
+        assert result.model and result.cost is None
 
     @pytest.mark.integration
     def test_decisions_api_live_decision_returns_typed_table(self):

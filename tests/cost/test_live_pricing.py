@@ -4,6 +4,7 @@ import json
 import sys
 import types
 import urllib.request
+from typing import Any
 from urllib.error import URLError
 
 import pytest
@@ -383,7 +384,7 @@ class TestLiteLLMEntry:
         assert entry["out"] == pytest.approx(16.50)
         assert entry["window"] == 1050000
 
-    def test_google_gemini_variants_and_real_bundled_lookup(self, monkeypatch):
+    def test_google_gemini_fake_variants(self, monkeypatch):
         _fake_litellm(
             monkeypatch,
             {
@@ -414,11 +415,11 @@ class TestLiteLLMEntry:
         assert bare is not None
         assert bare["in"] == pytest.approx(0.30)
 
-        # Undo fake and verify real bundled litellm resolves google/gemini-2.5-pro
-        monkeypatch.undo()
+    def test_google_gemini_real_bundled_lookup(self):
         real = live_pricing.litellm_entry("google/gemini-2.5-pro")
         assert real is not None
-        assert real["in"] > 0 and real["out"] > 0
+        assert real["in"] > 0
+        assert real["out"] > 0
         assert real["window"] >= 1_000_000
 
         real38 = live_pricing.litellm_entry("google/gemini-3.8-flash")
@@ -795,6 +796,13 @@ class TestPriceTable:
 
 
 class TestOpenAIAnthropicLivePricing:
+    @staticmethod
+    def _assert_cache_rates(entry: dict[str, Any] | None, *, window: float) -> None:
+        assert entry is not None
+        assert entry["cache_read"] == pytest.approx(0.10)
+        assert entry["cache_write"] == pytest.approx(2.50)
+        assert entry["window"] == window
+
     def test_litellm_entry_bare_tails_and_cache_rates(self, monkeypatch):
         _fake_litellm(
             monkeypatch,
@@ -816,18 +824,13 @@ class TestOpenAIAnthropicLivePricing:
             },
         )
         openai_hit = live_pricing.litellm_entry("openai/gpt-6.1-sol")
+        self._assert_cache_rates(openai_hit, window=922000.0)
         assert openai_hit is not None
         assert openai_hit["in"] == pytest.approx(2.0)
         assert openai_hit["out"] == pytest.approx(10.0)
-        assert openai_hit["cache_read"] == pytest.approx(0.10)
-        assert openai_hit["cache_write"] == pytest.approx(2.50)
-        assert openai_hit["window"] == 922000.0
-
-        anthropic_hit = live_pricing.litellm_entry("anthropic/claude-sonnet-5-5")
-        assert anthropic_hit is not None
-        assert anthropic_hit["cache_read"] == pytest.approx(0.10)
-        assert anthropic_hit["cache_write"] == pytest.approx(2.50)
-        assert anthropic_hit["window"] == 1000000.0
+        self._assert_cache_rates(
+            live_pricing.litellm_entry("anthropic/claude-sonnet-5-5"), window=1000000.0
+        )
 
     def test_store_anthropic_models_cache_roundtrip_ttl_and_kill_switch(
         self, monkeypatch
@@ -886,9 +889,7 @@ class TestOpenAIAnthropicLivePricing:
         assert live_pricing._read_cache(regular) == {"fetched_at": 1, "models": {}}
         assert (regular.stat().st_mode & 0o777) == 0o600
 
-    def test_nyquist_litellm_malformed_and_anthropic_cache_edge_cases(
-        self, monkeypatch, tmp_path
-    ):
+    def test_nyquist_litellm_symlink_guards(self, monkeypatch, tmp_path):
         monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
         monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
 
@@ -898,8 +899,7 @@ class TestOpenAIAnthropicLivePricing:
         target = tmp_path / "target.json"
         live_pricing._write_cache(target, {"k": 1})
         assert victim.read_text(encoding="utf-8") == "safe"
-        assert target.exists()
-        assert (target.stat().st_mode & 0o777) == 0o600
+        assert target.exists() and (target.stat().st_mode & 0o777) == 0o600
 
         real_dir = tmp_path / "real-cache"
         real_dir.mkdir()
@@ -908,6 +908,9 @@ class TestOpenAIAnthropicLivePricing:
         live_pricing._write_cache(linked_dir / "nested.json", {"k": 2})
         assert not (real_dir / "nested.json").exists()
 
+    def test_nyquist_region_guards(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
         monkeypatch.setenv("AWS_REGION", "../../evil")
         assert live_pricing.resolve_region() is None
         assert live_pricing.resolve_region("us-east-1/../../x") is None
@@ -920,24 +923,27 @@ class TestOpenAIAnthropicLivePricing:
         assert summary["bedrock"]["error"] == "no valid region resolved"
         assert not (tmp_path.parent / "evil").exists()
 
+    def test_nyquist_malformed_litellm_and_anthropic_cache_edges(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
         assert (
             live_pricing._parse_litellm_entry(
                 {"input_cost_per_token": "bad", "output_cost_per_token": 0.01}
             )
             is None
         )
-
         live_pricing.store_anthropic_models([{"id": "   "}, "not-a-dict"])
         cache_path = tmp_path / live_pricing.ANTHROPIC_MODELS_CACHE_FILE
         assert not cache_path.exists()
-
         cache_path.write_text(
             json.dumps({"fetched_at": "bad-ts", "models": {"x": {"id": "x"}}}),
             encoding="utf-8",
         )
         assert live_pricing.anthropic_models_cache() == {}
 
-    def test_meta_litellm_entry_keys_and_bundled_muse_rates(self, monkeypatch):
+    def test_meta_litellm_entry_keys(self):
         keys = live_pricing._litellm_keys("meta/muse-spark-1.3-contributor")
         assert keys[0] == "meta/muse-spark-1.3-contributor"
         assert "bedrock/meta/muse-spark-1.3-contributor" not in keys
@@ -948,6 +954,7 @@ class TestOpenAIAnthropicLivePricing:
         ]
         assert "meta/muse-spark-1.3" in live_pricing._litellm_keys("muse-spark-1.3")
 
+    def test_meta_bundled_and_fake_muse_rates(self, monkeypatch):
         contrib = live_pricing.litellm_entry("meta/muse-spark-1.3-contributor")
         assert contrib is not None
         assert contrib["in"] == pytest.approx(0.10)

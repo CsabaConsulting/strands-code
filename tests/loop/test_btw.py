@@ -123,21 +123,10 @@ def _history_trailing_user() -> list:
 class TestForkBtwHistory:
     def test_drops_reasoning_and_unanswered_tooluse(self):
         forked = fork_btw_history(_history_trailing_assistant(), "why slow?")
-        for message in forked:
-            for block in message["content"]:
-                assert "reasoningContent" not in block
-        answered = {
-            block["toolResult"]["toolUseId"]
-            for message in forked
-            for block in message["content"]
-            if "toolResult" in block
-        }
-        used = {
-            block["toolUse"]["toolUseId"]
-            for message in forked
-            for block in message["content"]
-            if "toolUse" in block
-        }
+        blocks = [b for m in forked for b in m["content"]]
+        assert all("reasoningContent" not in b for b in blocks)
+        answered = {b["toolResult"]["toolUseId"] for b in blocks if "toolResult" in b}
+        used = {b["toolUse"]["toolUseId"] for b in blocks if "toolUse" in b}
         assert used == {"t1"} <= answered
 
     def test_mutating_fork_leaves_parent_untouched(self):
@@ -324,11 +313,11 @@ class TestFencedRender:
         assert sum(line.startswith("main-body-") for line in lines) == 10
         headers = [i for i, line in enumerate(lines) if line.startswith("--- btw: ")]
         assert len(headers) == 10
-        for head in headers:
-            # Atomic block: header, then exactly its body, then its footer —
-            # no torn interleave from the other thread.
-            assert lines[head + 1].startswith("side-body-")
-            assert lines[head + 2] == "--- end btw ---"
+        # Atomic block: header, then its body, then its footer — no torn interleave.
+        assert all(
+            lines[h + 1].startswith("side-body-") and lines[h + 2] == "--- end btw ---"
+            for h in headers
+        )
 
     def test_production_nesting_reenters_without_deadlock(self, capsys):
         # Production wiring wraps the shared LockedHandler, so __call__
@@ -574,25 +563,24 @@ class TestParallelTurn:
         start = time.monotonic()
         result = _invoke_agent(main, "do the thing", threading.Event(), btw=btw)
         elapsed = time.monotonic() - start
-        assert result == "main-result"
-        assert main.calls == ["do the thing"]
-        # No join: the turn returns on main completion, not side completion.
-        assert elapsed < 0.4
-        assert btw.has_live
-        assert not btw.live_future.done()
-        assert not btw.cancel_event.is_set()  # not cut, not cancelled
-        assert main.messages == []  # nothing reaped yet
+        assert (
+            result == "main-result"
+            and main.calls == ["do the thing"]
+            and elapsed < 0.4
+            and btw.has_live
+            and not btw.live_future.done()
+            and not btw.cancel_event.is_set()
+            and main.messages == []
+        )
         _settle_live_btw(btw)
         _drain_idle_btw(main, btw, broker, "test-model", [])
         out = capsys.readouterr().out
-        assert "--- btw: " in out
-        assert "side-body-1" in out
+        assert "--- btw: " in out and "side-body-1" in out
         assert main.messages == [
             {"role": "user", "content": [{"text": "/btw why is this slow?"}]},
             {"role": "assistant", "content": [{"text": SENTINEL}]},
         ]
-        assert btw.done is True
-        assert not btw.has_live
+        assert btw.done is True and not btw.has_live
 
     def test_btw_failure_renders_fenced_and_main_continues(self, monkeypatch, capsys):
         broker = ApprovalBroker()
@@ -667,21 +655,25 @@ class TestBuildBtwAgent:
         }
         history = [{"role": "user", "content": [{"text": "do x"}]}]
         agent, prompt = build_btw_agent(parent, history, "why slow?")
-        assert agent is sentinel_agent
-        assert created["model"] is model
-        assert created["tools"] is tools
-        assert created["interventions"] is interventions
-        assert created["session"] is False
-        assert created["memory"] is sentinel_mem
-        assert mem_calls.get("writable") is False
+        assert (
+            agent is sentinel_agent
+            and created["model"] is model
+            and created["tools"] is tools
+            and created["interventions"] is interventions
+            and created["session"] is False
+            and created["memory"] is sentinel_mem
+            and mem_calls.get("writable") is False
+        )
         assert len(created["hooks"]) == 1 and created["hooks"][0] is hook_other
         assert "steering_hook" not in created
         fenced = created["callback_handler"]
         assert isinstance(fenced, FencedBtwHandler) and fenced.inner is handler
         assert created["instructions"] == f"{CODE_AGENT_INSTRUCTIONS}\n{BTW_FRAMING}"
         assert reg_calls == [(sentinel_agent, load_memory)]
-        assert prompt[-1]["role"] == "user"
-        assert "why slow?" in prompt[-1]["content"][-1]["text"]
+        assert (
+            prompt[-1]["role"] == "user"
+            and "why slow?" in prompt[-1]["content"][-1]["text"]
+        )
         assert parent["hooks"] == [hook_steer, hook_other]
 
     def test_build_btw_agent_registers_side_agent_tag(self, monkeypatch):
@@ -954,15 +946,17 @@ class TestBtwQueue:
     def test_put_returns_depth_and_holds_fifo_order(self):
         pending = BtwQueue()
         assert pending.empty()
-        assert pending.put("q1") == 1
-        assert pending.put("  q2  ") == 2
-        assert pending.put("q3") == 3
-        assert not pending.empty()
-        assert pending.qsize() == 3
-        assert pending.depth == 3
-        assert pending.get_nowait() == "q1"
-        assert pending.get_nowait() == "q2"  # stripped on the way in
-        assert pending.get_nowait() == "q3"
+        assert (pending.put("q1"), pending.put("  q2  "), pending.put("q3")) == (
+            1,
+            2,
+            3,
+        )
+        assert not pending.empty() and pending.qsize() == 3 and pending.depth == 3
+        assert (
+            pending.get_nowait(),
+            pending.get_nowait(),
+            pending.get_nowait(),
+        ) == ("q1", "q2", "q3")
         assert pending.empty()
         with pytest.raises(queue.Empty):
             pending.get_nowait()
@@ -1038,9 +1032,7 @@ class TestBtwFifoDrain:
         main = _MainDouble(delay=0.4)
         main._approval_broker = broker
         spawn = BtwQueue()
-        assert spawn.put("q1") == 1
-        assert spawn.put("q2") == 2
-        assert spawn.put("q3") == 3
+        assert (spawn.put("q1"), spawn.put("q2"), spawn.put("q3")) == (1, 2, 3)
         sides = _CountingSideBuild(delay=0.15)
         btw = BtwContext(
             spawn_queue=spawn,
@@ -1051,17 +1043,11 @@ class TestBtwFifoDrain:
         start = time.monotonic()
         result = _invoke_agent(main, "do the thing", threading.Event(), btw=btw)
         elapsed = time.monotonic() - start
-        assert result == "main-result"
-        # Main finished first (0.4s); whether q3 was still running
-        # or just completed at the boundary is scheduling luck — either
-        # way nothing joins (sequential would cost 0.85s) and the idle
-        # drain lands whatever the pump did not reap.
-        assert elapsed < 0.85
+        assert result == "main-result" and elapsed < 0.85
         _settle_live_btw(btw)
         _drain_idle_btw(main, btw, broker, "test-model", [])
-        assert sides.starts == ["q1", "q2", "q3"]
-        assert sides.live_max == 1
-        assert btw.done is True
+        assert sides.starts == ["q1", "q2", "q3"] and sides.live_max == 1
+        assert btw.done is True and not btw.has_live
         assert main.messages == [
             {"role": "user", "content": [{"text": "/btw q1"}]},
             {"role": "assistant", "content": [{"text": "answer-q1"}]},
@@ -1070,7 +1056,6 @@ class TestBtwFifoDrain:
             {"role": "user", "content": [{"text": "/btw q3"}]},
             {"role": "assistant", "content": [{"text": "answer-q3"}]},
         ]
-        assert not btw.has_live
 
 
 class TestSteeringDuringBacklog:
@@ -1212,10 +1197,12 @@ class TestOutlivingMain:
         start = time.monotonic()
         result = _invoke_agent(main, "do the thing", threading.Event(), btw=btw)
         elapsed = time.monotonic() - start
-        assert result == "main-result"
-        assert elapsed < 0.3  # the side (0.3s) outlived the instant main
-        assert btw.has_live
-        assert not btw.cancel_event.is_set()
+        assert (
+            result == "main-result"
+            and elapsed < 0.3
+            and btw.has_live
+            and not btw.cancel_event.is_set()
+        )
         _settle_live_btw(btw)
         session_turns: list = []
         _drain_idle_btw(main, btw, broker, "test-model", session_turns)
@@ -1226,11 +1213,14 @@ class TestOutlivingMain:
             {"role": "assistant", "content": [{"text": "metered-side-answer"}]},
         ]
         assert len(session_turns) == 1
-        assert session_turns[0]["input_tokens"] == 10
-        assert session_turns[0]["output_tokens"] == 20
-        assert btw.done is True
-        assert not btw.has_live
-        assert btw.pending == []  # delivered, never double-recorded
+        assert (
+            session_turns[0]["input_tokens"],
+            session_turns[0]["output_tokens"],
+        ) == (
+            10,
+            20,
+        )
+        assert btw.done is True and not btw.has_live and btw.pending == []
 
     def test_new_turn_adopts_live_side_without_respawn(self, monkeypatch, capsys):
         broker = ApprovalBroker()
@@ -1287,8 +1277,7 @@ class TestOutlivingMain:
             # session pump must stay entered so the approval enqueues.
             with broker.pump(threading.Event()):
                 pass
-            assert broker._pumping.is_set()
-            assert broker._cancel is session_cancel
+            assert broker._pumping.is_set() and broker._cancel is session_cancel
             btw.attach_live(object(), _pending_future(), "needs approval")
             btw.running.set()
             answers: list = []
@@ -1301,25 +1290,20 @@ class TestOutlivingMain:
             assert _wait_for(lambda: broker.has_pending)
             session_turns: list = []
             _drain_idle_btw(main, btw, broker, "test-model", session_turns)
-            first = capsys.readouterr().out
-            assert BTW_IDLE_APPROVAL in first
-            # Still waiting at the next boundary: announced once, never
-            # re-announced, and the drain never serves it.
+            assert BTW_IDLE_APPROVAL in capsys.readouterr().out
             _drain_idle_btw(main, btw, broker, "test-model", session_turns)
-            assert BTW_IDLE_APPROVAL not in capsys.readouterr().out
-            assert answers == []  # the worker still waits
-            # The next turn's pump serves the queued approval.
+            assert BTW_IDLE_APPROVAL not in capsys.readouterr().out and answers == []
             served = broker.poll(timeout=2.0)
             assert served is not None
             served.run_prompt()
             thread.join(timeout=5.0)
-            assert not thread.is_alive()
-            assert answers == ["allow"]
-            assert not broker.has_pending
-            # Queue clear: the notice arms again for the next episode.
+            assert (
+                not thread.is_alive()
+                and answers == ["allow"]
+                and not broker.has_pending
+            )
             _drain_idle_btw(main, btw, broker, "test-model", session_turns)
-            assert btw.approval_announced is False
-            assert capsys.readouterr().out == ""
+            assert btw.approval_announced is False and capsys.readouterr().out == ""
 
 
 class TestExitDropNote:
@@ -1841,15 +1825,19 @@ class TestBtwTest5Hardening:
             [],
             "spawn child",
         )
-        assert side_agent._base_url == "https://oai-proxy.example/v1"
-        assert side_agent._base_url_provider == "openai"
-        assert side_agent._api_mode == "chat"
+        assert (
+            side_agent._base_url == "https://oai-proxy.example/v1"
+            and side_agent._base_url_provider == "openai"
+            and side_agent._api_mode == "chat"
+        )
 
         sub_tool = next(t for t in side_agent._tools if t.tool_name == "subagent")
         assert sub_tool is not rebound_parent
         sub_tool._builder(AgentSpec(task="inspect", model="openai/gpt-4o"))
-        assert BTW_FRAMING not in sub_captured.get("instructions", "")
-        assert sub_captured["instructions"] == "BASE_ONLY"
+        assert (
+            BTW_FRAMING not in sub_captured.get("instructions", "")
+            and sub_captured["instructions"] == "BASE_ONLY"
+        )
         wf_model = sub_captured["builtin_tools"]["web_fetch"]["model"]
         assert getattr(wf_model, "_strands_model_ref", None) == "openai/gpt-4o"
 

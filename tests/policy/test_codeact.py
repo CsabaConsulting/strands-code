@@ -870,16 +870,10 @@ class TestCodeactInteriorFunctions:
         codeact_shell(tmp_path, ["git", "status"])
         assert captured[0] == ["git", "status"]
 
-    def test_phase191_symlink_fifo_sensitive_protected_and_policy_deny_floor(
-        self, tmp_path, monkeypatch
-    ):
-        import os
-
+    def test_phase191_sensitive_and_protected_codeact_floor(self, tmp_path):
         from strands_code_cli.policy.codeact import (
-            CodeactStint,
             codeact_edit,
             codeact_read,
-            codeact_shell,
             codeact_write,
         )
 
@@ -894,10 +888,8 @@ class TestCodeactInteriorFunctions:
         (tmp_path / ".ssh" / "id_rsa").write_text("PRIVATE\n", encoding="utf-8")
         (tmp_path / ".aws").mkdir()
         (tmp_path / ".aws" / "credentials").write_text("KEY=1\n", encoding="utf-8")
-        assert "sensitive" in codeact_read(tmp_path, ".env").lower()
-        assert "sensitive" in codeact_read(tmp_path, ".env.local").lower()
-        assert "sensitive" in codeact_read(tmp_path, ".ssh/id_rsa").lower()
-        assert "sensitive" in codeact_read(tmp_path, ".aws/credentials").lower()
+        for target in (".env", ".env.local", ".ssh/id_rsa", ".aws/credentials"):
+            assert "sensitive" in codeact_read(tmp_path, target).lower()
         assert "sensitive" in codeact_edit(tmp_path, ".env", "SECRET", "X").lower()
 
         # Protected paths cannot be written/edited dynamically from CodeAct.
@@ -905,6 +897,16 @@ class TestCodeactInteriorFunctions:
         assert "protected" in codeact_write(tmp_path, ".agent/policy.toml", "x").lower()
         assert "protected" in codeact_edit(tmp_path, "STRANDS.md", "base", "x").lower()
         assert "protected" in codeact_write(tmp_path, ".git/config", "x").lower()
+
+    def test_phase191_symlink_fifo_and_policy_deny_floor(self, tmp_path):
+        import os
+
+        from strands_code_cli.policy.codeact import (
+            CodeactStint,
+            codeact_read,
+            codeact_shell,
+            codeact_write,
+        )
 
         # Symlink target & non-regular FIFO blocked cleanly.
         secret_outside = tmp_path.parent / "outside_secret.txt"
@@ -924,6 +926,7 @@ class TestCodeactInteriorFunctions:
         assert "regular file" in codeact_read(tmp_path, "pipe.fifo").lower()
 
         # Active PolicyConfig [[deny]] rules block runtime read/write/edit/shell & inside VM.
+        (tmp_path / ".agent").mkdir()
         (tmp_path / "blocked.txt").write_text("topsecret\n", encoding="utf-8")
         (tmp_path / ".agent" / "policy.toml").write_text(
             '[[deny]]\ntool = "read"\npath = "blocked.txt"\n'
@@ -937,14 +940,16 @@ class TestCodeactInteriorFunctions:
 
         stint = CodeactStint(cwd=tmp_path)
         vm_out, vm_err = stint.execute_code("print(read('blocked.txt'))")
-        assert vm_err == ""
-        assert "Denied by policy" in vm_out
+        assert vm_err == "" and "Denied by policy" in vm_out
         stint.close()
 
-        # Symlinked repo policy.toml fails closed.
+    def test_phase191_symlinked_repo_policy_fails_closed(self, tmp_path):
+        from strands_code_cli.policy.codeact import codeact_read
+
+        (tmp_path / ".agent").mkdir()
+        (tmp_path / "blocked.txt").write_text("topsecret\n", encoding="utf-8")
         evil_pol = tmp_path / "evil.toml"
         evil_pol.write_text("", encoding="utf-8")
-        (tmp_path / ".agent" / "policy.toml").unlink()
         try:
             (tmp_path / ".agent" / "policy.toml").symlink_to(evil_pol)
             assert "symlink" in codeact_read(tmp_path, "blocked.txt").lower()
@@ -1082,15 +1087,10 @@ class TestCodeactInteriorFunctions:
         assert "Could not write" in codeact_write(ws, "sur.txt", "bad\ud800")
         assert "Could not write" in codeact_edit(ws, "hello.txt", "hi", "bad\ud800")
 
-    def test_nyquist_codeact_shell_wrapper_edge_branches(self, tmp_path, monkeypatch):
-        import subprocess
-        from types import SimpleNamespace
-
-        import strands_code_cli.policy.codeact as codeact_mod
+    def test_nyquist_codeact_shell_unwrap_edges(self):
         from strands_code_cli.policy.codeact import (
             _unwrap_env_wrapper,
             _unwrap_exec_wrapper,
-            codeact_shell,
         )
 
         assert _unwrap_env_wrapper(["env", "-x", "--", "rm", "x"]) == ["rm", "x"]
@@ -1101,6 +1101,13 @@ class TestCodeactInteriorFunctions:
         assert _unwrap_env_wrapper(["env", "--split-string=rm -f"]) == ["rm", "-f"]
         assert _unwrap_env_wrapper(["env", "--split-string='unclosed"]) == []
         assert _unwrap_exec_wrapper("nice", ["nice", "--flag", "--", "rm"]) == ["rm"]
+
+    def test_nyquist_codeact_shell_error_edges(self, tmp_path, monkeypatch):
+        import subprocess
+        from types import SimpleNamespace
+
+        import strands_code_cli.policy.codeact as codeact_mod
+        from strands_code_cli.policy.codeact import codeact_shell
 
         monkeypatch.setattr(
             subprocess,

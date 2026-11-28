@@ -379,13 +379,14 @@ class TestNativeProbeArm:
         call = seen[0]
         assert call["native_model"] == runner.NATIVE_MODEL_PIN
         assert set(call["state"]) == {"ask", "directives", "side"}
-        assert set(call["questions"]) == {"pick_model"}
-        assert call["kwargs"] == {}
-        assert record["engine"] == "native"
-        assert record["pin"] == runner.NATIVE_MODEL_PIN
-        assert record["snapshot"] == "jev-1.13.0"
-        assert record["gated"] == "anthropic/claude-haiku-4-5"
-        assert record["match"] is True
+        assert set(call["questions"]) == {"pick_model"} and call["kwargs"] == {}
+        assert (
+            record["engine"] == "native"
+            and record["pin"] == runner.NATIVE_MODEL_PIN
+            and record["snapshot"] == "jev-1.13.0"
+            and record["gated"] == "anthropic/claude-haiku-4-5"
+            and record["match"] is True
+        )
 
     def test_native_arm_passes_timeout_only_no_base_override(self, runner, monkeypatch):
         seen = []

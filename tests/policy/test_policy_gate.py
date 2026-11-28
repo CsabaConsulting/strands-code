@@ -423,34 +423,33 @@ class TestAgentTaggedGate:
         handler = PolicyGateHandler(policy_loader=PolicyConfig.load)
         handler.bind_main_agent(main_agent)
         handler.register_agent(btw_agent, "btw")
-        assert handler.tag_for(main_agent) == "main"
-        assert handler.tag_for(btw_agent) == "btw"
-        assert handler.tag_for(sub_agent) == "subagent"
+        assert (
+            handler.tag_for(main_agent),
+            handler.tag_for(btw_agent),
+            handler.tag_for(sub_agent),
+        ) == ("main", "btw", "subagent")
 
         answers = iter(["y", "y", "y"])
         monkeypatch.setattr("builtins.input", lambda *args: next(answers))
-        assert isinstance(
-            _run(handler, _event("shell", {"command": "make test"}, main_agent, "m1")),
-            Proceed,
-        )
-        assert isinstance(
-            _run(handler, _event("shell", {"command": "make test"}, btw_agent, "b1")),
-            Proceed,
-        )
-        assert isinstance(
-            _run(handler, _event("shell", {"command": "make test"}, sub_agent, "s1")),
-            Proceed,
-        )
+        for ag, uid in ((main_agent, "m1"), (btw_agent, "b1"), (sub_agent, "s1")):
+            assert isinstance(
+                _run(handler, _event("shell", {"command": "make test"}, ag, uid)),
+                Proceed,
+            )
         assert list(answers) == []
 
         with handler.read_only(sub_agent):
-            assert handler.is_read_only(sub_agent) is True
-            assert handler.is_read_only(main_agent) is False
+            assert (
+                handler.is_read_only(sub_agent) is True
+                and handler.is_read_only(main_agent) is False
+            )
             sub_res = _run(
                 handler, _event("write", {"path": "x.txt"}, sub_agent, "ro-1")
             )
-            assert isinstance(sub_res, HitlDeny)
-            assert "Plan mode is read-only" in sub_res.reason
+            assert (
+                isinstance(sub_res, HitlDeny)
+                and "Plan mode is read-only" in sub_res.reason
+            )
         assert handler.is_read_only(sub_agent) is False
 
     def test_concurrent_prompts_keep_own_detail(self, monkeypatch):
@@ -485,13 +484,16 @@ class TestAgentTaggedGate:
                     req.run_prompt()
             for thread in threads:
                 thread.join(timeout=5)
-        assert isinstance(outcomes["main"], Proceed)
-        assert isinstance(outcomes["btw"], Proceed)
+        assert isinstance(outcomes["main"], Proceed) and isinstance(
+            outcomes["btw"], Proceed
+        )
         rendered = buf.getvalue()
-        assert "Approval needed: [main] shell" in rendered
-        assert "main-cmd --main" in rendered
-        assert "Approval needed: [btw] shell" in rendered
-        assert "btw-cmd --btw" in rendered
+        assert (
+            "Approval needed: [main] shell" in rendered
+            and "main-cmd --main" in rendered
+            and "Approval needed: [btw] shell" in rendered
+            and "btw-cmd --btw" in rendered
+        )
 
     def test_btw_deny_reprompts(self, monkeypatch):
         main_agent, btw_agent = _FakeAgent(), _FakeAgent()
@@ -730,8 +732,7 @@ class TestCodeactRuleCoherence:
         action, _ = dispatch(
             "/codeact " + holder_value, session_id="s", index=index, interface=holder
         )
-        assert action == "reply"
-        assert holder.interface == holder_value
+        assert action == "reply" and holder.interface == holder_value
         buf = _capture_console(monkeypatch)
         handler = PolicyGateHandler(policy_loader=lambda: PolicyConfig(), mode="plan")
         monkeypatch.setattr(
@@ -741,8 +742,9 @@ class TestCodeactRuleCoherence:
             ),
         )
         result = _run(handler, _event("python_repl", {"code": "print('x')"}))
-        assert isinstance(result, HitlDeny)
-        assert "Plan mode is read-only" in result.reason
+        assert (
+            isinstance(result, HitlDeny) and "Plan mode is read-only" in result.reason
+        )
         text = buf.getvalue()
         assert "Plan mode is read-only" in text
         for banned in (
@@ -754,8 +756,7 @@ class TestCodeactRuleCoherence:
             "/diff",
             "yolo",
         ):
-            assert banned not in result.reason
-            assert banned not in text
+            assert banned not in result.reason and banned not in text
         assert "Revise the code" not in text
 
 
@@ -854,8 +855,7 @@ class TestGateFailClosedAndProtected:
         res_tty = _run(
             handler, _event("write", {"path": ".agent/routing.yaml"}, uid="prot-tty")
         )
-        assert isinstance(res_tty, HitlDeny)
-        assert seen_choices == [["y", "n", "never"]]
+        assert isinstance(res_tty, HitlDeny) and seen_choices == [["y", "n", "never"]]
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         buf = _capture_console(monkeypatch)
@@ -863,10 +863,11 @@ class TestGateFailClosedAndProtected:
         res_always = _run(
             handler, _event("write", {"path": ".agent/policy.toml"}, uid="prot-always")
         )
-        assert isinstance(res_always, Proceed)
-        assert not repo_policy.exists()
-        assert "protected path" in buf.getvalue()
-        assert "standing allow rules are disabled" in buf.getvalue()
+        assert isinstance(res_always, Proceed) and not repo_policy.exists()
+        assert (
+            "protected path" in buf.getvalue()
+            and "standing allow rules are disabled" in buf.getvalue()
+        )
 
         monkeypatch.setattr("builtins.input", lambda *a: "never")
         res_never = _run(
@@ -874,9 +875,8 @@ class TestGateFailClosedAndProtected:
         )
         assert isinstance(res_never, HitlDeny)
         reloaded = PolicyConfig.load(home_path=missing_home, repo_path=repo_policy)
-        assert len(reloaded.deny) == 1
+        assert len(reloaded.deny) == 1 and len(reloaded.allow) == 0
         assert reloaded.deny[0].path == str((tmp_path / "STRANDS.md").resolve())
-        assert len(reloaded.allow) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1071,8 +1071,7 @@ class TestWave2HardeningInvariants:
             handler,
             _event("search", {"pattern": "SECRET", "file_glob": ".env*"}, sub_agent),
         )
-        assert isinstance(res_path, HitlDeny)
-        assert isinstance(res_glob, HitlDeny)
+        assert isinstance(res_path, HitlDeny) and isinstance(res_glob, HitlDeny)
         assert seen_choices == [["y", "n", "never"], ["y", "n", "never"]]
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
@@ -1081,8 +1080,7 @@ class TestWave2HardeningInvariants:
         res_always = _run(
             handler, _event("search", {"pattern": "SECRET", "path": ".env"}, main_agent)
         )
-        assert isinstance(res_always, Proceed)
-        assert not toml_path.exists()
+        assert isinstance(res_always, Proceed) and not toml_path.exists()
 
         handler.bind_turn("next-turn")
         res_never = _run(
@@ -1092,11 +1090,13 @@ class TestWave2HardeningInvariants:
         reloaded = PolicyConfig.load(
             home_path=tmp_path / "missing.toml", repo_path=toml_path
         )
-        assert len(reloaded.deny) == 1
-        assert reloaded.deny[0].tool == "search"
+        assert len(reloaded.deny) == 1 and reloaded.deny[0].tool == "search"
         assert reloaded.deny[0].path == str((tmp_path / ".env").resolve())
 
-        # Choosing 'never' on search with only file_glob=".env*" persists [[deny]] tool="search".
+    def test_search_glob_never_persists_deny_rule(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".agent").mkdir()
+        main_agent = _FakeAgent()
         glob_toml = tmp_path / ".agent" / "policy-glob.toml"
         glob_handler = PolicyGateHandler(
             policy_loader=lambda: PolicyConfig.load(
@@ -1105,33 +1105,32 @@ class TestWave2HardeningInvariants:
             append_path=glob_toml,
         )
         glob_handler.bind_main_agent(main_agent)
-        glob_answers = iter(["never"])
-        monkeypatch.setattr("builtins.input", lambda *args: next(glob_answers))
+        monkeypatch.setattr("builtins.input", lambda *args: "never")
         res_glob_never = _run(
             glob_handler,
             _event("search", {"pattern": "KEY", "file_glob": ".env*"}, main_agent),
         )
-        assert isinstance(res_glob_never, HitlDeny)
-        assert "never search" in res_glob_never.reason
+        assert (
+            isinstance(res_glob_never, HitlDeny)
+            and "never search" in res_glob_never.reason
+        )
         glob_handler.bind_turn("after-glob-deny")
         res_glob_reloaded = _run(
             glob_handler,
             _event("search", {"pattern": "KEY", "file_glob": ".env*"}, main_agent),
         )
-        assert isinstance(res_glob_reloaded, HitlDeny)
-        assert "Denied by policy rule" in res_glob_reloaded.reason
+        assert (
+            isinstance(res_glob_reloaded, HitlDeny)
+            and "Denied by policy rule" in res_glob_reloaded.reason
+        )
 
-    def test_broker_eof_symlink_repo_home_deny_derive_tool_only_and_ansi_sanitize(
-        self, tmp_path, monkeypatch
-    ):
-        from strands_code_cli.policy.policy_gate import _ApprovalRequest, _derive_rule
+    def test_broker_eof_and_symlink_repo_home_deny(self, tmp_path, monkeypatch):
+        from strands_code_cli.policy.policy_gate import _ApprovalRequest
 
-        # 1. EOFError in ApprovalRequest.run_prompt defaults to 'n' cleanly.
         req = _ApprovalRequest(lambda: (_ for _ in ()).throw(EOFError("stdin closed")))
         req.run_prompt()
         assert req.wait_answer(None) == "n"
 
-        # 2. Symlinked repo policy preserves home [[deny]] rules via load_home_only.
         cfg_dir = tmp_path / "cfg" / "strands-code"
         cfg_dir.mkdir(parents=True)
         (cfg_dir / "policy.toml").write_text(
@@ -1149,10 +1148,11 @@ class TestWave2HardeningInvariants:
         monkeypatch.chdir(repo)
         gate = PolicyGateHandler(policy_loader=PolicyConfig.load)
         res = _run(gate, _event("shell", {"command": "rm -rf /"}, uid="sym-home-deny"))
-        assert isinstance(res, HitlDeny)
-        assert "rm" in res.reason
+        assert isinstance(res, HitlDeny) and "rm" in res.reason
 
-        # 3. _derive_rule supports search glob, tool-only tools, tilde & CRLF.
+    def test_derive_rule_ansi_sanitize_and_finalizer_token(self, tmp_path, monkeypatch):
+        from strands_code_cli.policy.policy_gate import _derive_rule
+
         assert _derive_rule("search", {"pattern": "X", "file_glob": ".env*"}) == Rule(
             tool="search"
         )
@@ -1165,7 +1165,7 @@ class TestWave2HardeningInvariants:
         tilde_rule = _derive_rule("read", {"path": "~/.env"})
         assert tilde_rule == Rule(tool="read", path=str((home_sub / ".env").resolve()))
 
-        # 4. Syntax & Risk header strip OSC/CSI escape sequences.
+        gate = PolicyGateHandler(policy_loader=PolicyConfig.load)
         buf = _capture_console(monkeypatch)
         gate._render_prompt_header(
             "main",
@@ -1174,21 +1174,44 @@ class TestWave2HardeningInvariants:
             Prompt(reason="Python \x1b]0;spoof\x07run"),
         )
         rendered = buf.getvalue()
-        assert "\x1b]" not in rendered
-        assert "\x1b[2A" not in rendered
-        assert "print('hi')" in rendered
-        assert "Risk: Python run" in rendered
+        assert "\x1b]" not in rendered and "\x1b[2A" not in rendered
+        assert "print('hi')" in rendered and "Risk: Python run" in rendered
 
-        # 5. Recycled id() finalizer token check ignores stale token.
         fake = _FakeAgent()
         gate.bind_main_agent(fake)
-        stale_token = object()
-        gate._cleanup_agent_id(id(fake), token=stale_token)
+        gate._cleanup_agent_id(id(fake), token=object())
         assert gate.tag_for(fake) == "main"
 
-    def test_render_prompt_header_diff_preview_and_boundaries(
+    def test_render_prompt_header_diff_preview_edit_and_write(
         self, tmp_path, monkeypatch
     ):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "app.py").write_text("a = 1\n", encoding="utf-8")
+        gate = PolicyGateHandler(policy_loader=lambda: PolicyConfig())
+
+        buf = _capture_console(monkeypatch)
+        gate._render_prompt_header(
+            "main",
+            "edit",
+            {"path": "app.py", "old_str": "a = 1", "new_str": "a = \x1b[31m2\x1b[0m"},
+            Prompt(reason="edit file"),
+        )
+        out_edit = buf.getvalue()
+        assert "--- a/app.py" in out_edit and "+++ b/app.py" in out_edit
+        assert "-a = 1" in out_edit and "\x1b[" not in out_edit
+
+        buf = _capture_console(monkeypatch)
+        big_new = "".join(f"line_{i}\n" for i in range(60))
+        gate._render_prompt_header(
+            "main",
+            "write",
+            {"path": "app.py", "content": big_new},
+            Prompt(reason="overwrite file"),
+        )
+        out_write = buf.getvalue()
+        assert "--- a/app.py" in out_write and "truncated)" in out_write
+
+    def test_render_prompt_header_diff_preview_boundaries(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         (tmp_path / "app.py").write_text("a = 1\n", encoding="utf-8")
         (tmp_path / ".env").write_text("SECRET=leak\n", encoding="utf-8")
@@ -1201,41 +1224,15 @@ class TestWave2HardeningInvariants:
             link = None
 
         gate = PolicyGateHandler(policy_loader=lambda: PolicyConfig())
-
-        # edit uses zero-I/O preview_for_edit and strips ANSI escapes
-        buf = _capture_console(monkeypatch)
-        gate._render_prompt_header(
-            "main",
-            "edit",
-            {"path": "app.py", "old_str": "a = 1", "new_str": "a = \x1b[31m2\x1b[0m"},
-            Prompt(reason="edit file"),
-        )
-        out_edit = buf.getvalue()
-        assert "--- a/app.py" in out_edit
-        assert "+++ b/app.py" in out_edit
-        assert "-a = 1" in out_edit
-        assert "\x1b[" not in out_edit
-
-        # write existing file shows bounded diff (<= 40 lines + truncation notice)
-        buf = _capture_console(monkeypatch)
-        big_new = "".join(f"line_{i}\n" for i in range(60))
-        gate._render_prompt_header(
-            "main",
-            "write",
-            {"path": "app.py", "content": big_new},
-            Prompt(reason="overwrite file"),
-        )
-        out_write = buf.getvalue()
-        assert "--- a/app.py" in out_write
-        assert "truncated)" in out_write
-
-        # Sensitive, out-of-scope, oversized, non-UTF-8, and symlinked targets never leak old content
-        for path_arg, content_arg in (
+        targets = [
             (".env", "SAFE=1\n"),
             ("/var/outside_preview_test.txt", "hi\n"),
             ("huge.txt", "small\n"),
             ("bin.dat", "text\n"),
-        ):
+        ]
+        if link is not None:
+            targets.append(("sym.py", "a = 2\n"))
+        for path_arg, content_arg in targets:
             buf = _capture_console(monkeypatch)
             gate._render_prompt_header(
                 "main",
@@ -1244,17 +1241,7 @@ class TestWave2HardeningInvariants:
                 Prompt(reason="write check"),
             )
             rendered = buf.getvalue()
-            assert "SECRET=leak" not in rendered
-            assert "--- a/" not in rendered
-        if link is not None:
-            buf = _capture_console(monkeypatch)
-            gate._render_prompt_header(
-                "main",
-                "write",
-                {"path": "sym.py", "content": "a = 2\n"},
-                Prompt(reason="symlink check"),
-            )
-            assert "--- a/" not in buf.getvalue()
+            assert "SECRET=leak" not in rendered and "--- a/" not in rendered
 
     def test_trust_delegated_prompts_outside_scope_read_and_search(
         self, tmp_path, monkeypatch
@@ -1335,7 +1322,6 @@ class TestWave2HardeningInvariants:
         from strands_code_cli.policy.policy_gate import (
             _derive_rule,
             _input_signature,
-            broker_for,
         )
 
         sig = _input_signature("write", {"path": "a"}, Deny(reason="blocked"))
@@ -1348,6 +1334,9 @@ class TestWave2HardeningInvariants:
         assert (
             _dialog_title("main", "shell", {"command": ""}) == "Approve? [main] shell"
         )
+
+    def test_nyquist_gate_null_agent_guards(self):
+        from strands_code_cli.policy.policy_gate import broker_for
 
         with pytest.raises(ValueError, match="unknown mode"):
             PolicyGateHandler(mode="bogus")

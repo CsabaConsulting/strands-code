@@ -482,21 +482,20 @@ class TestCurateLoop:
 
     def test_loop_boundary_wires_sweep_and_review(self):
         source = _loop_source()
-        assert "curate_queue.sweep_promotions(" in source
-        assert "MEMORY_FACT_DIR," in source
-        assert (
-            "skip_sections=memory_section_names(memory_snapshot.agent_text)" in source
-        )
-        assert (
-            "promotion_seen: set[str] = seed_promotion_seen(MEMORY_FACT_DIR)" in source
-        )
         normalized = " ".join(source.split())
+        for needle in (
+            "curate_queue.sweep_promotions(",
+            "MEMORY_FACT_DIR,",
+            "skip_sections=memory_section_names(memory_snapshot.agent_text)",
+            "promotion_seen: set[str] = seed_promotion_seen(MEMORY_FACT_DIR)",
+            "apply_approved_proposal,",
+            "except (OSError, ValueError) as exc:",
+            "Memory review skipped — write failed:",
+            "memory_mode=memory_mode,",
+            "curate=curate_queue,",
+        ):
+            assert needle in source
         assert "review_memory_queue( curate_queue, memory_mode" in normalized
-        assert "apply_approved_proposal," in source
-        assert "except (OSError, ValueError) as exc:" in source
-        assert "Memory review skipped — write failed:" in source
-        assert "memory_mode=memory_mode," in source
-        assert "curate=curate_queue," in source
 
 
 def _write_memory(root: Path, body: str) -> Path:
@@ -839,35 +838,34 @@ class TestInitScan:
     def test_scan_shallow_reads_only_listed_sources(self, tmp_path):
         _write_repo(tmp_path)
         report = scan_repo(tmp_path, "shallow")
-        assert report.depth == "shallow"
-        assert set(report.sources_read) == {
+        assert report.depth == "shallow" and set(report.sources_read) == {
             "README.md",
             "pyproject.toml",
             ".agent/policy.toml",
         }
-        total = sum((tmp_path / name).stat().st_size for name in report.sources_read)
-        assert len(report.sources_read) <= MAX_SCAN_FILES
-        assert total <= MAX_SCAN_BYTES
+        sizes = [(tmp_path / name).stat().st_size for name in report.sources_read]
+        assert (
+            len(report.sources_read) <= MAX_SCAN_FILES and sum(sizes) <= MAX_SCAN_BYTES
+        )
         assert "SESSION-SECRET-STUFF" not in report.outline
         assert ".agent/sessions/ (contents skipped)" in report.outline
-        assert "A demo repo." in report.outline  # README content
-        assert "guide.md" in report.outline  # docs filenames…
-        assert "Guide body here." not in report.outline  # …only
-        assert "tools = ['read']" in report.outline  # policy posture
+        assert "A demo repo." in report.outline and "guide.md" in report.outline
+        assert "Guide body here." not in report.outline
+        assert "tools = ['read']" in report.outline
 
     def test_scan_deep_adds_sources_deps_tests(self, tmp_path):
         _write_repo(tmp_path)
         report = scan_repo(tmp_path, "deep")
-        assert "pkg/core.py" in report.sources_read
-        assert "tests/test_x.py" in report.sources_read
-        assert "api_keys.py" not in report.sources_read  # key-shaped: never read
+        assert (
+            "pkg/core.py" in report.sources_read
+            and "tests/test_x.py" in report.sources_read
+        )
+        assert "api_keys.py" not in report.sources_read
         assert "SECRET-KEY-STUFF" not in report.outline
-        assert "import os" in report.outline
-        assert "def run: Run it." in report.outline
-        assert "return 42" not in report.outline  # bodies excluded
+        assert "import os" in report.outline and "def run: Run it." in report.outline
+        assert "return 42" not in report.outline
         assert "requests" in report.outline and "click" in report.outline
-        assert "tests/test_x.py" in report.outline
-        assert "addopts" in report.outline  # runner config
+        assert "tests/test_x.py" in report.outline and "addopts" in report.outline
 
     def test_scan_samples_at_most_ten_sources(self, tmp_path):
         for pos in range(12):
@@ -1149,11 +1147,8 @@ class TestMemoryGapRound:
         assert "session index" in prompt
         assert "Draft ONLY these memory sections: Build." in prompt
 
-    def test_curate_and_revise_returned_notes_sanitize_ansi_while_applying_verbatim(
-        self, monkeypatch
-    ):
-        import strands_code_cli.loop.memory_review as loop_mod
-        from strands_code_cli.memory.memory_modes import ReviseState, silent_note
+    def test_curate_returned_notes_sanitize_ansi_while_applying_verbatim(self):
+        from strands_code_cli.memory.memory_modes import silent_note
 
         q = CurateQueue()
         evil_sec = "Conv\x1b]52;c;cHdu\x07\x1b[31m"
@@ -1164,17 +1159,25 @@ class TestMemoryGapRound:
         applied_props: list = []
         app_note = q.approve(p1.id, applied_props.append)
         assert "\x1b" not in app_note and "\x07" not in app_note
-        assert "Approved p1 → Conv." == app_note
-        assert applied_props[0].section == evil_sec
+        assert (
+            "Approved p1 → Conv." == app_note and applied_props[0].section == evil_sec
+        )
 
         p2 = q.propose(evil_sec, evil_src, "body2", proposal_id="p\x1b[31m2")
         deny_note = q.deny(p2.id)
-        assert "\x1b" not in deny_note
-        assert "Denied p2" in deny_note
+        assert "\x1b" not in deny_note and "Denied p2" in deny_note
+        assert (
+            silent_note(evil_sec, evil_src)
+            == "Memory updated (silent): Conv ← promoted"
+        )
 
-        s_note = silent_note(evil_sec, evil_src)
-        assert s_note == "Memory updated (silent): Conv ← promoted"
+    def test_revise_returned_notes_sanitize_ansi_while_applying_verbatim(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.memory_review as loop_mod
+        from strands_code_cli.memory.memory_modes import ReviseState
 
+        evil_sec = "Conv\x1b]52;c;cHdu\x07\x1b[31m"
         rs = ReviseState()
         rs.arm(evil_sec, "old", "fix")
         no_fence = loop_mod.consume_revise_turn("plain reply", rs, lambda _s, _b: None)

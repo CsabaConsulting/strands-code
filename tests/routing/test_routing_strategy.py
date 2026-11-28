@@ -503,12 +503,8 @@ def _run_setup(tmp_path):
 
 def _assert_repo_setup_payload(action, message, data, repo_path, global_path):
     """Assert the full-run setup wrote the repo file with pick-order content."""
-    assert action == "reply"
-    assert repo_path.exists() and not global_path.exists()
-    assert [c["id"] for c in data["candidates"]] == [
-        "good/pricey",
-        "good/cheap",
-    ]
+    assert action == "reply" and repo_path.exists() and not global_path.exists()
+    assert [c["id"] for c in data["candidates"]] == ["good/pricey", "good/cheap"]
     assert data["directives"] == "trivial asks go cheap\ndeep work goes big"
     assert data["engine"] == {
         "order": ["openrouter", "local"],
@@ -516,11 +512,14 @@ def _assert_repo_setup_payload(action, message, data, repo_path, global_path):
         "decision_model": "decide/cheap",
         "local_model": "nimble",
     }
-    assert "(repo)" in message
-    assert "2 candidates" in message
-    assert "engine order openrouter, local" in message
-    assert "/route validate" in message
-    assert "Manual /model always wins" in message
+    for token in (
+        "(repo)",
+        "2 candidates",
+        "engine order openrouter, local",
+        "/route validate",
+        "Manual /model always wins",
+    ):
+        assert token in message
 
 
 def _assert_setup_catalog_hygiene(calls):
@@ -534,17 +533,11 @@ def _assert_setup_catalog_hygiene(calls):
         _SETUP_DONE,
     ]
     offered = [value for _, opts in calls for value, _ in opts]
-    assert "vendor/embed-large" not in offered
-    assert "vendor/rerank-pro" not in offered
+    assert "vendor/embed-large" not in offered and "vendor/rerank-pro" not in offered
     decision_pick = [value for value, _ in calls[4][1]]
-    assert decision_pick == [
-        "decide/cheap",
-        "decide/pricey",
-        "decide/unpriced",
-    ]
-    assert "~decide/alias" not in decision_pick
-    assert "decide/zero-ctx" not in decision_pick
-    assert "chat/only" not in decision_pick
+    assert decision_pick == ["decide/cheap", "decide/pricey", "decide/unpriced"]
+    for hidden in ("~decide/alias", "decide/zero-ctx", "chat/only"):
+        assert hidden not in decision_pick
 
 
 class TestRouteSetup:
@@ -1636,16 +1629,20 @@ class TestOptInDecisionsAPIAndLLMStrategy:
             "engine: {order: [decisions_api, llm], llm_model: openai/gpt-4o-mini}\n",
         )
         strategy = load_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
-        assert strategy is not None
-        assert strategy.engine.order == ["decisions_api", "llm"]
-        assert strategy.engine.decisions_api_model is None
-        assert strategy.engine.llm_model == "openai/gpt-4o-mini"
+        assert (
+            strategy is not None
+            and strategy.engine.order == ["decisions_api", "llm"]
+            and strategy.engine.decisions_api_model is None
+            and strategy.engine.llm_model == "openai/gpt-4o-mini"
+        )
 
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
-        assert report.valid is True
         text = report.format()
-        assert "decisions_api model ~typesafe/jev-latest — ok" in text
-        assert "llm model openai/gpt-4o-mini — ok" in text
+        assert (
+            report.valid is True
+            and "decisions_api model ~typesafe/jev-latest — ok" in text
+            and "llm model openai/gpt-4o-mini — ok" in text
+        )
 
         for eng in ("decisions_api", "llm"):
             extra = (
@@ -1714,14 +1711,7 @@ class TestOptInDecisionsAPIAndLLMStrategy:
         assert "jev-secret" not in path.read_text(encoding="utf-8")
         assert "secret-shaped" in caplog.text
 
-    def test_security_preflight_invalid_urls_model_id_controls_and_dotenv_guard(
-        self, tmp_path, monkeypatch, caplog
-    ):
-        import logging
-        import os
-        import subprocess
-        import sys
-
+    def test_security_preflight_invalid_urls_and_blank_keys(self, monkeypatch):
         monkeypatch.setattr(
             routing_validate_mod,
             "_preflight_get",
@@ -1732,19 +1722,27 @@ class TestOptInDecisionsAPIAndLLMStrategy:
         assert (
             routing_validate_mod.local_engine_ready("gopher://daemon.local/", "nimble")
             is False
-        )
-        assert (
-            routing_validate_mod.local_engine_ready(
+            and routing_validate_mod.local_engine_ready(
                 "http://user:pass@127.0.0.1:11434", "nimble"
             )
             is False
         )
-
         monkeypatch.setenv("TYPESAFE_API_KEY", "   ")
         monkeypatch.setenv("JEV_API_KEY", "\t\n")
-        assert routing_validate_mod.native_engine_ready() is False
-        assert routing_validate_mod.decisions_api_engine_ready() is False
+        assert (
+            routing_validate_mod.native_engine_ready() is False
+            and routing_validate_mod.decisions_api_engine_ready() is False
+        )
 
+    def test_security_model_id_controls_and_dotenv_guard(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        import logging
+        import os
+        import subprocess
+        import sys
+
+        monkeypatch.setenv("JEV_API_KEY", "\t\n")
         bad_yaml = _write(
             tmp_path / "bad_models.yaml",
             "candidates: [{id: a/1}]\n"
@@ -1757,20 +1755,24 @@ class TestOptInDecisionsAPIAndLLMStrategy:
             loaded = load_strategy(
                 global_path=tmp_path / "absent.yaml", repo_path=bad_yaml
             )
-        assert loaded is not None
-        assert loaded.engine.decisions_api_model is None
-        assert loaded.engine.llm_model is None
-        assert "contains whitespace or control characters" in caplog.text
+        assert (
+            loaded is not None
+            and loaded.engine.decisions_api_model is None
+            and loaded.engine.llm_model is None
+            and "contains whitespace or control characters" in caplog.text
+        )
         notes = routing_strategy_mod.chain_skip_notes(loaded)
         assert "decisions_api engine skipped: JEV_API_KEY not set" in notes
 
         report = validate_strategy(
             global_path=tmp_path / "absent.yaml", repo_path=bad_yaml
         )
-        assert report.valid is False
         text = report.format()
-        assert "contains whitespace or control characters" in text
-        assert "fix:" in text
+        assert (
+            report.valid is False
+            and "contains whitespace or control characters" in text
+            and "fix:" in text
+        )
 
         (tmp_path / ".env").write_text(
             "TYPESAFE_API_KEY=canary-ts-dotenv\nJEV_API_KEY=canary-jev-dotenv\n",
@@ -1848,10 +1850,12 @@ class TestPhase17NyquistStrategyAndCoreBranches:
         pick, engine, usage, detail = routing_mod.decide(
             strategy, current_model="b/2", side=False, ask="hi"
         )
-        assert pick is None
-        assert engine == "llm"
-        assert usage == (0, 0, None)
-        assert detail == "llm uncertain"
+        assert (
+            pick is None
+            and engine == "llm"
+            and usage == (0, 0, None)
+            and detail == "llm uncertain"
+        )
 
         assert (
             routing_mod._select_model_from_result(

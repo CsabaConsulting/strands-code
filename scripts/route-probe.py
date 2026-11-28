@@ -234,6 +234,9 @@ def _fault_for(probe: dict, engine: str) -> str | None:
     return fault
 
 
+_FAULT_ENV_KEYS = {"openrouter": "OPENROUTER_API_KEY", "native": "TYPESAFE_API_KEY"}
+
+
 class _FaultContext:
     """Apply one fault around a single engine call (restores after)."""
 
@@ -245,24 +248,23 @@ class _FaultContext:
         self.model_override: str | None = None
         self.base_override: str | None = None
 
+    def _stash_env_fault(self, env_key: str, *, clear: bool) -> None:
+        self._saved[env_key] = os.environ.get(env_key)
+        if clear:
+            os.environ.pop(env_key, None)
+        else:
+            os.environ[env_key] = "probe-bogus-key"
+
     def __enter__(self):
         fault = self._fault
         if fault == "timeout":
             self.timeout = 0.001
         elif fault == "unknown-model":
             self.model_override = "probe-no-such-model-xyz"
-        elif fault == "bad-key" and self._engine == "openrouter":
-            self._saved["OPENROUTER_API_KEY"] = os.environ.get("OPENROUTER_API_KEY")
-            os.environ["OPENROUTER_API_KEY"] = "probe-bogus-key"
-        elif fault == "no-key" and self._engine == "openrouter":
-            self._saved["OPENROUTER_API_KEY"] = os.environ.get("OPENROUTER_API_KEY")
-            os.environ.pop("OPENROUTER_API_KEY", None)
-        elif fault == "bad-key" and self._engine == "native":
-            self._saved["TYPESAFE_API_KEY"] = os.environ.get("TYPESAFE_API_KEY")
-            os.environ["TYPESAFE_API_KEY"] = "probe-bogus-key"
-        elif fault == "no-key" and self._engine == "native":
-            self._saved["TYPESAFE_API_KEY"] = os.environ.get("TYPESAFE_API_KEY")
-            os.environ.pop("TYPESAFE_API_KEY", None)
+        elif fault in ("bad-key", "no-key") and self._engine in _FAULT_ENV_KEYS:
+            self._stash_env_fault(
+                _FAULT_ENV_KEYS[self._engine], clear=fault == "no-key"
+            )
         elif fault == "dead-port" and self._engine == "local":
             self.base_override = "http://127.0.0.1:1"
         elif fault is not None:
@@ -302,6 +304,15 @@ def _probe_question(strategy, single: bool):
     return question_key, question, membership
 
 
+def _attempt_kwargs(applied, *, include_base: bool = False) -> dict:
+    kwargs: dict = {}
+    if applied.timeout is not None:
+        kwargs["timeout"] = applied.timeout
+    if include_base and applied.base_override is not None:
+        kwargs["local_base_url"] = applied.base_override
+    return kwargs
+
+
 def _probe_attempt(
     engine: str,
     applied,
@@ -313,36 +324,25 @@ def _probe_attempt(
 ):
     """Run one engine attempt with the fault overrides applied."""
     if engine == "openrouter":
-        kwargs: dict = {}
-        if applied.timeout is not None:
-            kwargs["timeout"] = applied.timeout
         return decide_via_openrouter(
             decision_model=applied.model_override or decision_model,
             state=state,
             questions=questions,
-            **kwargs,
+            **_attempt_kwargs(applied),
         )
     if engine == "local":
-        kwargs = {}
-        if applied.timeout is not None:
-            kwargs["timeout"] = applied.timeout
-        if applied.base_override is not None:
-            kwargs["local_base_url"] = applied.base_override
         return decide_via_ollama(
             local_model=applied.model_override or local_model,
             state=state,
             questions=questions,
-            **kwargs,
+            **_attempt_kwargs(applied, include_base=True),
         )
     if engine == "native":
-        kwargs = {}
-        if applied.timeout is not None:
-            kwargs["timeout"] = applied.timeout
         return decide_via_typesafe(
             native_model=applied.model_override or native_tag,
             state=state,
             questions=questions,
-            **kwargs,
+            **_attempt_kwargs(applied),
         )
     raise SystemExit(f"unknown engine {engine!r}")
 
@@ -527,6 +527,21 @@ def _warm_local(local_model: str) -> None:
     print(f"warmed {local_model} (snapshot {result.model})", flush=True)
 
 
+def _report_probe_record(record: dict) -> int:
+    """Log one probe result line and return 1 if an unexpected failure occurred."""
+    status = "HOLD" if record["gated"] is None else "route"
+    extra = record["detail"] or record["top1"]
+    print(f"[{status}] {record['probe']}: {extra}", flush=True)
+    if record["fault"] is None and not record["had_answers"]:
+        print(
+            f"error: non-fault probe {record['probe']} got no "
+            f"answers ({record['detail']})",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
 def cmd_run(
     engine: str,
     *,
@@ -537,17 +552,12 @@ def cmd_run(
 ) -> int:
     """Execute the probe set through one engine; write JSONL verdicts."""
     probes = load_probes()
-    # Cloud runs never touch the daemon: the OpenRouter and native
-    # transports ignore the local tag, so resolve lazily on the
-    # local path only and keep the pin populated from the constant
-    # otherwise (D-06).
     if engine == "local":
         tag = local_model or resolve_local_model()
+        _warm_local(tag)
     else:
         tag = local_model or LOCAL_MODEL_PIN
     native_tag = native_model or NATIVE_MODEL_PIN
-    if engine == "local":
-        _warm_local(tag)
     out_path = out or Path(f"/tmp/route-probe-{engine}.jsonl")
     failures = 0
     with open(out_path, "w", encoding="utf-8") as handle:
@@ -561,21 +571,7 @@ def cmd_run(
             )
             handle.write(json.dumps(record) + "\n")
             handle.flush()
-            status = "HOLD" if record["gated"] is None else "route"
-            extra = record["detail"] or record["top1"]
-            print(f"[{status}] {record['probe']}: {extra}", flush=True)
-            # Transport health only: an invalid table with answers
-            # present is a legitimate hold verdict (production holds
-            # and serves), not a runner failure — behavior drift is
-            # compare's job. Missing answers mean the engine itself
-            # failed (or the key/daemon is absent) and fail loudly.
-            if record["fault"] is None and not record["had_answers"]:
-                failures += 1
-                print(
-                    f"error: non-fault probe {record['probe']} got no "
-                    f"answers ({record['detail']})",
-                    file=sys.stderr,
-                )
+            failures += _report_probe_record(record)
     print(f"wrote {len(probes)} verdicts to {out_path}", flush=True)
     return 1 if failures else 0
 
@@ -590,6 +586,47 @@ def _load_run(path: Path) -> dict[str, dict]:
                 record = json.loads(line)
                 verdicts[record["probe"]] = record
     return verdicts
+
+
+def _compare_gate_delta(
+    engine: str, probe_id: str, want: dict, got: dict
+) -> tuple[int, int]:
+    """Compare gated verdict between baseline and current probe record."""
+    if got.get("gated") == want.get("gated"):
+        return 0, 0
+    if got.get("question") == "pick_effort":
+        print(
+            f"warn: {engine}/{probe_id}: effort "
+            f"{want.get('gated')} -> {got.get('gated')} (ungated read)"
+        )
+        return 0, 1
+    print(
+        f"drift: {engine}/{probe_id}: gated {want.get('gated')} -> {got.get('gated')}"
+    )
+    return 1, 0
+
+
+def _compare_prob_and_snapshot(
+    engine: str, probe_id: str, want: dict, got: dict
+) -> int:
+    """Count probability or snapshot warnings for one probe record."""
+    warnings = 0
+    old, new = want.get("top1_prob"), got.get("top1_prob")
+    if (
+        isinstance(old, (int, float))
+        and isinstance(new, (int, float))
+        and abs(new - old) > TOP1_WARN_DELTA
+    ):
+        print(f"warn: {engine}/{probe_id}: top1_prob {old:.2f} -> {new:.2f}")
+        warnings += 1
+    if got.get("snapshot") != want.get("snapshot"):
+        print(
+            f"warn: {engine}/{probe_id}: snapshot "
+            f"{want.get('snapshot')} -> {got.get('snapshot')} "
+            "(re-pin and re-probe on drift)"
+        )
+        warnings += 1
+    return warnings
 
 
 def _compare_engine(engine: str, run_path: Path, baseline: dict) -> tuple[int, int]:
@@ -607,40 +644,9 @@ def _compare_engine(engine: str, run_path: Path, baseline: dict) -> tuple[int, i
             print(f"drift: {engine}/{probe_id}: missing from run")
             drifts += 1
             continue
-        if got.get("gated") != want.get("gated"):
-            # Effort reads are ungated by design (D-16 routes weak
-            # reads), so near-tie effort flips are expected jitter,
-            # not regressions — warn. Model verdicts are gated and
-            # stable: any flip fails.
-            if got.get("question") == "pick_effort":
-                print(
-                    f"warn: {engine}/{probe_id}: effort "
-                    f"{want.get('gated')} -> {got.get('gated')} "
-                    "(ungated read)"
-                )
-                warnings += 1
-            else:
-                print(
-                    f"drift: {engine}/{probe_id}: gated "
-                    f"{want.get('gated')} -> {got.get('gated')}"
-                )
-                drifts += 1
-        for key in ("top1_prob",):
-            old, new = want.get(key), got.get(key)
-            if (
-                isinstance(old, (int, float))
-                and isinstance(new, (int, float))
-                and abs(new - old) > TOP1_WARN_DELTA
-            ):
-                print(f"warn: {engine}/{probe_id}: {key} {old:.2f} -> {new:.2f}")
-                warnings += 1
-        if got.get("snapshot") != want.get("snapshot"):
-            print(
-                f"warn: {engine}/{probe_id}: snapshot "
-                f"{want.get('snapshot')} -> {got.get('snapshot')} "
-                "(re-pin and re-probe on drift)"
-            )
-            warnings += 1
+        d_delta, w_delta = _compare_gate_delta(engine, probe_id, want, got)
+        drifts += d_delta
+        warnings += w_delta + _compare_prob_and_snapshot(engine, probe_id, want, got)
     for probe_id in sorted(run):
         if probe_id not in expected:
             print(f"drift: {engine}/{probe_id}: not in baseline")

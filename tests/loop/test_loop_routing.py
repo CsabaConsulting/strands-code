@@ -1255,23 +1255,24 @@ class TestSideRouting:
         events: list = []
         ctx, builds = _side_ctx(monkeypatch, _side_agent(), _engine, events)
         ctx.build("why is the sky blue?")
-        assert len(seen) == 2  # model call plus effort call per spawn
-        assert [set(call["questions"]) for call in seen] == [
+        assert len(seen) == 2 and [set(c["questions"]) for c in seen] == [
             {"pick_model"},
             {"pick_effort"},
         ]
-        assert seen[1]["state"] == seen[0]["state"]  # same state reused
-        assert all(call["state"]["side"] is True for call in seen)
+        assert seen[1]["state"] == seen[0]["state"] and all(
+            call["state"]["side"] is True for call in seen
+        )
         assert seen[0]["state"]["ask"] == "why is the sky blue?"
-        assert set(seen[1]["questions"]["pick_effort"]["criteria"]) == {
-            "low",
-            "high",
-        }
-        assert len(builds) == 1
-        assert events[0]["side"] is True
-        assert events[0]["held"] is False
-        assert events[0]["model_confidence"] == 0.85
-        assert events[0]["effort_confidence"] == 0.7
+        assert set(seen[1]["questions"]["pick_effort"]["criteria"]) == {"low", "high"}
+        assert (
+            len(builds) == 1
+            and events[0]["side"] is True
+            and events[0]["held"] is False
+        )
+        assert (
+            events[0]["model_confidence"],
+            events[0]["effort_confidence"],
+        ) == (0.85, 0.7)
         assert (events[0]["input_tokens"], events[0]["output_tokens"]) == (80, 16)
         assert events[0]["decision_cost"] == 0.0001 + 0.0001
 
@@ -1298,12 +1299,13 @@ class TestSideRouting:
         ctx.build("deep refactor?")
         assert len(builds) == 1
         kwargs, _, question = builds[0]
-        assert question == "deep refactor?"
-        assert kwargs["model"] is not agent.model
-        assert model_id_of(kwargs["model"], "?").endswith(
-            "anthropic.claude-haiku-4-5-20251001-v1:0"
+        assert question == "deep refactor?" and kwargs["model"] is not agent.model
+        assert (
+            model_id_of(kwargs["model"], "?").endswith(
+                "anthropic.claude-haiku-4-5-20251001-v1:0"
+            )
+            and kwargs["effort"] == "low"
         )
-        assert kwargs["effort"] == "low"  # decided level
         assert seen == [
             (
                 (HAIKU, HAIKU),
@@ -1590,18 +1592,18 @@ class TestSideRouting:
         )
         ctx.build("deep refactor?")
         kwargs = builds[0][0]
-        assert kwargs["model"] is not agent.model
-        assert kwargs["effort"] == "low"
-        assert events[0]["held"] is False
-        assert events[0]["side"] is True
-        assert events[0]["model_confidence"] is None
-        assert events[0]["effort_confidence"] == 0.7
+        assert kwargs["model"] is not agent.model and kwargs["effort"] == "low"
+        assert (
+            events[0]["held"] is False
+            and events[0]["side"] is True
+            and events[0]["model_confidence"] is None
+            and events[0]["effort_confidence"] == 0.7
+        )
         assert (events[0]["input_tokens"], events[0]["output_tokens"]) == (40, 8)
         assert events[0]["decision_cost"] == 0.0001  # call-2-only spend
         out = capsys.readouterr().out
         flat = " ".join(out.split())  # console width may wrap the line
-        assert "Routed (btw)" in out
-        assert "model n/a, effort 70%" in flat
+        assert "Routed (btw)" in out and "model n/a, effort 70%" in flat
 
 
 class TestRoutedPickNoPersist:
@@ -1973,10 +1975,8 @@ class TestOptInEngineLoopAndBtw:
             stash_path=None,
             routing_events=events,
         )
-        assert res_bad == (HAIKU, False)
-        assert events[-1]["decision_engine"] == "native"
-        assert events[-1]["input_tokens"] == 30
-        assert events[-1]["held"] is True
+        assert res_bad == (HAIKU, False) and events[-1]["decision_engine"] == "native"
+        assert events[-1]["input_tokens"] == 30 and events[-1]["held"] is True
 
         monkeypatch.setattr(
             loop_routing_mod,
@@ -2003,12 +2003,14 @@ class TestOptInEngineLoopAndBtw:
             stash_path=None,
             routing_events=events,
         )
-        assert res_none == (NOVA_MICRO, False)
-        assert events[-1]["engine"] == "resolve"
-        assert events[-1]["decision_engine"] == "native"
-        assert events[-1]["input_tokens"] == 50
-        assert events[-1]["decision_cost"] == 0.001
-        assert "resolve failed" in capsys.readouterr().out
+        assert (
+            res_none == (NOVA_MICRO, False)
+            and events[-1]["engine"] == "resolve"
+            and events[-1]["decision_engine"] == "native"
+            and events[-1]["input_tokens"] == 50
+            and events[-1]["decision_cost"] == 0.001
+            and "resolve failed" in capsys.readouterr().out
+        )
 
         monkeypatch.setattr(
             ProviderConfig,

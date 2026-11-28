@@ -500,21 +500,26 @@ class TestWrapScope:
 
 
 class TestRealSdkPromotion:
-    def test_wrap_promotes_real_litellm_model_in_place(self):
+    @staticmethod
+    def _build_litellm_or_skip(model_id: str):
         try:
             from strands.models.litellm import LiteLLMModel
         except ImportError:
             pytest.skip("litellm extra not installed")
+        model = LiteLLMModel(
+            client_args={"api_key": "probe-dummy-key"}, model_id=model_id
+        )
+        model.effort = "high"
+        return LiteLLMModel, model
+
+    def test_wrap_promotes_real_litellm_model_in_place(self):
         from strands_code_cli.cost.reported_cost import (
             sum_reported_costs,
             wrap_for_openrouter,
         )
 
         model_id = "openrouter/openai/gpt-4o-mini"
-        model = LiteLLMModel(
-            client_args={"api_key": "probe-dummy-key"}, model_id=model_id
-        )
-        model.effort = "high"
+        LiteLLMModel, model = self._build_litellm_or_skip(model_id)
         promoted = wrap_for_openrouter(model_id, model)
         assert promoted is model
         assert isinstance(model, LiteLLMModel)
@@ -522,7 +527,6 @@ class TestRealSdkPromotion:
         assert callable(model.take_reported_costs)
         assert model.client_args == {"api_key": "probe-dummy-key"}
         assert model.effort == "high"
-        # Usage-shaped double: the real format_chunk reads token counts.
         model.format_chunk(
             {
                 "chunk_type": "metadata",

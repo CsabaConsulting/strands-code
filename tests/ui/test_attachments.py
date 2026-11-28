@@ -165,9 +165,7 @@ class TestTokenResolutionAndSecurityFloor:
         assert '<attached_file path="code.py">' in prompt
         assert "<\\/attached_file>hi" in prompt
 
-    def test_binary_image_and_document_allowlisted_and_blocked_on_medialess(
-        self, tmp_path
-    ):
+    def test_binary_image_and_document_allowlisted(self, tmp_path):
         (tmp_path / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
         (tmp_path / "arch_spec,v2].pdf").write_bytes(b"%PDF-1.4")
 
@@ -183,12 +181,11 @@ class TestTokenResolutionAndSecurityFloor:
         assert [list(b.keys())[0] for b in blocks] == ["text", "image", "document"]
         assert blocks[1]["image"]["format"] == "png"
         assert blocks[2]["document"]["format"] == "pdf"
-        assert (
-            blocks[2]["document"]["name"] == "arch-spec v2"
-            or "arch" in blocks[2]["document"]["name"]
-        )
+        doc_name = blocks[2]["document"]["name"]
+        assert doc_name == "arch-spec v2" or "arch" in doc_name
 
-        # Post-routing media-less model aborts clearly before sending.
+    def test_binary_attachment_blocked_on_medialess(self, tmp_path):
+        (tmp_path / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
         aborted, err_msg = attachments.prepare_turn_prompt(
             "Check @shot.png",
             "Check @shot.png",
@@ -394,11 +391,9 @@ class TestTokenResolutionAndSecurityFloor:
         assert "</attached_file >" not in prompt
         assert prompt.count("<\\/attached_file") == 2
 
-    def test_nyquist_discovery_extra_roots_and_picker_edges(
+    def test_nyquist_discovery_extra_roots_and_symlink_policy(
         self, tmp_path, monkeypatch
     ):
-        import strands_code_cli.ui.choice as choice_mod
-
         repo = tmp_path / "repo"
         repo.mkdir()
         _git(repo, "init", "-q")
@@ -444,6 +439,25 @@ class TestTokenResolutionAndSecurityFloor:
         )
         assert p_sym is None and e_sym is not None and "policy" in e_sym.lower()
 
+    def test_nyquist_extra_root_prompt_and_picker_edges(self, tmp_path, monkeypatch):
+        import strands_code_cli.ui.choice as choice_mod
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        (repo / "a.txt").write_text("a\n", encoding="utf-8")
+        (repo / "sub").mkdir()
+        (repo / "sub" / "b.txt").write_text("b\n", encoding="utf-8")
+        extra = tmp_path / "extra_root"
+        extra.mkdir()
+        (extra / "ext.txt").write_text("from extra root", encoding="utf-8")
+        (repo / ".agent").mkdir()
+        (repo / ".agent" / "policy.toml").write_text(
+            f'[[allow]]\ntool = "read"\npath = "{extra}/**"\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+
         ext_abs = str(extra / "ext.txt")
         ask_ext = f"Read @{ext_abs} and @./a.txt, and @sub/../a.txt and @types/node"
         p_ext, e_ext = attachments.prepare_turn_prompt(
@@ -452,8 +466,10 @@ class TestTokenResolutionAndSecurityFloor:
             current_model="openai/nemotron-70b",
             cwd=repo,
         )
-        assert e_ext is None and isinstance(p_ext, str)
-        assert "from extra root" in p_ext and "@types/node" in p_ext
+        assert e_ext is None
+        assert isinstance(p_ext, str)
+        assert "from extra root" in p_ext
+        assert "@types/node" in p_ext
 
         assert attachments.pick_file_for_prompt("zzz_nope", cwd=repo)[1] is not None
         assert (

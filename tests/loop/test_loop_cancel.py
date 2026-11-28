@@ -344,19 +344,22 @@ class TestBackgroundCancelAndShutdown:
                 index,
                 sid,
             )
-        assert shutdown_waits == [True, False]
-        assert btw.cancel_event.is_set()
-        assert broker.cancel_for("btw") is None
-        assert not btw.has_live
-        assert "pump-exit" in events
-        assert ("main-cancel", True) in events
-        assert "explicit_save" in events
-        assert "flush_memory" in events
-        assert "main-shutdown" in events
-        assert ("btw-cancel", True) in events
-        assert "btw-shutdown" in events
-        assert id(live_btw) not in gate._agent_tags
-        assert id(live_btw) not in gate._read_only_agents
+        assert shutdown_waits == [True, False] and btw.cancel_event.is_set()
+        assert broker.cancel_for("btw") is None and not btw.has_live
+        for expected in (
+            "pump-exit",
+            ("main-cancel", True),
+            "explicit_save",
+            "flush_memory",
+            "main-shutdown",
+            ("btw-cancel", True),
+            "btw-shutdown",
+        ):
+            assert expected in events
+        assert (
+            id(live_btw) not in gate._agent_tags
+            and id(live_btw) not in gate._read_only_agents
+        )
         assert any(entry["id"] == sid for entry in index.list_recent())
 
     def test_close_loop_session_tears_down_live_btw_on_normal_exit(

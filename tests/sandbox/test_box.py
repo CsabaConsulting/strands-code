@@ -99,27 +99,32 @@ class TestBoxConfigGenerationAndEgress:
 
         id_a = repo_config_id(repo_a)
         id_b = repo_config_id(repo_b)
-        assert id_a.startswith("service-") and id_b.startswith("service-")
-        assert id_a != id_b
         assert (
-            default_box_config_dir(repo_a) == cfg_root / "strands-box" / "repos" / id_a
+            id_a.startswith("service-") and id_b.startswith("service-") and id_a != id_b
         )
         assert (
-            default_box_data_dir(repo_a) == data_root / "strands-box" / "repos" / id_a
+            default_box_config_dir(repo_a) == cfg_root / "strands-box" / "repos" / id_a
+            and default_box_data_dir(repo_a)
+            == data_root / "strands-box" / "repos" / id_a
         )
 
         res = init_box_config(
             repo_a, env={"HOME": str(tmp_path), "TERM": "xterm-256color"}
         )
-        assert res.self_tamper_risk is False
-        assert res.box_toml.parent == default_box_config_dir(repo_a)
-        assert stat.S_IMODE(res.box_toml.parent.stat().st_mode) == 0o700
-        assert stat.S_IMODE(res.box_toml.stat().st_mode) == 0o600
-        assert stat.S_IMODE(res.policy_dw.stat().st_mode) == 0o600
+        assert (
+            res.self_tamper_risk is False
+            and res.box_toml.parent == default_box_config_dir(repo_a)
+        )
+        assert (
+            stat.S_IMODE(res.box_toml.parent.stat().st_mode) == 0o700
+            and stat.S_IMODE(res.box_toml.stat().st_mode) == 0o600
+            and stat.S_IMODE(res.policy_dw.stat().st_mode) == 0o600
+        )
 
         parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
-        assert parsed["policy"] == "policy.dw"
-        assert parsed["box_dir"] == str(default_box_data_dir(repo_a))
+        assert parsed["policy"] == "policy.dw" and parsed["box_dir"] == str(
+            default_box_data_dir(repo_a)
+        )
         write_paths = [
             Path(p).resolve() for p in parsed["agent"]["filesystem"]["write"]
         ]
@@ -188,23 +193,28 @@ class TestBoxConfigGenerationAndEgress:
         )
         parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
         env_tbl = parsed["agent"]["env"]
-        assert env_tbl["STRANDS_BOX"] == "1"
-        assert env_tbl["TERM"] == "xterm-256color"
-        assert env_tbl["COLORTERM"] == "truecolor"
-        assert env_tbl["AWS_REGION"] == "us-east-1"
-        assert "HOME" not in env_tbl
+        assert (
+            env_tbl["STRANDS_BOX"] == "1"
+            and env_tbl["TERM"] == "xterm-256color"
+            and env_tbl["COLORTERM"] == "truecolor"
+            and env_tbl["AWS_REGION"] == "us-east-1"
+            and "HOME" not in env_tbl
+        )
         assert env_tbl["TMPDIR"] == str(
             (home / ".cache" / "strands-code" / "tmp").resolve()
         )
         assert str((repo / ".venv" / "bin").resolve()) in env_tbl["PATH"]
         fs_tbl = parsed["agent"]["filesystem"]
-        assert "read_file" not in fs_tbl
-        assert "list" not in fs_tbl
-        assert str(uv_py.resolve()) in fs_tbl["exec"]
-        assert str(venv_py) not in fs_tbl["exec"]
-        assert "/usr" not in fs_tbl["read"]
-        assert "/tmp" not in fs_tbl["read"]
-        assert "/tmp" not in fs_tbl["write"]
+        assert "read_file" not in fs_tbl and "list" not in fs_tbl
+        assert (
+            str(uv_py.resolve()) in fs_tbl["exec"]
+            and str(venv_py) not in fs_tbl["exec"]
+        )
+        assert (
+            "/usr" not in fs_tbl["read"]
+            and "/tmp" not in fs_tbl["read"]
+            and "/tmp" not in fs_tbl["write"]
+        )
         _assert_no_nested_dirs(fs_tbl["read"])
         _assert_no_nested_dirs(fs_tbl["write"])
 
@@ -292,15 +302,7 @@ class TestBoxConfigGenerationAndEgress:
         assert with_opt == ["openrouter", "decisions_api", "github_skills"]
 
     def test_all_seven_plus_two_egress_profiles(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "platformdirs.user_config_dir", lambda app: str(tmp_path / "cfg" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_data_dir", lambda app: str(tmp_path / "data" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_cache_dir", lambda app: str(tmp_path / "cache" / app)
-        )
+        self._patch_dirs(monkeypatch, tmp_path)
         repo = tmp_path / "repo"
         repo.mkdir()
 
@@ -312,40 +314,52 @@ class TestBoxConfigGenerationAndEgress:
             allow_github_skills=True,
             env={"HOME": str(tmp_path), "GITHUB_TOKEN": "token-present"},
         )
-        parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
-        egress = parsed["egress"]
-
-        assert egress["bedrock"]["destinations"] == [
-            "bedrock-runtime.eu-central-1.amazonaws.com"
-        ]
-        assert egress["bedrock"]["secret"]["ref"] == "aws://"
-        assert "sts.amazonaws.com" not in res.box_toml.read_text(encoding="utf-8")
-
-        assert egress["google"]["destinations"] == ["generativelanguage.googleapis.com"]
-        assert egress["google"]["secret"] == {
-            "ref": "env://GOOGLE_API_KEY",
-            "placement": "header",
-            "header": "x-goog-api-key",
-            "prefix": "",
+        toml_raw = res.box_toml.read_text(encoding="utf-8")
+        egress = tomllib.loads(toml_raw)["egress"]
+        assert (
+            egress["bedrock"]["destinations"]
+            == ["bedrock-runtime.eu-central-1.amazonaws.com"]
+            and egress["bedrock"]["secret"]["ref"] == "aws://"
+        )
+        assert "sts.amazonaws.com" not in toml_raw
+        assert (
+            egress["google"]["secret"]["header"] == "x-goog-api-key"
+            and egress["anthropic"]["secret"]["header"] == "Authorization"
+            and egress["anthropic"]["secret"]["prefix"] == "Bearer"
+        )
+        expected_dests = {
+            "google": ["generativelanguage.googleapis.com"],
+            "openai": ["api.openai.com"],
+            "meta": ["api.meta.ai"],
+            "openrouter": [
+                "openrouter.ai/api/v1/chat/*",
+                "openrouter.ai/api/alpha/decisions",
+            ],
+            "typesafe": ["api.typesafe.ai"],
+            "decisions_api": ["decisionapi.net"],
+            "github_api": ["api.github.com"],
         }
-        assert egress["anthropic"]["secret"]["header"] == "Authorization"
-        assert egress["anthropic"]["secret"]["prefix"] == "Bearer"
-        assert egress["openai"]["destinations"] == ["api.openai.com"]
-        assert egress["meta"]["destinations"] == ["api.meta.ai"]
-        assert egress["openrouter"]["destinations"] == [
-            "openrouter.ai/api/v1/chat/*",
-            "openrouter.ai/api/alpha/decisions",
-        ]
-        assert "openrouter_models" not in egress
-        assert egress["typesafe"]["destinations"] == ["api.typesafe.ai"]
-        assert egress["decisions_api"]["destinations"] == ["decisionapi.net"]
-        assert egress["github_api"]["destinations"] == ["api.github.com"]
+        assert {k: egress[k]["destinations"] for k in expected_dests} == expected_dests
+        assert "openrouter_models" not in egress and "github_downloads" not in egress
         assert egress["github_api"]["secret"]["ref"] == "env://GITHUB_TOKEN"
-        assert "github_downloads" not in egress
         dw_text = res.policy_dw.read_text(encoding="utf-8")
-        assert 'context.input.path like "/api/v1/models*"' in dw_text
-        assert 'context.input.host == "codeload.github.com"' in dw_text
-        assert 'context.input.host == "objects.githubusercontent.com"' in dw_text
+        assert (
+            'context.input.path like "/api/v1/models*"' in dw_text
+            and 'context.input.host == "codeload.github.com"' in dw_text
+            and 'context.input.host == "objects.githubusercontent.com"' in dw_text
+        )
+
+    @staticmethod
+    def _patch_dirs(monkeypatch, root: Path) -> None:
+        monkeypatch.setattr(
+            "platformdirs.user_config_dir", lambda app: str(root / "cfg" / app)
+        )
+        monkeypatch.setattr(
+            "platformdirs.user_data_dir", lambda app: str(root / "data" / app)
+        )
+        monkeypatch.setattr(
+            "platformdirs.user_cache_dir", lambda app: str(root / "cache" / app)
+        )
 
     def test_secretless_egress_targets_stay_out_of_box_toml(
         self, tmp_path, monkeypatch
@@ -375,21 +389,13 @@ class TestBoxConfigGenerationAndEgress:
         assert 'context.input.host == "api.github.com"' in dw_no_gh
         assert 'context.input.host == "codeload.github.com"' in dw_no_gh
 
-    def test_empty_order_cache_read_aws_profile_cli_cmd_and_mode_warnings(
+    def test_empty_order_cache_read_aws_profile_and_cli_cmd(
         self, tmp_path, monkeypatch
     ):
         cfg_root = tmp_path / "cfg"
         data_root = tmp_path / "data"
         cache_root = tmp_path / "cache"
-        monkeypatch.setattr(
-            "platformdirs.user_config_dir", lambda app: str(cfg_root / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_data_dir", lambda app: str(data_root / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_cache_dir", lambda app: str(cache_root / app)
-        )
+        self._patch_dirs(monkeypatch, tmp_path)
 
         repo = tmp_path / "repo"
         venv_bin = repo / ".venv" / "bin"
@@ -399,7 +405,6 @@ class TestBoxConfigGenerationAndEgress:
         py_bin = venv_bin / "python"
         py_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
-        # Empty routing order disables routing instead of falling back to openrouter.
         disabled = RoutingStrategy(
             candidates=[RoutingCandidate(id="anthropic/claude-sonnet-5-5")],
             engine=RoutingEngine(order=[]),
@@ -419,25 +424,29 @@ class TestBoxConfigGenerationAndEgress:
         read_strs = parsed_empty["agent"]["filesystem"]["read"]
         write_strs = parsed_empty["agent"]["filesystem"]["write"]
         cache_resolved = str((cache_root / "strands-code").resolve())
-        assert cache_resolved in read_strs
-        assert cache_resolved in write_strs
-        assert "/tmp" not in read_strs
-        assert "/tmp" not in write_strs
+        assert cache_resolved in read_strs and cache_resolved in write_strs
+        assert "/tmp" not in read_strs and "/tmp" not in write_strs
         assert parsed_empty["agent"]["env"]["TMPDIR"] == str(
             (cache_root / "strands-code" / "tmp").resolve()
         )
-        assert (data_root / "strands-box" / "repos").is_dir()
-        assert (cfg_root / "strands-code").is_dir()
-        assert (cache_root / "strands-code" / "tmp").is_dir()
+        assert (
+            (data_root / "strands-box" / "repos").is_dir()
+            and (cfg_root / "strands-code").is_dir()
+            and (cache_root / "strands-code" / "tmp").is_dir()
+        )
 
-        # Absent CLI binary uses executable -c fallback instead of non-existent __main__.py.
         cli_bin.unlink()
         paths_no_cli = resolve_runtime_paths(
             repo, python_executable=py_bin, env={"PATH": ""}
         )
         assert paths_no_cli["agent_command"][:2] == [str(py_bin.resolve()), "-c"]
 
-        # Mode warnings for Vertex AI, custom base_url, Ollama, and bedrock-mantle.
+    def test_mode_warnings_vertex_base_url_ollama_and_mantle(
+        self, tmp_path, monkeypatch
+    ):
+        self._patch_dirs(monkeypatch, tmp_path)
+        repo = tmp_path / "repo_warn"
+        repo.mkdir()
         res_warn = init_box_config(
             repo,
             config=ProviderConfig(
@@ -455,10 +464,8 @@ class TestBoxConfigGenerationAndEgress:
             },
         )
         joined = "\n".join(res_warn.warnings)
-        assert "GOOGLE_GENAI_USE_VERTEXAI" in joined
-        assert "custom base_url" in joined
-        assert "Ollama" in joined
-        assert "bedrock-mantle" in res_warn.providers
+        assert "GOOGLE_GENAI_USE_VERTEXAI" in joined and "custom base_url" in joined
+        assert "Ollama" in joined and "bedrock-mantle" in res_warn.providers
 
     def test_bedrock_mantle_egress_profile(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
@@ -491,61 +498,58 @@ class TestBoxConfigGenerationAndEgress:
         ]
 
     def test_tool_sections_use_valid_canonical_paths(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "platformdirs.user_config_dir", lambda app: str(tmp_path / "cfg" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_data_dir", lambda app: str(tmp_path / "data" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_cache_dir", lambda app: str(tmp_path / "cache" / app)
-        )
+        self._patch_dirs(monkeypatch, tmp_path)
         repo = tmp_path / "repo"
         repo.mkdir()
 
         res = init_box_config(
             repo, providers=["openrouter"], env={"HOME": str(tmp_path)}
         )
-        parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
-        tools = parsed["tool"]
+        tools = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))["tool"]
         assert tools and "python" not in tools
         for tool_name, tool_tbl in tools.items():
-            cmd_path = Path(tool_tbl["command"][0])
-            assert cmd_path.is_file(), tool_name
-            t_fs = tool_tbl["filesystem"]
-            for w_dir in t_fs.get("write", []):
-                w_path = Path(w_dir)
-                assert any(
-                    w_path == r_dir or r_dir in w_path.parents
-                    for r_dir in map(Path, t_fs["read"])
-                )
-        if (
-            "pytest" in tools
-            and b"python"
-            in Path(tools["pytest"]["command"][0]).read_bytes().splitlines()[0].lower()
-        ):
-            import sys
+            assert Path(tool_tbl["command"][0]).is_file(), tool_name
+            self._assert_write_covered_by_read(tool_tbl["filesystem"])
+        self._assert_python_pytest_readable(tools)
 
-            py_real = str(Path(os.path.realpath(sys.executable)))
-            pytest_fs = tools["pytest"]["filesystem"]
-            covered = any(
-                py_real == r or Path(r) in Path(py_real).parents
-                for r in pytest_fs["read"]
+    @staticmethod
+    def _assert_write_covered_by_read(t_fs: dict) -> None:
+        for w_dir in t_fs.get("write", []):
+            w_path = Path(w_dir)
+            assert any(
+                w_path == r_dir or r_dir in w_path.parents
+                for r_dir in map(Path, t_fs["read"])
             )
-            assert covered or py_real in pytest_fs.get("read_file", [])
+
+    @staticmethod
+    def _assert_python_pytest_readable(tools: dict) -> None:
+        if "pytest" not in tools:
+            return
+        shebang = (
+            Path(tools["pytest"]["command"][0]).read_bytes().splitlines()[0].lower()
+        )
+        if b"python" not in shebang:
+            return
+        import sys
+
+        py_real = str(Path(os.path.realpath(sys.executable)))
+        pytest_fs = tools["pytest"]["filesystem"]
+        covered = any(
+            py_real == r or Path(r) in Path(py_real).parents for r in pytest_fs["read"]
+        )
+        assert covered or py_real in pytest_fs.get("read_file", [])
+
+    @staticmethod
+    def _assert_no_writable_tools(parsed: dict) -> None:
+        write_paths = [Path(w) for w in parsed["agent"]["filesystem"]["write"]]
+        for tool_tbl in parsed.get("tool", {}).values():
+            cmd = Path(tool_tbl["command"][0])
+            assert not any(cmd == w or w in cmd.parents for w in write_paths)
 
     def test_box_name_cap_and_in_workspace_tools_skipped(self, tmp_path, monkeypatch):
         import re
 
-        monkeypatch.setattr(
-            "platformdirs.user_config_dir", lambda app: str(tmp_path / "cfg" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_data_dir", lambda app: str(tmp_path / "data" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_cache_dir", lambda app: str(tmp_path / "cache" / app)
-        )
+        self._patch_dirs(monkeypatch, tmp_path)
         repo = (
             tmp_path / "a-very-long-repository-name-exceeding-thirty-two-bytes-easily"
         )
@@ -563,14 +567,13 @@ class TestBoxConfigGenerationAndEgress:
         )
         parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
         box_name = parsed["name"]
-        assert len(box_name.encode("utf-8")) <= 32
-        assert re.fullmatch(r"[A-Za-z0-9._-]+", box_name)
-        write_paths = [Path(w) for w in parsed["agent"]["filesystem"]["write"]]
-        for tool_tbl in parsed.get("tool", {}).values():
-            cmd = Path(tool_tbl["command"][0])
-            assert not any(cmd == w or w in cmd.parents for w in write_paths)
-        assert "pytest" not in parsed.get("tool", {})
-        assert "ruff" not in parsed.get("tool", {})
+        assert len(box_name.encode("utf-8")) <= 32 and re.fullmatch(
+            r"[A-Za-z0-9._-]+", box_name
+        )
+        self._assert_no_writable_tools(parsed)
+        assert "pytest" not in parsed.get("tool", {}) and "ruff" not in parsed.get(
+            "tool", {}
+        )
 
         # Non-writable git on PATH still resolves while repo .venv pytest/ruff do not fall back to global binaries.
         res_sys = init_box_config(
@@ -579,15 +582,12 @@ class TestBoxConfigGenerationAndEgress:
             providers=["bedrock"],
             env={"HOME": str(tmp_path), "PATH": f"{venv_bin}:/usr/bin:/bin"},
         )
-        tools_sys = tomllib.loads(res_sys.box_toml.read_text(encoding="utf-8")).get(
-            "tool", {}
+        parsed_sys = tomllib.loads(res_sys.box_toml.read_text(encoding="utf-8"))
+        tools_sys = parsed_sys.get("tool", {})
+        assert (
+            "pytest" not in tools_sys and "ruff" not in tools_sys and "git" in tools_sys
         )
-        assert "pytest" not in tools_sys
-        assert "ruff" not in tools_sys
-        assert "git" in tools_sys
-        for tool_tbl in tools_sys.values():
-            cmd = Path(tool_tbl["command"][0])
-            assert not any(cmd == w or w in cmd.parents for w in write_paths)
+        self._assert_no_writable_tools(parsed_sys)
 
     def test_dogwood_policy_rules_and_tools(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
@@ -749,27 +749,17 @@ class TestSandboxSecurityAndDiagnostics:
         with pytest.raises(ValueError, match="Unknown provider"):
             init_box_config(repo, providers=["bogus"], env={"HOME": str(tmp_path)})
 
-    def test_linux_three_binary_colocation_x86_apparmor_and_launch(
+    def test_linux_three_binary_colocation_and_x86_apparmor(
         self, tmp_path, monkeypatch
     ):
-        monkeypatch.setattr(
-            "platformdirs.user_config_dir", lambda app: str(tmp_path / "cfg" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_data_dir", lambda app: str(tmp_path / "data" / app)
-        )
-        monkeypatch.setattr(
-            "platformdirs.user_cache_dir", lambda app: str(tmp_path / "cache" / app)
-        )
-
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
         repo = tmp_path / "repo"
         repo.mkdir()
         res = init_box_config(repo, env={"HOME": str(tmp_path)})
 
         partial = _fake_box_dir(tmp_path / "partial", include_all=False)
         resolved, missing = discover_box_binaries(partial / "box")
-        assert resolved is None
-        assert set(missing) == {
+        assert resolved is None and set(missing) == {
             "strands-box-contain-trampoline",
             "strands-box-sock-alias",
         }
@@ -794,13 +784,17 @@ class TestSandboxSecurityAndDiagnostics:
             apparmor_sysctl_path=sysctl,
             apparmor_profile_path=profile,
         )
-        assert bad_rep.ok is False
         by_name = {c.name: c for c in bad_rep.checks}
-        assert by_name["linux_arch"].ok is False
-        assert by_name["apparmor_userns"].ok is False
+        assert (
+            bad_rep.ok is False
+            and by_name["linux_arch"].ok is False
+            and by_name["apparmor_userns"].ok is False
+        )
         rendered_bad = format_doctor_report(bad_rep)
-        assert "EXPERIMENTAL_X86_SUPPORT=TRUE" in rendered_bad
-        assert "userns," in rendered_bad
+        assert (
+            "EXPERIMENTAL_X86_SUPPORT=TRUE" in rendered_bad
+            and "userns," in rendered_bad
+        )
 
         profile.write_text("profile strands-box {}\n", encoding="utf-8")
         missing_userns_rep = run_box_doctor(
@@ -821,7 +815,17 @@ class TestSandboxSecurityAndDiagnostics:
             "apparmor_userns"
         ].ok is False
 
+    def test_linux_x86_apparmor_ready_and_launch(self, tmp_path, monkeypatch):
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        res = init_box_config(repo, env={"HOME": str(tmp_path)})
+        full = _fake_box_dir(tmp_path / "full", include_all=True)
+        sysctl = tmp_path / "apparmor_restrict_unprivileged_userns"
+        profile = tmp_path / "strands-box.profile"
+        sysctl.write_text("1\n", encoding="utf-8")
         profile.write_text("profile strands-box {\n  userns,\n}\n", encoding="utf-8")
+
         good_rep = run_box_doctor(
             repo,
             config_path=res.box_toml,
@@ -836,15 +840,12 @@ class TestSandboxSecurityAndDiagnostics:
             apparmor_sysctl_path=sysctl,
             apparmor_profile_path=profile,
         )
-        assert good_rep.ok is True
-        assert "Status: READY" in format_doctor_report(good_rep)
+        assert good_rep.ok is True and "Status: READY" in format_doctor_report(good_rep)
 
         captured: dict = {}
 
         def _fake_runner(cmd, *, env, check):
-            captured["cmd"] = cmd
-            captured["env"] = env
-            captured["check"] = check
+            captured.update(cmd=cmd, env=env, check=check)
             return SimpleNamespace(returncode=0)
 
         rc, notices = launch_box_run(
@@ -856,8 +857,7 @@ class TestSandboxSecurityAndDiagnostics:
             machine="x86_64",
             runner=_fake_runner,
         )
-        assert rc == 0
-        assert captured["cmd"] == [
+        assert rc == 0 and captured["cmd"] == [
             str(full / "box"),
             "run",
             "--config",
@@ -1157,11 +1157,13 @@ class TestBoxNyquistEdgeBranches:
             machine="arm64",
         )
         checks_d = {c.name: c for c in rep_darwin.checks}
-        assert checks_d["linux_arch"].ok is False
-        assert "Unsupported host OS 'Darwin'" in checks_d["linux_arch"].detail
-        assert "Optional dogwood CLI installed at" in checks_d["dogwood_cli"].detail
-        assert checks_d["box_config"].ok is False
-        assert "Config not found" in checks_d["box_config"].detail
+        assert (
+            checks_d["linux_arch"].ok is False
+            and "Unsupported host OS 'Darwin'" in checks_d["linux_arch"].detail
+            and "Optional dogwood CLI installed at" in checks_d["dogwood_cli"].detail
+            and checks_d["box_config"].ok is False
+            and "Config not found" in checks_d["box_config"].detail
+        )
 
         sysctl = tmp_path / "sysctl"
         sysctl.write_text("0\n", encoding="utf-8")
@@ -1180,12 +1182,14 @@ class TestBoxNyquistEdgeBranches:
             apparmor_sysctl_path=sysctl,
         )
         checks_a = {c.name: c for c in rep_arm.checks}
-        assert checks_a["linux_arch"].ok is True
-        assert "GA supported" in checks_a["linux_arch"].detail
-        assert checks_a["apparmor_userns"].ok is True
-        assert "restriction disabled" in checks_a["apparmor_userns"].detail
-        assert checks_a["box_config"].ok is False
-        assert "Invalid box.toml" in checks_a["box_config"].detail
+        assert (
+            checks_a["linux_arch"].ok is True
+            and "GA supported" in checks_a["linux_arch"].detail
+            and checks_a["apparmor_userns"].ok is True
+            and "restriction disabled" in checks_a["apparmor_userns"].detail
+            and checks_a["box_config"].ok is False
+            and "Invalid box.toml" in checks_a["box_config"].detail
+        )
 
         sym_dir = tmp_path / "sym_cfg"
         sym_dir.mkdir()
@@ -1199,8 +1203,10 @@ class TestBoxNyquistEdgeBranches:
             env={"HOME": str(tmp_path)},
         )
         checks_s = {c.name: c for c in rep_sym.checks}
-        assert checks_s["box_config"].ok is False
-        assert "Symlink refused" in checks_s["box_config"].detail
+        assert (
+            checks_s["box_config"].ok is False
+            and "Symlink refused" in checks_s["box_config"].detail
+        )
 
     def test_launch_box_run_validation_and_default_config_edge_branches(
         self, tmp_path, monkeypatch

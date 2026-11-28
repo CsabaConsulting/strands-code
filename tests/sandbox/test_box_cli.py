@@ -69,18 +69,17 @@ class TestBoxCliSubcommands:
             ],
         )
         assert result.exit_code == 0, result.output
-        assert (out_dir / "box.toml").is_file()
-        assert (out_dir / "policy.dw").is_file()
-        assert "bedrock, openai" in result.output
-        assert "Warning:" in result.output
+        assert (out_dir / "box.toml").is_file() and (out_dir / "policy.dw").is_file()
+        assert "bedrock, openai" in result.output and "Warning:" in result.output
         assert "Warning: Warning:" not in result.output
         toml_text = (out_dir / "box.toml").read_text(encoding="utf-8")
         dw_text = (out_dir / "policy.dw").read_text(encoding="utf-8")
-        assert "bedrock-runtime.us-west-2.amazonaws.com" in toml_text
-        assert "api.openai.com" in toml_text
-        assert "api.github.com" not in toml_text
-        assert "api.github.com" in dw_text
-        assert "codeload.github.com" in dw_text
+        assert (
+            "bedrock-runtime.us-west-2.amazonaws.com" in toml_text
+            and "api.openai.com" in toml_text
+            and "api.github.com" not in toml_text
+        )
+        assert "api.github.com" in dw_text and "codeload.github.com" in dw_text
 
     def test_box_init_rejects_unknown_provider_with_exit_1(self, tmp_path, monkeypatch):
         self._forbid_preflight(monkeypatch)

@@ -125,19 +125,21 @@ class TestReviewLoopIsolation:
         )
 
         # Turn ran under read-only gate blocking write, then restored to act.
-        assert observed_read_only == [True]
-        assert observed_write_verdict == [True]
-        assert gate.is_read_only(agent) is False
+        assert (
+            observed_read_only == [True]
+            and observed_write_verdict == [True]
+            and gate.is_read_only(agent) is False
+        )
         # Sticky CodeactState stayed untouched & review ran on tool interface.
-        assert "interface: tool" in printed
-        assert "interface: codeact" not in printed
+        assert "interface: tool" in printed and "interface: codeact" not in printed
         # Diff body & @secret.txt never triggered attachment read or leaked to routing_ask.
         assert routing_asks == ["/review HEAD check bug risk"]
-        assert "TOP_SECRET_VALUE" not in prompts[0]
-        assert "You are in Plan mode:" not in prompts[0]
+        assert (
+            "TOP_SECRET_VALUE" not in prompts[0]
+            and "You are in Plan mode:" not in prompts[0]
+        )
         assert isinstance(Deny("x"), Deny)
-        assert ModeState().mode == "act"
-        assert CodeactState().interface == "tool"
+        assert ModeState().mode == "act" and CodeactState().interface == "tool"
 
     def test_review_restores_gate_on_keyboard_interrupt(self, tmp_path, monkeypatch):
         repo = _init_repo_with_dirty_change(tmp_path)

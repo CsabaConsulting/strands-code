@@ -165,28 +165,31 @@ class TestDecisionModelOtelAndSubclasses:
             )
         )
 
-        assert result.answers == {"pick_model": "a/1"}
+        assert (
+            result.answers == {"pick_model": "a/1"}
+            and dm.last_cost == 0.002
+            and dm.last_truncated is False
+        )
         assert result.metadata.probabilities == {
             "pick_model": {"a/1": 0.85, "b/2": 0.15}
         }
-        assert result.metadata.confidence == {"pick_model": 0.85}
-        assert result.usage == {
+        assert result.metadata.confidence == {"pick_model": 0.85} and result.usage == {
             "inputTokens": 120,
             "outputTokens": 18,
             "totalTokens": 138,
         }
-        assert dm.last_cost == 0.002
-        assert dm.last_truncated is False
-        assert seen[0]["url"] == OPENROUTER_DECISIONS_URL
-        assert seen[0]["auth"] == "Bearer " + "or-secret"
-        assert seen[0]["body"]["questions"]["pick_model"]["criteria"] == {
-            "a/1": "Cheap model for trivial asks",
-            "b/2": "Deep model for complex work",
-        }
+        assert (
+            seen[0]["url"] == OPENROUTER_DECISIONS_URL
+            and seen[0]["auth"] == "Bearer " + "or-secret"
+            and seen[0]["body"]["questions"]["pick_model"]["criteria"]
+            == {
+                "a/1": "Cheap model for trivial asks",
+                "b/2": "Deep model for complex work",
+            }
+        )
 
         spans = exporter.get_finished_spans()
-        assert len(spans) == 1
-        assert spans[0].name == "decision"
+        assert len(spans) == 1 and spans[0].name == "decision"
         assert spans[0].attributes["gen_ai.operation.name"] == "decision"
         assert list(spans[0].attributes["gen_ai.decision.questions"]) == ["pick_model"]
         assert json.loads(spans[0].attributes["gen_ai.decision.answers"]) == {
@@ -251,11 +254,12 @@ class TestDecisionModelOtelAndSubclasses:
             state={"ask": "hi", "directives": "d", "side": False},
             questions=_model_raw_questions(),
         )
-        assert local_res.answers is not None
-        assert local_res.cost is None
-        assert calls[0]["url"] == "http://127.0.0.1:11434/v1/systemone"
-        assert calls[0]["auth"] is None
-        assert calls[0]["body"]["keep_alive"] == OLLAMA_KEEP_ALIVE
+        assert local_res.answers is not None and local_res.cost is None
+        assert (
+            calls[0]["url"] == "http://127.0.0.1:11434/v1/systemone"
+            and calls[0]["auth"] is None
+            and calls[0]["body"]["keep_alive"] == OLLAMA_KEEP_ALIVE
+        )
 
         proxied_res = run_ollama_decision(
             local_model="nimble",
@@ -264,8 +268,10 @@ class TestDecisionModelOtelAndSubclasses:
             questions=_model_raw_questions(),
         )
         assert proxied_res.answers is not None
-        assert calls[1]["url"] == "https://ollama.internal:11434/v1/systemone"
-        assert calls[1]["auth"] == "Bearer " + "ollama-secret"
+        assert (
+            calls[1]["url"] == "https://ollama.internal:11434/v1/systemone"
+            and calls[1]["auth"] == "Bearer " + "ollama-secret"
+        )
 
         bad = run_ollama_decision(
             local_model="nimble",
@@ -278,8 +284,10 @@ class TestDecisionModelOtelAndSubclasses:
         dm = OllamaDecisionModel(model_id="nimble", base_url="http://127.0.0.1:11434")
         sdk_q, _ = build_sdk_questions_and_criteria(_model_raw_questions())
         direct = asyncio.run(dm.ask("hello", sdk_q))
-        assert direct.answers["pick_model"] == "a/1"
-        assert direct.metadata.provider_name == "ollama"
+        assert (
+            direct.answers["pick_model"] == "a/1"
+            and direct.metadata.provider_name == "ollama"
+        )
 
 
 class TestFoldedStateAndTypeSafeBridge:
@@ -357,16 +365,20 @@ class TestFoldedStateAndTypeSafeBridge:
             state={"ask": "hi", "directives": "d", "side": False},
             questions=raw_q,
         )
-        assert result.answers is not None
-        assert result.answers["pick_model"]["choice"] == "a/1"
-        assert result.input_tokens == 500
-        assert result.output_tokens == 20
+        assert (
+            result.answers is not None
+            and result.answers["pick_model"]["choice"] == "a/1"
+            and result.input_tokens == 500
+            and result.output_tokens == 20
+        )
         assert result.cost == pytest.approx(
             500 * TYPESAFE_INPUT_USD_PER_MTOK / 1_000_000
         )
-        assert captured[0]["url"] == TYPESAFE_DECISIONS_URL
-        assert captured[0]["auth"] == "Bearer " + "ts-secret"
-        assert isinstance(captured[0]["body"]["state"], str)
+        assert (
+            captured[0]["url"] == TYPESAFE_DECISIONS_URL
+            and captured[0]["auth"] == "Bearer " + "ts-secret"
+            and isinstance(captured[0]["body"]["state"], str)
+        )
         assert captured[0]["body"]["questions"]["pick_model"]["criteria"] == {
             "a/1": None,
             "b/2": None,
@@ -428,46 +440,49 @@ class TestUncertainNarrowingAndAsyncBridge:
 
         throttled = ModelThrottledException("rate limited")
         throttled.__cause__ = httpx.HTTPStatusError("429", request=req, response=r429)
-        assert is_retryable_decision_error(throttled) is True
-        assert failure_reason(throttled) == "HTTP 429"
-
+        assert (
+            is_retryable_decision_error(throttled) is True
+            and failure_reason(throttled) == "HTTP 429"
+        )
         assert (
             is_retryable_decision_error(
                 httpx.HTTPStatusError("500", request=req, response=r500)
             )
             is True
         )
+        err_401 = httpx.HTTPStatusError("401", request=req, response=r401)
         assert (
-            is_retryable_decision_error(
-                httpx.HTTPStatusError("401", request=req, response=r401)
-            )
-            is False
-        )
-        assert (
-            failure_reason(httpx.HTTPStatusError("401", request=req, response=r401))
-            == "HTTP 401"
+            is_retryable_decision_error(err_401) is False
+            and failure_reason(err_401) == "HTTP 401"
         )
 
+        timeout_err = httpx.ReadTimeout("slow", request=req)
         assert (
-            is_retryable_decision_error(httpx.ReadTimeout("slow", request=req)) is True
+            is_retryable_decision_error(timeout_err) is True
+            and failure_reason(timeout_err) == "timeout"
         )
-        assert failure_reason(httpx.ReadTimeout("slow", request=req)) == "timeout"
 
         refused_exc = httpx.ConnectError("Connection refused", request=req)
         refused_exc.__cause__ = ConnectionRefusedError(
             errno.ECONNREFUSED, "Connection refused"
         )
-        assert is_retryable_decision_error(refused_exc) is False
-        assert failure_reason(refused_exc) == "refused"
+        assert (
+            is_retryable_decision_error(refused_exc) is False
+            and failure_reason(refused_exc) == "refused"
+        )
 
         unreach_exc = httpx.ConnectError("Name or service not known", request=req)
-        assert is_retryable_decision_error(unreach_exc) is False
-        assert failure_reason(unreach_exc) == "unreachable"
+        assert (
+            is_retryable_decision_error(unreach_exc) is False
+            and failure_reason(unreach_exc) == "unreachable"
+        )
 
         overflow = ContextWindowOverflowException("too big")
         overflow.__cause__ = httpx.HTTPStatusError("413", request=req, response=r413)
-        assert is_retryable_decision_error(overflow) is False
-        assert failure_reason(overflow) == "HTTP 413"
+        assert (
+            is_retryable_decision_error(overflow) is False
+            and failure_reason(overflow) == "HTTP 413"
+        )
 
         body_err = StructuredOutputException(
             "decision provider response must be an object"
@@ -475,9 +490,11 @@ class TestUncertainNarrowingAndAsyncBridge:
         table_err = StructuredOutputException(
             "decision provider omitted answer for question id=<pick_model>"
         )
-        assert is_retryable_decision_error(body_err) is False
-        assert failure_reason(body_err) == "invalid body"
-        assert failure_reason(table_err) == "invalid table"
+        assert (
+            is_retryable_decision_error(body_err) is False
+            and failure_reason(body_err) == "invalid body"
+            and failure_reason(table_err) == "invalid table"
+        )
 
     def test_run_decision_sync_retries_once_on_throttle_not_on_connect_error(self):
         attempts: list[int] = []
@@ -723,9 +740,11 @@ class TestDecisionsAPIAndLLMDecisionModels:
             state={"ask": "hi", "directives": "d", "side": False},
             questions=_model_raw_questions(),
         )
-        assert res.answers == {"pick_model": {"type": "llm_choice", "choice": "a/1"}}
-        assert res.cost == pytest.approx(0.00123)
-        assert res.model == "openai/gpt-4o-mini"
+        assert (
+            res.answers == {"pick_model": {"type": "llm_choice", "choice": "a/1"}}
+            and res.cost == pytest.approx(0.00123)
+            and res.model == "openai/gpt-4o-mini"
+        )
         assert resolve_calls == [
             (
                 ("openai/gpt-4o-mini", "openai/gpt-4o-mini"),
@@ -748,9 +767,9 @@ class TestDecisionsAPIAndLLMDecisionModels:
             state={"ask": "hi", "directives": "d", "side": False},
             questions=_model_raw_questions(),
         )
-        assert unc.answers is None
-        assert unc.uncertain is True
-        assert unc.error == "ambiguous"
+        assert (
+            unc.answers is None and unc.uncertain is True and unc.error == "ambiguous"
+        )
 
         # Timeout holds cleanly
         async def _slow(_om, _p, _s):
@@ -768,8 +787,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
             questions=_model_raw_questions(),
             timeout=0.01,
         )
-        assert timed_out.answers is None
-        assert timed_out.error == "timeout"
+        assert timed_out.answers is None and timed_out.error == "timeout"
 
         # Resolve failure holds cleanly
         monkeypatch.setattr(
@@ -782,8 +800,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
             state={"ask": "hi"},
             questions=_model_raw_questions(),
         )
-        assert bad_resolve.answers is None
-        assert bad_resolve.error == "invalid body"
+        assert bad_resolve.answers is None and bad_resolve.error == "invalid body"
 
 
 class TestPhase17SecurityHardening:
@@ -1030,12 +1047,10 @@ class TestPhase17SecurityHardening:
             llm_mode=True,
             reported_model="openai/gpt-4o-mini",
         )
-        assert res.uncertain is True
-        assert res.error is not None
+        assert res.uncertain is True and res.error is not None and len(res.error) <= 200
         assert (
             "\x1b" not in res.error and "\r" not in res.error and "\n" not in res.error
         )
-        assert len(res.error) <= 200
 
 
 class TestPhase17NyquistBranches:
@@ -1067,21 +1082,29 @@ class TestPhase17NyquistBranches:
     def test_nyquist_error_classification_and_retry_branches(self):
         import urllib.error
 
-        assert failure_reason(ConnectionRefusedError("refused")) == "refused"
-        assert failure_reason(OSError(errno.ECONNREFUSED, "e")) == "refused"
-        assert failure_reason(OSError("net down")) == "unreachable"
-        assert failure_reason(ContextWindowOverflowException("big")) == "HTTP 413"
-        assert failure_reason(ModelThrottledException("slow")) == "HTTP 429"
+        assert (
+            failure_reason(ConnectionRefusedError("refused")) == "refused"
+            and failure_reason(OSError(errno.ECONNREFUSED, "e")) == "refused"
+            and failure_reason(OSError("net down")) == "unreachable"
+            and failure_reason(ContextWindowOverflowException("big")) == "HTTP 413"
+            and failure_reason(ModelThrottledException("slow")) == "HTTP 429"
+        )
 
         http_503 = urllib.error.HTTPError("https://x", 503, "busy", {}, None)  # type: ignore[arg-type]
         http_401 = urllib.error.HTTPError("https://x", 401, "nope", {}, None)  # type: ignore[arg-type]
         url_to = urllib.error.URLError(TimeoutError("t"))
-        assert is_retryable_decision_error(http_503) is True
-        assert failure_reason(http_503) == "HTTP 503"
-        assert is_retryable_decision_error(http_401) is False
-        assert failure_reason(http_401) == "HTTP 401"
-        assert is_retryable_decision_error(url_to) is True
-        assert failure_reason(url_to) == "timeout"
+        assert (
+            is_retryable_decision_error(http_503) is True
+            and failure_reason(http_503) == "HTTP 503"
+        )
+        assert (
+            is_retryable_decision_error(http_401) is False
+            and failure_reason(http_401) == "HTTP 401"
+        )
+        assert (
+            is_retryable_decision_error(url_to) is True
+            and failure_reason(url_to) == "timeout"
+        )
         assert (
             failure_reason(
                 urllib.error.URLError(
@@ -1090,14 +1113,12 @@ class TestPhase17NyquistBranches:
             )
             == "refused"
         )
-        assert failure_reason(urllib.error.URLError("dns fail")) == "unreachable"
-        assert failure_reason(RuntimeError("unexpected")) == "error"
+        assert (
+            failure_reason(urllib.error.URLError("dns fail")) == "unreachable"
+            and failure_reason(RuntimeError("unexpected")) == "error"
+        )
 
-    def test_nyquist_body_fit_halving_malformed_questions_and_noul_wire(
-        self, monkeypatch
-    ):
-        import strands_code_cli.model.resolve as resolve_mod
-
+    def test_nyquist_body_fit_halving_and_noul_wire(self):
         multi_byte_ask = "é" * 35_000
         fitted, trunc = transports.fit_decision_payload(
             {
@@ -1106,16 +1127,20 @@ class TestPhase17NyquistBranches:
                 "questions": _model_raw_questions(),
             }
         )
-        assert trunc is True
-        assert len(json.dumps(fitted).encode("utf-8")) <= DECISION_BODY_MAX_BYTES
+        assert (
+            trunc is True
+            and len(json.dumps(fitted).encode("utf-8")) <= DECISION_BODY_MAX_BYTES
+        )
 
         state_str, _, trunc_folded = build_folded_state_and_questions(
             {"ask": multi_byte_ask, "directives": "d", "side": False},
             _model_raw_questions(),
             model_id="jev-1.13.0",
         )
-        assert trunc_folded is True
-        assert len(state_str.encode("utf-8")) <= DECISION_BODY_MAX_BYTES
+        assert (
+            trunc_folded is True
+            and len(state_str.encode("utf-8")) <= DECISION_BODY_MAX_BYTES
+        )
 
         _, _, trunc_empty = build_folded_state_and_questions(
             {"ask": "", "directives": "d" * 200},
@@ -1123,6 +1148,13 @@ class TestPhase17NyquistBranches:
             max_bytes=32,
         )
         assert trunc_empty is False
+        wire = transports._sdk_to_wire_questions(
+            {"urgent": {"question": "Urgent?", "choices": "boolean"}}
+        )
+        assert wire == {"urgent": {"type": "noul", "instructions": "Urgent?"}}
+
+    def test_nyquist_malformed_questions_rejected_before_http(self, monkeypatch):
+        import strands_code_cli.model.resolve as resolve_mod
 
         _patch_httpx(
             monkeypatch,
@@ -1162,11 +1194,6 @@ class TestPhase17NyquistBranches:
                 ).error
                 == "invalid body"
             )
-
-        wire = transports._sdk_to_wire_questions(
-            {"urgent": {"question": "Urgent?", "choices": "boolean"}}
-        )
-        assert wire == {"urgent": {"type": "noul", "instructions": "Urgent?"}}
 
     def test_nyquist_custom_parser_rejections_and_llm_cost_fallbacks(self, monkeypatch):
         import strands_code_cli.cost.cost_context as cost_ctx
@@ -1217,14 +1244,11 @@ class TestPhase17NyquistBranches:
         assert transports._estimate_llm_cost("openai/gpt-4o-mini", 100, 20) is None
 
     def test_wave4_routing_security_convergence(self, tmp_path, monkeypatch):
-        from strands.decisions import DecisionResult
-        from strands.decisions.types import DecisionMetadata
         from strands.types.exceptions import ModelThrottledException
 
         import strands_code_cli.model.provider_config as provider_cfg
         import strands_code_cli.model.resolve as resolve_mod
         import strands_code_cli.routing.core as rc
-        import strands_code_cli.routing.questions as rq
         import strands_code_cli.routing.strategy as rs
 
         # 1. Unlisted probability keys rejected by BOTH core and custom wire parser (no StopIteration).
@@ -1328,10 +1352,18 @@ class TestPhase17NyquistBranches:
         assert llm_res.answers == {
             "pick_model": {"type": "llm_choice", "choice": "a/1"}
         }
-        assert len(seen_resolve) == 2
-        assert seen_resolve[0]["base_url"] == "https://anth.proxy/v1"
+        assert (
+            len(seen_resolve) == 2
+            and seen_resolve[0]["base_url"] == "https://anth.proxy/v1"
+        )
 
-        # 6. UTF-8 emoji ask binary search fits accurately + strict transport rejects non-ask overflow + negative cost + criteria cap + missing q_id.
+    def test_wave4_routing_payload_fit_criteria_and_cost_guards(self, monkeypatch):
+        from strands.decisions import DecisionResult
+        from strands.decisions.types import DecisionMetadata
+
+        import strands_code_cli.routing.questions as rq
+        import strands_code_cli.routing.strategy as rs
+
         emoji_fit, trunc_emoji = transports.fit_decision_payload(
             {
                 "model": "m",
@@ -1339,9 +1371,11 @@ class TestPhase17NyquistBranches:
                 "questions": _model_raw_questions(),
             }
         )
-        assert trunc_emoji is True
         emoji_bytes = len(json.dumps(emoji_fit).encode("utf-8"))
-        assert DECISION_BODY_MAX_BYTES - 128 <= emoji_bytes <= DECISION_BODY_MAX_BYTES
+        assert (
+            trunc_emoji is True
+            and DECISION_BODY_MAX_BYTES - 128 <= emoji_bytes <= DECISION_BODY_MAX_BYTES
+        )
 
         _patch_httpx(
             monkeypatch,
@@ -1361,17 +1395,15 @@ class TestPhase17NyquistBranches:
                 decision_model="cheap/m", state={"ask": "hi"}, questions=oversized_q
             ).error
             == "invalid body"
-        )
-        assert (
-            run_typesafe_decision(
+            and run_typesafe_decision(
                 native_model="jev-1.13.0", state={"ask": "hi"}, questions=oversized_q
             ).error
             == "invalid body"
         )
 
-        assert transports._cost(-5.0) is None
         assert (
-            len(rq._criteria_text(rs.RoutingCandidate(id="m", criteria="z" * 900)))
+            transports._cost(-5.0) is None
+            and len(rq._criteria_text(rs.RoutingCandidate(id="m", criteria="z" * 900)))
             == 500
         )
         missing_q = transports.decision_result_to_engine_result(

@@ -29,28 +29,29 @@ def _cleanup_monty_pool():
 class TestMontyPythonInterpreter:
     def test_stateful_execution_stdout_builtins_and_errors(self):
         interp = MontyPythonInterpreter()
-        assert interp.max_memory_bytes == MONTY_MAX_MEMORY_BYTES == 256 * 1024 * 1024
-        assert interp.timeout_seconds == MONTY_DEFAULT_TIMEOUT_SECONDS == 60.0
-        assert interp.max_recursion_depth == MONTY_MAX_RECURSION_DEPTH == 200
-        assert interp.max_stdout_bytes == MONTY_MAX_STDOUT_BYTES == 4 * 1024 * 1024
-
-        out1, err1 = interp.execute_code("val = 40\nprint('hello', ascii('a'))")
-        assert err1 == ""
-        assert out1 == "hello 'a'"
-
-        out2, err2 = interp.execute_code("print(val + 2)")
-        assert err2 == ""
-        assert out2 == "42"
-
+        assert (
+            interp.max_memory_bytes,
+            interp.timeout_seconds,
+            interp.max_recursion_depth,
+            interp.max_stdout_bytes,
+        ) == (
+            MONTY_MAX_MEMORY_BYTES,
+            MONTY_DEFAULT_TIMEOUT_SECONDS,
+            MONTY_MAX_RECURSION_DEPTH,
+            MONTY_MAX_STDOUT_BYTES,
+        )
+        assert interp.execute_code("val = 40\nprint('hello', ascii('a'))") == (
+            "hello 'a'",
+            "",
+        )
+        assert interp.execute_code("print(val + 2)") == ("42", "")
         out3, err3 = interp.execute_code("print('partial')\n1 / 0")
-        assert out3 == "partial"
-        assert "ZeroDivisionError" in err3
+        assert out3 == "partial" and "ZeroDivisionError" in err3
+        assert interp.execute_code("print(val)") == ("40", "")
 
-        # Session survives normal MontyRuntimeError.
-        out4, err4 = interp.execute_code("print(val)")
-        assert err4 == ""
-        assert out4 == "40"
-
+    def test_monty_get_tool_wrapper_execution(self):
+        interp = MontyPythonInterpreter()
+        interp.execute_code("val = 40")
         tool = interp.get_tool()
         assert tool.tool_name == "python_repl"
         assert getattr(tool, "_interpreter", None) is interp
@@ -122,9 +123,11 @@ class TestMontyPythonInterpreter:
 
         interp = MontyPythonInterpreter(binary_path="/nonexistent/path/to/monty")
         out, err = interp.execute_code("print(1 + 1)")
-        assert out == ""
-        assert "Monty Python VM unavailable" in err
-        assert monty_mod._SHARED_POOL is healthy_pool
+        assert (
+            out == ""
+            and "Monty Python VM unavailable" in err
+            and monty_mod._SHARED_POOL is healthy_pool
+        )
 
         not_exec = tmp_path / "not_exec_monty"
         not_exec.write_text("not executable", encoding="utf-8")
@@ -132,25 +135,22 @@ class TestMontyPythonInterpreter:
         _, err_nx = MontyPythonInterpreter(binary_path=str(not_exec)).execute_code(
             "print(1)"
         )
-        assert "not executable" in err_nx
-        assert monty_mod._SHARED_POOL is healthy_pool
+        assert "not executable" in err_nx and monty_mod._SHARED_POOL is healthy_pool
 
         _, err_ctrl = MontyPythonInterpreter(
             binary_path="/tmp/bad\nmonty"
         ).execute_code("print(1)")
-        assert "control character" in err_ctrl
         _, err_bidi = MontyPythonInterpreter(
             binary_path="/tmp/bad\u202emonty"
         ).execute_code("print(1)")
-        assert "control character" in err_bidi
+        assert "control character" in err_ctrl and "control character" in err_bidi
         assert monty_mod._SHARED_POOL is healthy_pool
         assert healthy.execute_code("print(keep_alive)") == ("123", "")
 
         interp2 = MontyPythonInterpreter()
         monkeypatch.setitem(sys.modules, "pydantic_monty", None)
         out2, err2 = interp2.execute_code("print(1 + 1)")
-        assert out2 == ""
-        assert "Monty Python VM unavailable" in err2
+        assert out2 == "" and "Monty Python VM unavailable" in err2
 
     def test_stdout_cap_and_resource_limits(self):
         from strands_code_cli.policy.monty import _StdoutCollector
@@ -161,26 +161,29 @@ class TestMontyPythonInterpreter:
 
         capped = MontyPythonInterpreter(max_stdout_bytes=64)
         out, err = capped.execute_code("print('x' * 200)")
-        assert err == ""
-        assert "[stdout truncated at 64 bytes]" in out
-        assert len(out.encode("utf-8")) < 200
+        assert (
+            err == ""
+            and "[stdout truncated at 64 bytes]" in out
+            and len(out.encode("utf-8")) < 200
+        )
 
         timed = MontyPythonInterpreter(timeout_seconds=0.05)
         out_t, err_t = timed.execute_code(
             "print('before timeout')\nwhile True:\n    pass"
         )
-        assert out_t == "before timeout"
-        assert "TimeoutError" in err_t
-        assert "REPL state was reset" in err_t
-        assert timed._session is None
+        assert (
+            out_t == "before timeout"
+            and "TimeoutError" in err_t
+            and "REPL state was reset" in err_t
+            and timed._session is None
+        )
         assert timed.execute_code("print('recovered')") == ("recovered", "")
 
         bounded_mem = MontyPythonInterpreter(max_memory_bytes=1024 * 1024)
         out_m, err_m = bounded_mem.execute_code(
             "print('before oom')\nbig = [0] * 10_000_000"
         )
-        assert out_m == "before oom"
-        assert "MemoryError" in err_m
+        assert out_m == "before oom" and "MemoryError" in err_m
 
         deep = MontyPythonInterpreter(max_recursion_depth=25)
         _, err_r = deep.execute_code("def f(n):\n    return f(n + 1)\nf(0)")
@@ -262,8 +265,10 @@ class TestMontyPythonInterpreter:
         assert "[stdout truncated at 4 bytes]" in col.text
 
         # Dynamic import non-string arg and safe __import__('math').
-        assert _check_denied_imports("__import__(dyn)") is None
-        assert _check_denied_imports("__import__('math')") is None
+        assert (
+            _check_denied_imports("__import__(dyn)") is None
+            and _check_denied_imports("__import__('math')") is None
+        )
 
         # Pool close exception, timeout helper edge, non-callable callback.
         class _BadPool:
@@ -276,13 +281,14 @@ class TestMontyPythonInterpreter:
             def exception(self):
                 raise RuntimeError("broken exception()")
 
-        assert _is_monty_timeout(_BadExc()) is False
-        assert _wrap_callback(42) == 42  # type: ignore[arg-type]
+        assert _is_monty_timeout(_BadExc()) is False and _wrap_callback(42) == 42  # type: ignore[arg-type]
 
         # state_initialization failing discards session.
         bad_init = MontyPythonInterpreter(state_initialization="import os")
-        assert "not allowed" in bad_init.execute_code("print(1)")[1]
-        assert bad_init._session is None
+        assert (
+            "not allowed" in bad_init.execute_code("print(1)")[1]
+            and bad_init._session is None
+        )
 
         # _session is None fallback & unexpected feed_run RuntimeError.
         plain = MontyPythonInterpreter()

@@ -180,16 +180,9 @@ class TestCliSubagentWiring:
         )
 
         child = tool._builder(AgentSpec(task="inspect code"))
-        assert captured["model"] is switched_model
-        assert captured["caching"] is False
-        assert captured["session"] is False
-        assert captured["callback_handler"] is None
-        assert captured["hooks"] == [other_hook]
-        assert "_base_url" not in captured
-        assert not isinstance(captured["context_manager"], ContextManager)
-        assert captured["builtin_tools"]["subagent"] is False
-
-        # Isolated REPL check.
+        self._assert_inherited_child_state(
+            captured, switched_model, other_hook, gate, child, reg_calls, hook_calls
+        )
         _assert_isolated_monty_repl(
             parent_interp,
             parent_repl,
@@ -199,9 +192,21 @@ class TestCliSubagentWiring:
             MontyPythonInterpreter,
         )
 
-        # CLI hooks and gate posture.
-        assert gate.tag_for(child) == "subagent"
-        assert gate.is_read_only(child) is True
+    @staticmethod
+    def _assert_inherited_child_state(
+        captured, switched_model, other_hook, gate, child, reg_calls, hook_calls
+    ) -> None:
+        assert (
+            captured["model"] is switched_model
+            and captured["caching"] is False
+            and captured["session"] is False
+            and captured["callback_handler"] is None
+            and captured["hooks"] == [other_hook]
+        )
+        assert "_base_url" not in captured
+        assert not isinstance(captured["context_manager"], ContextManager)
+        assert captured["builtin_tools"]["subagent"] is False
+        assert gate.tag_for(child) == "subagent" and gate.is_read_only(child) is True
         assert getattr(child, "_policy_gate", None) is gate
         assert reg_calls == [(child, load_memory)]
         assert ("stream", "anthropic/claude-haiku-4-5") in hook_calls
@@ -420,9 +425,23 @@ class TestCliSubagentWiring:
         assert captured["builtin_tools"]["web_fetch"] is False
         assert captured["builtin_tools"]["web_search"] is False
 
-        # Exa opt-in stays preserved and custom OpenAI endpoint gets fresh web_fetch model.
+    def test_subagent_exa_opt_in_and_openai_web_fetch_base_url(self, monkeypatch):
+        import strands_code_cli.loop.subagent as sub_mod
+
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(
+            sub_mod,
+            "create_harness",
+            lambda **kw: captured.update(kw) or SimpleNamespace(model=kw.get("model")),
+        )
+        monkeypatch.setattr(sub_mod, "register_memory_plugin", lambda _a, _l: None)
+        monkeypatch.setattr(
+            sub_mod, "configure_base_url_for_model", lambda *a, **k: None
+        )
+        monkeypatch.setenv("OPENAI_API_KEY", "oai-test")
+        model = _ReplayModel("anthropic/claude-haiku-4-5")
         exa_parent = SimpleNamespace(
-            model=parent.model,
+            model=model,
             _base_url="https://oai-proxy.example/v1",
             _base_url_provider="openai",
             _api_mode="chat",
@@ -430,7 +449,7 @@ class TestCliSubagentWiring:
         exa_tool = build_cli_subagent(
             {"agent": exa_parent},
             {
-                "model": parent.model,
+                "model": model,
                 "tools": [],
                 "builtin_tools": {"shell": True, "read": True, "web_search": "exa"},
                 "memory": False,
@@ -443,9 +462,8 @@ class TestCliSubagentWiring:
         )
         exa_tool._builder(AgentSpec(task="fetch", model="openai/gpt-5"))
         assert captured["builtin_tools"]["web_search"] == "exa"
-        assert getattr(
-            captured["builtin_tools"]["web_fetch"]["model"], "_strands_model_ref", None
-        ) == ("openai/gpt-5")
+        wf_model = captured["builtin_tools"]["web_fetch"]["model"]
+        assert getattr(wf_model, "_strands_model_ref", None) == "openai/gpt-5"
 
     def test_nyquist_import_error_fallback_same_vendor_signatures_and_instructions(
         self, monkeypatch

@@ -2162,6 +2162,15 @@ class TestModelRouterBranch:
 
 
 class TestIdleOnlySwap:
+    @staticmethod
+    def _tool_ids(messages: list[dict], key: str) -> set[str]:
+        return {
+            b[key]["toolUseId"]
+            for m in messages
+            for b in m.get("content", [])
+            if key in b
+        }
+
     def test_idle_switch_continues_conversation(self, tmp_path):
         from strands_code_cli.loop.history import apply_model_action
 
@@ -2175,35 +2184,22 @@ class TestIdleOnlySwap:
             turn_running=False,
             current_model="bedrock/global.anthropic.claude-opus-5",
         )
-        assert resolved == "global.anthropic.claude-sonnet-4-6"
-        assert reply.startswith("Model: bedrock/global.anthropic.claude-sonnet-4-6")
-        assert "messages kept" in reply
-        assert type(agent.model).__name__ == "AnthropicModel"
-        assert type(agent.model.client).__name__ == "AsyncAnthropicBedrock"
-        # Tool pairs survived conversion byte-identical.
-        uses = {
-            block["toolUse"]["toolUseId"]
-            for message in agent.messages
-            for block in message.get("content", [])
-            if "toolUse" in block
-        }
-        results = {
-            block["toolResult"]["toolUseId"]
-            for message in agent.messages
-            for block in message.get("content", [])
-            if "toolResult" in block
-        }
-        assert uses == results != set()
+        assert (
+            resolved == "global.anthropic.claude-sonnet-4-6"
+            and reply.startswith("Model: bedrock/global.anthropic.claude-sonnet-4-6")
+            and "messages kept" in reply
+            and type(agent.model).__name__ == "AnthropicModel"
+            and type(agent.model.client).__name__ == "AsyncAnthropicBedrock"
+        )
+        uses = self._tool_ids(agent.messages, "toolUse")
+        assert uses == self._tool_ids(agent.messages, "toolResult") != set()
 
         agent.model = _ReplayModel("after")  # back to offline for the next turn
         agent("second ask")
-        texts = [
-            block.get("text", "")
-            for message in agent.messages
-            for block in message.get("content", [])
-            if "text" in block
-        ]
-        assert "first ask" in texts and "second ask" in texts
+        joined = "\n".join(
+            b.get("text", "") for m in agent.messages for b in m.get("content", [])
+        )
+        assert "first ask" in joined and "second ask" in joined
 
     def test_oversize_switch_compacts(self, tmp_path):
         from strands_code_cli.loop.history import apply_model_action
@@ -2730,17 +2726,21 @@ class TestPrepareResumedHistory:
                 changed = prepare_resumed_history(agent, target, rich, stash_path)
             assert changed is True
             assistant_blocks = agent.messages[1]["content"]
-            assert "reasoningContent" not in assistant_blocks[0]
-            assert assistant_blocks[0]["text"].startswith(TRACE_LABEL)
+            assert "reasoningContent" not in assistant_blocks[0] and assistant_blocks[
+                0
+            ]["text"].startswith(TRACE_LABEL)
             # toolUse and image remain preserved on media-capable non-Bedrock targets
-            assert assistant_blocks[1] == original[1]["content"][1]
-            assert agent.messages[3]["content"][0] == original[3]["content"][0]
-            assert rich.messages == original
-            assert rich.model_id == "__resumed__"
-            assert rich.length == len(original)
-            assert rich.prefix_hash == canonical_prefix_hash(original)
-            reloaded = RichHistory.load(stash_path)
-            assert reloaded.messages == original
+            assert (
+                assistant_blocks[1] == original[1]["content"][1]
+                and agent.messages[3]["content"][0] == original[3]["content"][0]
+            )
+            assert (
+                rich.messages == original
+                and rich.model_id == "__resumed__"
+                and rich.length == len(original)
+                and rich.prefix_hash == canonical_prefix_hash(original)
+                and RichHistory.load(stash_path).messages == original
+            )
 
     def test_media_less_bedrock_converts_reasoning_and_media_placeholders(self):
         import copy
@@ -3204,8 +3204,10 @@ class TestGeminiCrossProviderSafety:
             {"thinking_config": {"thinking_level": "high"}}, [sentinel_tool]
         )
         configure_gemini_for_model("google/gemini-2.5-flash", g25)
-        assert g25.config["params"]["thinking_config"] == {"thinking_budget": -1}
-        assert g25.config["gemini_tools"] == []
+        assert (
+            g25.config["params"]["thinking_config"] == {"thinking_budget": -1}
+            and g25.config["gemini_tools"] == []
+        )
 
         # Even without params/thinking_level, gemini-2.5* clears gemini_tools
         g25_tools_only = _FakeGeminiFull({}, [sentinel_tool])
@@ -3218,11 +3220,14 @@ class TestGeminiCrossProviderSafety:
                 {"thinking_config": {"thinking_level": "high"}}, [sentinel_tool]
             )
             configure_gemini_for_model(modern, mod)
-            assert mod.config["params"]["thinking_config"] == {"thinking_level": "high"}
-            assert mod.config["gemini_tools"] == [sentinel_tool]
+            assert mod.config["params"]["thinking_config"] == {
+                "thinking_level": "high"
+            } and mod.config["gemini_tools"] == [sentinel_tool]
 
-        assert _vendor_family("gemini-3.8-flash") == ("google", "gemini")
-        assert _vendor_family("gemini-4-neon") == ("google", "gemini")
+        assert _vendor_family("gemini-3.8-flash") == (
+            "google",
+            "gemini",
+        ) and _vendor_family("gemini-4-neon") == ("google", "gemini")
         for mid in (
             "google/gemini-3.8-flash",
             "google/gemini-4-hydrogen",
@@ -3230,8 +3235,7 @@ class TestGeminiCrossProviderSafety:
             "google/gemini-4-argon",
             "google/gemini-4-carbon",
         ):
-            assert supports_reasoning(mid) is True
-            assert mid in CURATED_GEMINI_MODELS
+            assert supports_reasoning(mid) is True and mid in CURATED_GEMINI_MODELS
 
     def test_prepare_resumed_history_strips_gemini_tool_use_signature_and_stashes(
         self, tmp_path
@@ -3573,13 +3577,13 @@ class TestSameProviderSummaryAndOpenAIGuard:
         assert same_vendor(
             "anthropic/claude-sonnet-5-5",
             "bedrock/global.anthropic.claude-sonnet-4-6",
-        )
-        assert not same_provider(
+        ) and not same_provider(
             "anthropic/claude-sonnet-5-5",
             "bedrock/global.anthropic.claude-sonnet-4-6",
         )
-        assert same_provider("anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5")
         assert same_provider(
+            "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"
+        ) and same_provider(
             "bedrock/global.anthropic.claude-sonnet-4-6", "anthropic.claude-haiku-4-5"
         )
 
@@ -3627,9 +3631,11 @@ class TestSameProviderSummaryAndOpenAIGuard:
             or "Dropping reasoningContent" in str(w.message)
             for w in caught
         )
-        assert all("reasoningContent" not in b for m in converted for b in m["content"])
-        assert converted[1]["content"][0]["text"].startswith(TRACE_LABEL)
-        assert "reasoningSignature" not in converted[1]["content"][1]["toolUse"]
+        assert (
+            all("reasoningContent" not in b for m in converted for b in m["content"])
+            and converted[1]["content"][0]["text"].startswith(TRACE_LABEL)
+            and "reasoningSignature" not in converted[1]["content"][1]["toolUse"]
+        )
 
         # Full RichHistory stash -> Bedrock -> restore on switch back to Anthropic
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
@@ -3647,8 +3653,7 @@ class TestSameProviderSummaryAndOpenAIGuard:
                 current_model="anthropic/claude-sonnet-5-5",
                 rich=rich,
             )
-        assert "thinking restored" not in reply1
-        assert all(
+        assert "thinking restored" not in reply1 and all(
             "reasoningContent" not in b for m in agent.messages for b in m["content"]
         )
 
@@ -3660,15 +3665,12 @@ class TestSameProviderSummaryAndOpenAIGuard:
             current_model="bedrock/global.anthropic.claude-sonnet-4-6",
             rich=rich,
         )
-        assert "thinking restored" in reply2
-        assert (
+        assert "thinking restored" in reply2 and (
             agent.messages[1]["content"][0]["reasoningContent"]["reasoningText"][
                 "signature"
             ]
             == "ANTHROPIC_SIG_1"
-        )
-        assert (
-            agent.messages[1]["content"][1]["toolUse"]["reasoningSignature"]
+            and agent.messages[1]["content"][1]["toolUse"]["reasoningSignature"]
             == b"SIG_BYTES"
         )
 
@@ -3752,14 +3754,17 @@ class TestSameProviderSummaryAndOpenAIGuard:
         from strands_code_cli.model.discovery import build_model_tree
         from strands_code_cli.model.model_switch import _vendor_family
 
-        assert _vendor_family("claude-sonnet-5-5") == ("anthropic", "claude")
-        assert _vendor_family("gpt-6.1-sol") == ("openai", "gpt")
-        assert _vendor_family("gpt-oss-120b") == ("openai", "gpt-oss")
-        assert _vendor_family("o3") == ("openai", "o3")
-        assert _vendor_family("o4-mini") == ("openai", "o4")
-        assert _vendor_family("o1-preview") == ("openai", "o1")
-        assert _vendor_family("gemini-2.5-pro") == ("google", "gemini")
-        assert _vendor_family("x") == ("x", "x")
+        expected_families = {
+            "claude-sonnet-5-5": ("anthropic", "claude"),
+            "gpt-6.1-sol": ("openai", "gpt"),
+            "gpt-oss-120b": ("openai", "gpt-oss"),
+            "o3": ("openai", "o3"),
+            "o4-mini": ("openai", "o4"),
+            "o1-preview": ("openai", "o1"),
+            "gemini-2.5-pro": ("google", "gemini"),
+            "x": ("x", "x"),
+        }
+        assert {k: _vendor_family(k) for k in expected_families} == expected_families
 
         tree = dict(
             build_model_tree(
@@ -3772,9 +3777,11 @@ class TestSameProviderSummaryAndOpenAIGuard:
                 ]
             )
         )
-        assert list(dict(tree["anthropic"])) == ["claude"]
-        assert list(dict(tree["openai"])) == ["gpt", "gpt-oss", "o3"]
-        assert "x" in tree
+        assert (
+            list(dict(tree["anthropic"])) == ["claude"]
+            and list(dict(tree["openai"])) == ["gpt", "gpt-oss", "o3"]
+            and "x" in tree
+        )
 
     @staticmethod
     def _fake_openai(params):
@@ -3806,77 +3813,64 @@ class TestSameProviderSummaryAndOpenAIGuard:
             orig_params = {"reasoning": {"effort": "high"}, "temperature": 0.2}
             fake = self._fake_openai(orig_params)
             configure_openai_for_model(model_id, fake)
-            assert "reasoning" not in fake.config["params"], model_id
-            assert fake.config["params"]["temperature"] == 0.2
-            assert "reasoning" in orig_params  # original dict not mutated
+            assert (
+                "reasoning" not in fake.config["params"]
+                and fake.config["params"]["temperature"] == 0.2
+                and "reasoning" in orig_params
+            )
 
         for model_id in ("openai/o1", "openai/o3", "openai/o4-mini"):
-            f_min = self._fake_openai({"reasoning": {"effort": "minimal"}})
-            configure_openai_for_model(model_id, f_min)
-            assert f_min.config["params"]["reasoning"]["effort"] == "low"
-            f_xh = self._fake_openai({"reasoning": {"effort": "xhigh"}})
-            configure_openai_for_model(model_id, f_xh)
-            assert f_xh.config["params"]["reasoning"]["effort"] == "high"
-            f_off = self._fake_openai({"reasoning": {"effort": "off"}})
-            configure_openai_for_model(model_id, f_off)
-            assert "reasoning" not in f_off.config["params"]
+            self._assert_effort_cases(
+                model_id, [("minimal", "low"), ("xhigh", "high")], strip_key="off"
+            )
 
         for model_id in ("openai/gpt-5", "openai/gpt-5-mini", "openai/gpt-5-nano"):
-            f_max = self._fake_openai({"reasoning": {"effort": "max"}})
-            configure_openai_for_model(model_id, f_max)
-            assert f_max.config["params"]["reasoning"]["effort"] == "high"
-            f_min = self._fake_openai({"reasoning": {"effort": "minimal"}})
-            configure_openai_for_model(model_id, f_min)
-            assert f_min.config["params"]["reasoning"]["effort"] == "minimal"
-            f_none = self._fake_openai({"reasoning": {"effort": "none"}})
-            configure_openai_for_model(model_id, f_none)
-            assert "reasoning" not in f_none.config["params"]
+            self._assert_effort_cases(
+                model_id, [("max", "high"), ("minimal", "minimal")], strip_key="none"
+            )
 
-    def test_configure_openai_gpt51_through_62_strips_and_clamps(self):
+    def _assert_effort_cases(
+        self,
+        model_id: str,
+        mappings: list[tuple[str, str]],
+        *,
+        strip_key: str | None = None,
+    ) -> None:
         from strands_code_cli.model.resolve import configure_openai_for_model
 
-        f_51_max = self._fake_openai({"reasoning": {"effort": "max"}})
-        configure_openai_for_model("openai/gpt-5.1", f_51_max)
-        assert f_51_max.config["params"]["reasoning"]["effort"] == "high"
-        f_51_min = self._fake_openai({"reasoning": {"effort": "minimal"}})
-        configure_openai_for_model("openai/gpt-5.1", f_51_min)
-        assert f_51_min.config["params"]["reasoning"]["effort"] == "low"
-        f_51_none = self._fake_openai({"reasoning": {"effort": "none"}})
-        configure_openai_for_model("openai/gpt-5.1", f_51_none)
-        assert f_51_none.config["params"]["reasoning"]["effort"] == "none"
-        f_51_off = self._fake_openai({"reasoning": {"effort": "off"}})
-        configure_openai_for_model("openai/gpt-5.1", f_51_off)
-        assert f_51_off.config["params"]["reasoning"]["effort"] == "none"
+        for raw_eff, expected_eff in mappings:
+            fake = self._fake_openai({"reasoning": {"effort": raw_eff}})
+            configure_openai_for_model(model_id, fake)
+            assert fake.config["params"]["reasoning"]["effort"] == expected_eff
+        if strip_key is not None:
+            fake_off = self._fake_openai({"reasoning": {"effort": strip_key}})
+            configure_openai_for_model(model_id, fake_off)
+            assert "reasoning" not in fake_off.config["params"]
 
+    def test_configure_openai_gpt51_through_62_strips_and_clamps(self):
+        self._assert_effort_cases(
+            "openai/gpt-5.1",
+            [("max", "high"), ("minimal", "low"), ("none", "none"), ("off", "none")],
+        )
         for model_id in ("openai/gpt-5.2", "openai/gpt-5.4", "openai/gpt-5.5"):
-            f_max = self._fake_openai({"reasoning": {"effort": "max"}})
-            configure_openai_for_model(model_id, f_max)
-            assert f_max.config["params"]["reasoning"]["effort"] == "xhigh"
-            f_min = self._fake_openai({"reasoning": {"effort": "minimal"}})
-            configure_openai_for_model(model_id, f_min)
-            assert f_min.config["params"]["reasoning"]["effort"] == "low"
-            f_none = self._fake_openai({"reasoning": {"effort": "none"}})
-            configure_openai_for_model(model_id, f_none)
-            assert f_none.config["params"]["reasoning"]["effort"] == "none"
-            f_off = self._fake_openai({"reasoning": {"effort": "off"}})
-            configure_openai_for_model(model_id, f_off)
-            assert f_off.config["params"]["reasoning"]["effort"] == "none"
-
+            self._assert_effort_cases(
+                model_id,
+                [
+                    ("max", "xhigh"),
+                    ("minimal", "low"),
+                    ("none", "none"),
+                    ("off", "none"),
+                ],
+            )
         for model_id in (
             "openai/gpt-6-astra",
             "openai/gpt-6.1-sol",
             "openai/gpt-6.2-sol",
             "openai/gpt-6.2-astra",
         ):
-            f_min = self._fake_openai({"reasoning": {"effort": "minimal"}})
-            configure_openai_for_model(model_id, f_min)
-            assert f_min.config["params"]["reasoning"]["effort"] == "low"
-            f_xh = self._fake_openai({"reasoning": {"effort": "xhigh"}})
-            configure_openai_for_model(model_id, f_xh)
-            assert f_xh.config["params"]["reasoning"]["effort"] == "xhigh"
-            f_off = self._fake_openai({"reasoning": {"effort": "off"}})
-            configure_openai_for_model(model_id, f_off)
-            assert "reasoning" not in f_off.config["params"]
+            self._assert_effort_cases(
+                model_id, [("minimal", "low"), ("xhigh", "xhigh")], strip_key="off"
+            )
 
     def test_configure_openai_for_model_gpt62_native_sdk_and_effort_clamp(self):
         import strands.models._model_info as sdk_model_info
@@ -4024,6 +4018,33 @@ class TestSameProviderSummaryAndOpenAIGuard:
         ):
             assert _is_openai_non_reasoning(boundary_tail) is False, boundary_tail
 
+    def _assert_strip_row(
+        self, tail: str, in_eff: str, expected_eff: str, off_eff: str
+    ) -> None:
+        from strands_code_cli.model.resolve import (
+            _prepare_harness_effort,
+            openai_supported_efforts,
+        )
+
+        for prefix in ("openai/", "bedrock-mantle/openai."):
+            mid = f"{prefix}{tail}"
+            assert openai_supported_efforts(mid), mid
+            self._assert_effort_cases(mid, [(in_eff, expected_eff)], strip_key=off_eff)
+            assert _prepare_harness_effort(mid, in_eff) == expected_eff
+
+    def _assert_none_row(
+        self, tail: str, in_eff: str, expected_eff: str, off_eff: str
+    ) -> None:
+        from strands_code_cli.model.resolve import _prepare_harness_effort
+
+        for prefix in ("openai/", "bedrock-mantle/openai."):
+            mid = f"{prefix}{tail}"
+            self._assert_effort_cases(mid, [(in_eff, expected_eff), (off_eff, "none")])
+            assert (
+                _prepare_harness_effort(mid, in_eff) == expected_eff
+                and _prepare_harness_effort(mid, off_eff) == "off"
+            )
+
     def test_openai_and_bedrock_mantle_reasoning_matrix(self):
         from strands_code_cli.model.resolve import (
             _prepare_harness_effort,
@@ -4048,17 +4069,8 @@ class TestSameProviderSummaryAndOpenAIGuard:
             ("gpt-6.1-sol", "minimal", "low", "off"),
             ("gpt-6.2-sol", "max", "xhigh", "off"),
         )
-        for tail, in_eff, expected_eff, off_eff in strip_matrix:
-            for prefix in ("openai/", "bedrock-mantle/openai."):
-                mid = f"{prefix}{tail}"
-                assert openai_supported_efforts(mid), mid
-                f_clamp = self._fake_openai({"reasoning": {"effort": in_eff}})
-                configure_openai_for_model(mid, f_clamp)
-                assert f_clamp.config["params"]["reasoning"]["effort"] == expected_eff
-                assert _prepare_harness_effort(mid, in_eff) == expected_eff
-                f_off = self._fake_openai({"reasoning": {"effort": off_eff}})
-                configure_openai_for_model(mid, f_off)
-                assert "reasoning" not in f_off.config["params"], (mid, off_eff)
+        for row in strip_matrix:
+            self._assert_strip_row(*row)
 
         none_matrix = (
             ("gpt-5.1", "minimal", "low", "off"),
@@ -4067,17 +4079,8 @@ class TestSameProviderSummaryAndOpenAIGuard:
             ("gpt-5.4", "minimal", "low", "none"),
             ("gpt-5.5", "max", "xhigh", "off"),
         )
-        for tail, in_eff, expected_eff, off_eff in none_matrix:
-            for prefix in ("openai/", "bedrock-mantle/openai."):
-                mid = f"{prefix}{tail}"
-                f_clamp = self._fake_openai({"reasoning": {"effort": in_eff}})
-                configure_openai_for_model(mid, f_clamp)
-                assert f_clamp.config["params"]["reasoning"]["effort"] == expected_eff
-                assert _prepare_harness_effort(mid, in_eff) == expected_eff
-                f_off = self._fake_openai({"reasoning": {"effort": off_eff}})
-                configure_openai_for_model(mid, f_off)
-                assert f_off.config["params"]["reasoning"]["effort"] == "none"
-                assert _prepare_harness_effort(mid, off_eff) == "off"
+        for row in none_matrix:
+            self._assert_none_row(*row)
 
         # Non-OpenAI bedrock-mantle model remains untouched by OpenAI family clamping
         assert openai_supported_efforts("bedrock-mantle/google.gemma-4-31b-it") is None
@@ -4358,11 +4361,11 @@ class TestLiveOpenAIAndAnthropicDiscovery:
             )
             assert route_label("anthropic/claude-craft") == "anthropic/claude-craft"
 
-    def test_nyquist_model_switch_edge_branches(self, monkeypatch, tmp_path):
+    def test_nyquist_model_switch_summary_and_discovery_helpers(
+        self, monkeypatch, tmp_path
+    ):
         import sys
         import types
-
-        import strands_harness.models as harness_models
 
         from strands_code_cli.model.discovery import (
             _discover_anthropic_models,
@@ -4371,29 +4374,26 @@ class TestLiveOpenAIAndAnthropicDiscovery:
             _serialize_capabilities,
         )
         from strands_code_cli.model.history import _convert_summary_block
-        from strands_code_cli.model.resolve import (
-            _openai_reasoning_params,
-            configure_base_url_for_model,
-            resolve_harness_model,
-        )
 
-        assert _convert_summary_block({"summary": "bad"}, "openai/gpt-6.1-sol") is None
         assert (
-            _convert_summary_block(
+            _convert_summary_block({"summary": "bad"}, "openai/gpt-6.1-sol") is None
+            and _convert_summary_block(
                 {"summary": {"provider": "anthropic", "text": "   "}},
                 "openai/gpt-6.1-sol",
             )
             is None
+            and _is_openai_chat_model(None) is False  # type: ignore[arg-type]
+            and _is_openai_chat_model("   ") is False
         )
-        assert _is_openai_chat_model(None) is False  # type: ignore[arg-type]
-        assert _is_openai_chat_model("   ") is False
 
         class _BoomCaps:
             def model_dump(self, mode: str = "json"):
                 raise RuntimeError("dump failed")
 
-        assert _serialize_capabilities(_BoomCaps()) is None
-        assert _serialize_capabilities(123) is None
+        assert (
+            _serialize_capabilities(_BoomCaps()) is None
+            and _serialize_capabilities(123) is None
+        )
         assert _extract_anthropic_model_meta(types.SimpleNamespace(id="  ")) is None
         meta = _extract_anthropic_model_meta(
             types.SimpleNamespace(
@@ -4420,9 +4420,20 @@ class TestLiveOpenAIAndAnthropicDiscovery:
         models, online = _discover_anthropic_models()
         assert online is True and models == ["anthropic/claude-sonnet-5-5"]
 
-        assert _openai_reasoning_params("gpt-6.1-sol", {"temperature": 0.5}) is None
+    def test_nyquist_model_switch_base_url_and_web_search_fallbacks(self, monkeypatch):
+        import types
+
+        import strands_harness.models as harness_models
+
+        from strands_code_cli.model.resolve import (
+            _openai_reasoning_params,
+            configure_base_url_for_model,
+            resolve_harness_model,
+        )
+
         assert (
-            _openai_reasoning_params("gpt-6.1-sol", {"reasoning": {"effort": 123}})
+            _openai_reasoning_params("gpt-6.1-sol", {"temperature": 0.5}) is None
+            and _openai_reasoning_params("gpt-6.1-sol", {"reasoning": {"effort": 123}})
             is None
         )
 
@@ -4490,9 +4501,11 @@ class TestMetaModelAdapter:
                 messages=[{"role": "user", "content": [{"text": "hi"}]}]
             )
         assert [w for w in caught if issubclass(w.category, UserWarning)] == []
-        assert isinstance(model, OpenAIResponsesModel)
-        assert model._strands_model_ref == "meta/muse-spark-1.3-contributor"
-        assert model_id_of(model, "fallback") == "meta/muse-spark-1.3-contributor"
+        assert (
+            isinstance(model, OpenAIResponsesModel)
+            and model._strands_model_ref == "meta/muse-spark-1.3-contributor"
+            and model_id_of(model, "fallback") == "meta/muse-spark-1.3-contributor"
+        )
         assert model.client_args == {
             "base_url": "https://custom-meta.local/v1",
             "api_key": "test-meta-token",
@@ -4505,23 +4518,26 @@ class TestMetaModelAdapter:
                 "OpenAI-Project": openai.omit,
             },
         }
-        assert model.model_info.capabilities.prompt_caching == "auto"
-        assert model.model_info.limits.context_window == 1_048_576
-        assert model.model_info.limits.max_output_tokens == 131_072
+        assert (
+            model.model_info.capabilities.prompt_caching == "auto"
+            and model.model_info.limits.context_window == 1_048_576
+            and model.model_info.limits.max_output_tokens == 131_072
+        )
         cfg = model.get_config()
-        assert cfg["cache_config"].ttl is None
-        assert "prompt_cache_options" not in req
+        assert cfg["cache_config"].ttl is None and "prompt_cache_options" not in req
         assert cfg["params"] == {
             "reasoning": {"effort": "high"},
             "tools": [{"type": "web_search"}],
         }
 
         off_model = build_meta_model("meta/muse-ember-1.0", effort="none")
-        assert "reasoning" not in off_model.get_config()["params"]
         off_model2 = build_meta_model("meta/muse-ember-1.0", effort="off")
-        assert "reasoning" not in off_model2.get_config()["params"]
         max_model = build_meta_model("meta/muse-wonder-1.0", effort="max")
-        assert max_model.get_config()["params"]["reasoning"] == {"effort": "max"}
+        assert (
+            "reasoning" not in off_model.get_config()["params"]
+            and "reasoning" not in off_model2.get_config()["params"]
+            and max_model.get_config()["params"]["reasoning"] == {"effort": "max"}
+        )
 
     def test_meta_adapter_auto_retires_and_wires_startup_switch_route(
         self, monkeypatch, tmp_path
@@ -4567,9 +4583,11 @@ class TestMetaModelAdapter:
         swapped, resolved_id = apply_switch(
             agent, "meta/muse-wonder-1.0", effort="xhigh"
         )
-        assert resolved_id == "meta/muse-wonder-1.0"
-        assert swapped.client_args["base_url"] == "https://override.meta.local/v1"
-        assert swapped.get_config()["params"]["reasoning"] == {"effort": "xhigh"}
+        assert (
+            resolved_id == "meta/muse-wonder-1.0"
+            and swapped.client_args["base_url"] == "https://override.meta.local/v1"
+            and swapped.get_config()["params"]["reasoning"] == {"effort": "xhigh"}
+        )
 
         meta_stub = SimpleNamespace(client_args={}, _bedrock_mantle_config=None)
         configure_base_url_for_model(
@@ -4587,9 +4605,10 @@ class TestMetaModelAdapter:
             lambda *a, **kw: delegated.append((a, kw)) or SimpleNamespace(kwargs=kw),
         )
         resolve_harness_model("meta/muse-spark-1.3-contributor")
-        assert delegated and delegated[0][0][0] == "meta/muse-spark-1.3-contributor"
         assert (
-            entry_main.model_for_config("meta/muse-spark-1.3-contributor")
+            delegated
+            and delegated[0][0][0] == "meta/muse-spark-1.3-contributor"
+            and entry_main.model_for_config("meta/muse-spark-1.3-contributor")
             == "meta/muse-spark-1.3-contributor"
         )
 
@@ -4606,13 +4625,14 @@ class TestMetaModelAdapter:
             "meta/muse-wonder-1.0",
             "meta/muse-ember-1.0",
         ):
-            assert supports_media(mid) is True
-            assert supports_reasoning(mid) is True
-        assert supports_reasoning("meta/muse-voice-transcribe-1") is False
-        assert supports_media("meta.llama3-70b-instruct-v1:0") is False
-        assert supports_media("us.meta.llama4-scout-17b-instruct-v1:0") is False
-        assert supports_media("litellm/openrouter/meta/llama4-scout") is True
-        assert supports_media("ollama/llama3.2-vision") is True
+            assert supports_media(mid) is True and supports_reasoning(mid) is True
+        assert (
+            supports_reasoning("meta/muse-voice-transcribe-1") is False
+            and supports_media("meta.llama3-70b-instruct-v1:0") is False
+            and supports_media("us.meta.llama4-scout-17b-instruct-v1:0") is False
+            and supports_media("litellm/openrouter/meta/llama4-scout") is True
+            and supports_media("ollama/llama3.2-vision") is True
+        )
 
         history = [
             {
@@ -4657,15 +4677,16 @@ class TestMetaModelAdapter:
         )
         from strands_code_cli.model.model_switch import _vendor_family
 
-        assert _vendor_family("meta/muse-spark-1.3-contributor") == ("meta", "muse")
-        assert _vendor_family("muse-ember-1.0") == ("meta", "muse")
-        assert _vendor_family("muse-wonder-1.0") == ("meta", "muse")
+        assert (
+            _vendor_family("meta/muse-spark-1.3-contributor") == ("meta", "muse")
+            and _vendor_family("muse-ember-1.0") == ("meta", "muse")
+            and _vendor_family("muse-wonder-1.0") == ("meta", "muse")
+        )
 
         monkeypatch.setitem(sys.modules, "boto3", None)
         assert _discover_meta_models() == ([], False)
         opts_unkeyed, offline_u = discover_models(configured=["bedrock/x"])
-        assert offline_u is True
-        assert opts_unkeyed == ["bedrock/x"]
+        assert offline_u is True and opts_unkeyed == ["bedrock/x"]
 
         monkeypatch.setenv("MODEL_API_KEY", "k-meta")
         monkeypatch.setenv("META_BASE_URL", "https://meta-catalog.local/v1/")
@@ -4694,36 +4715,40 @@ class TestMetaModelAdapter:
         fake_openai.OpenAI = _FakeClient
         monkeypatch.setitem(sys.modules, "openai", fake_openai)
         found, online = _discover_meta_models()
-        assert online is True
-        assert client_calls == [
-            {
-                "api_key": "k-meta",
-                "base_url": "https://meta-catalog.local/v1",
-                "admin_api_key": "",
-                "organization": "",
-                "project": "",
-                "webhook_secret": "",
-                "timeout": 5.0,
-                "max_retries": 0,
-            }
-        ]
-        assert found == [
-            "meta/muse-spark-1.3-contributor",
-            "meta/muse-spark-1.3",
-            "meta/muse-wonder-1.0",
-            "meta/muse-ember-1.0",
-        ]
+        assert (
+            online is True
+            and client_calls
+            == [
+                {
+                    "api_key": "k-meta",
+                    "base_url": "https://meta-catalog.local/v1",
+                    "admin_api_key": "",
+                    "organization": "",
+                    "project": "",
+                    "webhook_secret": "",
+                    "timeout": 5.0,
+                    "max_retries": 0,
+                }
+            ]
+            and found
+            == [
+                "meta/muse-spark-1.3-contributor",
+                "meta/muse-spark-1.3",
+                "meta/muse-wonder-1.0",
+                "meta/muse-ember-1.0",
+            ]
+        )
         merged, offline_m = discover_models()
-        assert offline_m is False
-        assert "meta/muse-spark-1.3-contributor" in merged
-        assert all("muse-image" not in m and "sam-3.1" not in m for m in merged)
-        tree = dict(build_model_tree(merged))
-        assert "muse" in dict(tree["meta"])
+        assert (
+            offline_m is False
+            and "meta/muse-spark-1.3-contributor" in merged
+            and all("muse-image" not in m and "sam-3.1" not in m for m in merged)
+            and "muse" in dict(dict(build_model_tree(merged))["meta"])
+        )
 
         monkeypatch.setitem(sys.modules, "openai", None)
         fallback, online2 = _discover_meta_models()
-        assert online2 is False
-        assert fallback == list(CURATED_META_MODELS)
+        assert online2 is False and fallback == list(CURATED_META_MODELS)
 
     def test_meta_security_isolates_openai_env_and_validates_inputs(self, monkeypatch):
         from types import SimpleNamespace
@@ -4835,9 +4860,11 @@ class TestMetaModelAdapter:
         assert _is_meta_chat_model("  muse-spark-1.3  ") is True
 
         # _normalize_meta_effort edge inputs
-        assert _normalize_meta_effort("auto") == "high"
-        assert _normalize_meta_effort("  MINIMAL  ") == "minimal"
-        assert _normalize_meta_effort("ultra") == "high"
+        assert (
+            _normalize_meta_effort("auto") == "high"
+            and _normalize_meta_effort("  MINIMAL  ") == "minimal"
+            and _normalize_meta_effort("ultra") == "high"
+        )
 
         # _discover_meta_models fallback paths (all filtered or RuntimeError)
         monkeypatch.setenv("MODEL_API_KEY", "k-meta")
@@ -4886,17 +4913,13 @@ class TestMetaModelAdapter:
             "meta/muse-ember-1.0", effort="none", web_search=False, caching=False
         )
         bare_cfg = bare_meta.get_config()
-        assert not bare_cfg.get("params")
-        assert bare_cfg.get("cache_config") is None
+        assert not bare_cfg.get("params") and bare_cfg.get("cache_config") is None
 
-    def test_meta_base_url_harness_web_search_and_entry_edge_branches(
-        self, monkeypatch, tmp_path
-    ):
+    def test_meta_base_url_scoping_and_web_search_gating(self, monkeypatch):
         from types import SimpleNamespace
 
         import strands_harness.models as harness_models
 
-        import strands_code_cli.entry.main as entry_main
         from strands_code_cli.model.resolve import (
             configure_base_url_for_model,
             resolve_harness_model,
@@ -4945,7 +4968,14 @@ class TestMetaModelAdapter:
         resolve_harness_model("openai/gpt-6.2-sol")
         assert calls[-1]["web_search"] is True
 
-        # entry_main ImportError fallback & string model + base_url web_fetch pin
+    def test_meta_entry_import_fallback_and_custom_web_fetch(
+        self, monkeypatch, tmp_path
+    ):
+        from types import SimpleNamespace
+
+        import strands_code_cli.entry.main as entry_main
+        import strands_code_cli.model.resolve as ms_res
+
         monkeypatch.setattr(
             entry_main,
             "build_meta_model",
@@ -4972,8 +5002,6 @@ class TestMetaModelAdapter:
         )
         wf_meta = captured["builtin_tools"]["web_fetch"]["model"]
         assert wf_meta.client_args["base_url"] == "https://meta-proxy.local/v1"
-
-        import strands_code_cli.model.resolve as ms_res
 
         assert (
             ms_res._custom_web_fetch_model(
@@ -5206,18 +5234,22 @@ class TestMetaModelAdapter:
             base_url="https://proxy.local/v1",
             api_mode="chat",
         )
-        assert captured["caching"] is False
-        assert agent._base_url_provider == "openai"
-        assert agent._api_mode == "chat"
-        assert agent.model.client_args["api_key"] == "not-required"
+        assert (
+            captured["caching"] is False
+            and agent._base_url_provider == "openai"
+            and agent._api_mode == "chat"
+            and agent.model.client_args["api_key"] == "not-required"
+        )
 
         # Switching within openai keeps api_mode="chat" and keyless placeholder.
         switched, resolved_ref = apply_switch(agent, "openai/gpt-4.1")
-        assert type(switched).__name__ == "OpenAIModel"
-        assert getattr(switched, "_strands_model_ref", None) == "openai/gpt-4.1"
-        assert switched.client_args["base_url"] == "https://proxy.local/v1"
-        assert switched.client_args["api_key"] == "not-required"
-        assert resolved_ref == "openai/gpt-4.1"
+        assert (
+            type(switched).__name__ == "OpenAIModel"
+            and getattr(switched, "_strands_model_ref", None) == "openai/gpt-4.1"
+            and switched.client_args["base_url"] == "https://proxy.local/v1"
+            and switched.client_args["api_key"] == "not-required"
+            and resolved_ref == "openai/gpt-4.1"
+        )
 
         # Cross-provider switch clears in-memory base_url & api_mode on agent & harness kwargs.
         import strands_code_cli.loop.history as loop_history_mod
@@ -5225,10 +5257,12 @@ class TestMetaModelAdapter:
         loop_history_mod._clear_agent_base_url_on_provider_change(
             agent, "anthropic/claude-sonnet-5-5"
         )
-        assert agent._base_url is None
-        assert agent._base_url_provider is None
-        assert agent._api_mode is None
-        assert "_base_url" not in agent._harness_kwargs
+        assert (
+            agent._base_url is None
+            and agent._base_url_provider is None
+            and agent._api_mode is None
+            and "_base_url" not in agent._harness_kwargs
+        )
 
         # Keyless Anthropic custom base_url receives placeholder api_key.
         anth_client = anthropic.AsyncAnthropic(api_key="")
@@ -5239,24 +5273,20 @@ class TestMetaModelAdapter:
             anth_double,
             base_url="https://anth-proxy.local/v1",
         )
-        assert str(anth_client.base_url).rstrip("/") == "https://anth-proxy.local/v1"
-        assert anth_client.api_key == "not-required"
+        assert (
+            str(anth_client.base_url).rstrip("/") == "https://anth-proxy.local/v1"
+            and anth_client.api_key == "not-required"
+        )
 
-    def test_wave5_model_id_ref_media_case_vertex_effort_and_web_search(
-        self, monkeypatch
-    ):
-        import sys
-        import types
+    def test_wave5_model_id_ref_media_case_and_unsigned_trace(self, monkeypatch):
         from types import SimpleNamespace
 
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model import discovery as ms_disc
         from strands_code_cli.model import history as ms_hist
         from strands_code_cli.model import model_switch as ms
         from strands_code_cli.model import resolve as ms_res
 
-        # 1. Non-Bedrock resolved models keep provider prefix via _strands_model_ref.
         for ref in (
             "google/gemini-3.8-flash",
             "openai/gpt-6.2-sol",
@@ -5271,18 +5301,16 @@ class TestMetaModelAdapter:
             resolved = ms_res.resolve_harness_model(ref, effort="max")
             assert ms.model_id_of(resolved, "") == ref
 
-        # 2. OpenRouter Llama 3.3 is text-only & Bedrock/vendor case-folding holds.
         assert (
             ms.supports_media("litellm/openrouter/meta-llama/llama-3.3-70b-instruct")
             is False
-        )
-        assert ms.supports_media("BEDROCK/us.meta.llama3-3-70b-instruct-v1:0") is False
-        assert (
-            ms.supports_streaming_tools("BEDROCK/us.meta.llama3-3-70b-instruct-v1:0")
+            and ms.supports_media("BEDROCK/us.meta.llama3-3-70b-instruct-v1:0") is False
+            and ms.supports_streaming_tools(
+                "BEDROCK/us.meta.llama3-3-70b-instruct-v1:0"
+            )
             is False
         )
 
-        # 3. Same-provider OpenAI/Meta unsigned reasoning trace converts quietly.
         unsigned_hist = [
             {"role": "user", "content": [{"text": "hi"}]},
             {
@@ -5305,7 +5333,14 @@ class TestMetaModelAdapter:
         assert not [w for w in caught if "Dropping reasoningContent" in str(w.message)]
         assert conv_oai[1]["content"][0]["text"].startswith(ms.TRACE_LABEL)
 
-        # 4. Vertex publishers/google/models/ stripped & 500-item pager cap + Gemini 2.5 models/ guard.
+    def test_wave5_vertex_discovery_cap_and_gemini25_tools(self, monkeypatch):
+        import sys
+        import types
+        from types import SimpleNamespace
+
+        from strands_code_cli.model import discovery as ms_disc
+        from strands_code_cli.model import resolve as ms_res
+
         assert (
             ms_disc._is_google_chat_model(
                 SimpleNamespace(
@@ -5346,7 +5381,14 @@ class TestMetaModelAdapter:
         ms_res.configure_gemini_for_model("google/models/gemini-2.5-flash", gem_stub)
         assert gem_calls and gem_calls[-1]["gemini_tools"] == []
 
-        # 5. gpt-4-0613 is non-reasoning & effort="max" clamps before resolve_model().
+    def test_wave5_effort_clamp_and_web_search_stash(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import strands_harness.models as harness_models
+
+        from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model import resolve as ms_res
+
         assert ms._is_openai_non_reasoning("gpt-4-0613") is True
         res_kw: list[dict] = []
         monkeypatch.setattr(
@@ -5359,7 +5401,6 @@ class TestMetaModelAdapter:
         ms_res.resolve_harness_model("openai/gpt-5.2", effort="max")
         assert res_kw[-1]["effort"] == "xhigh"
 
-        # 6. _reconcile_web_search_tool stashes AgentCore web_search and restores on return.
         ac_tool = object()
         reg_agent = SimpleNamespace(
             tool_registry=SimpleNamespace(
@@ -5368,8 +5409,10 @@ class TestMetaModelAdapter:
             model=None,
         )
         ms_res.apply_switch(reg_agent, "anthropic/claude-sonnet-5-5")
-        assert "web_search" not in reg_agent.tool_registry.registry
-        assert reg_agent._stashed_web_search_tool is ac_tool
+        assert (
+            "web_search" not in reg_agent.tool_registry.registry
+            and reg_agent._stashed_web_search_tool is ac_tool
+        )
         ms_res.apply_switch(reg_agent, "bedrock/us.anthropic.claude-sonnet-4-6")
         assert reg_agent.tool_registry.registry["web_search"] is ac_tool
 
@@ -5414,9 +5457,11 @@ class TestMetaModelAdapter:
                 RichHistory(),
                 prior_model="anthropic/claude-sonnet-5-5",
             )
-        assert changed is False
-        assert not [w for w in w_same if "Dropping reasoningContent" in str(w.message)]
-        assert "reasoningSignature" in ag_same.messages[1]["content"][1]["toolUse"]
+        assert (
+            changed is False
+            and not [w for w in w_same if "Dropping reasoningContent" in str(w.message)]
+            and "reasoningSignature" in ag_same.messages[1]["content"][1]["toolUse"]
+        )
 
         # 2. Non-Bedrock prior_model -> Bedrock converts signed thinking; stale rich.model_id also converts.
         ag_cross = SimpleNamespace(messages=copy.deepcopy(anth_hist))
@@ -5469,8 +5514,9 @@ class TestMetaModelAdapter:
             model="meta/muse-spark-1.3-contributor",
         )
         wf = captured["builtin_tools"]["web_fetch"]["model"]
-        assert "reasoning" not in getattr(wf, "params", {})
-        assert "tools" not in getattr(wf, "params", {})
+        assert "reasoning" not in getattr(wf, "params", {}) and "tools" not in getattr(
+            wf, "params", {}
+        )
 
     def test_nyquist_reconcile_delegate_builtin_tools_edge_branches(self, monkeypatch):
         import strands_harness.models as hm
@@ -5502,38 +5548,49 @@ class TestMetaModelAdapter:
     def test_parity_mantle_vendor_keyless_base_url_and_discovery_guards(
         self, monkeypatch, tmp_path
     ):
-        import sys
-        import types
-
         import strands_code_cli.entry.main as entry_main
-        import strands_code_cli.model.discovery as ms_disc
         import strands_code_cli.model.model_switch as ms
         import strands_code_cli.model.resolve as ms_res
 
         # 1. bedrock-mantle _vendor_of normalizes vendor for media & reasoning helpers.
-        assert ms._vendor_of("bedrock-mantle/openai.gpt-6.2-sol") == "openai"
-        assert ms._vendor_of("bedrock-mantle/deepseek.v3-v1:0") == "deepseek"
-        assert ms.supports_media("bedrock-mantle/deepseek.v3-v1:0") is False
+        assert (
+            ms._vendor_of("bedrock-mantle/openai.gpt-6.2-sol") == "openai"
+            and ms._vendor_of("bedrock-mantle/deepseek.v3-v1:0") == "deepseek"
+            and ms.supports_media("bedrock-mantle/deepseek.v3-v1:0") is False
+        )
 
         # 2. Keyless litellm/ and openai chat base_url parity in model_for_config & resolve_harness_model.
         lt_m = entry_main.model_for_config(
             "litellm/custom/foo", base_url="http://127.0.0.1:4000/v1"
         )
-        assert lt_m.client_args["api_key"] == "not-required"
-        assert lt_m.client_args["base_url"] == "http://127.0.0.1:4000/v1"
+        assert (
+            lt_m.client_args["api_key"] == "not-required"
+            and lt_m.client_args["base_url"] == "http://127.0.0.1:4000/v1"
+        )
 
         monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
         oai_m = entry_main.model_for_config("openai/gpt-6.2-sol", api_mode="chat")
-        assert oai_m.client_args["api_key"] == "not-required"
-        assert oai_m.client_args["base_url"] == "http://127.0.0.1:8080/v1"
+        assert (
+            oai_m.client_args["api_key"] == "not-required"
+            and oai_m.client_args["base_url"] == "http://127.0.0.1:8080/v1"
+        )
 
         lt_sw = ms_res.resolve_harness_model(
             "litellm/custom/foo", base_url="http://127.0.0.1:4000/v1"
         )
-        assert lt_sw.client_args["base_url"] == "http://127.0.0.1:4000/v1"
-        assert lt_sw.client_args["api_key"] == "not-required"
+        assert (
+            lt_sw.client_args["base_url"] == "http://127.0.0.1:4000/v1"
+            and lt_sw.client_args["api_key"] == "not-required"
+        )
 
-        # 3. Horizontal discovery timeout / retry / unsafe-char checks.
+    def test_parity_discovery_timeout_retry_and_unsafe_char_checks(
+        self, monkeypatch, tmp_path
+    ):
+        import sys
+        import types
+
+        import strands_code_cli.model.discovery as ms_disc
+
         seen_kw: dict = {}
         monkeypatch.setenv("OPENAI_API_KEY", "k-oai")
         fake_oai = types.ModuleType("openai")
@@ -5552,10 +5609,12 @@ class TestMetaModelAdapter:
         )
         monkeypatch.setitem(sys.modules, "openai", fake_oai)
         oai_list, oai_ok = ms_disc._discover_openai_models()
-        assert oai_ok is True
-        assert oai_list == ["openai/gpt-6.2-sol"]
-        assert seen_kw["openai"]["timeout"] == 5.0
-        assert seen_kw["openai"]["max_retries"] == 0
+        assert (
+            oai_ok is True
+            and oai_list == ["openai/gpt-6.2-sol"]
+            and seen_kw["openai"]["timeout"] == 5.0
+            and seen_kw["openai"]["max_retries"] == 0
+        )
 
         monkeypatch.setenv("ANTHROPIC_API_KEY", "k-ant")
         fake_ant = types.ModuleType("anthropic")
@@ -5576,10 +5635,12 @@ class TestMetaModelAdapter:
         monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
         monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path / "cache"))
         ant_list, ant_ok = ms_disc._discover_anthropic_models()
-        assert ant_ok is True
-        assert ant_list == ["anthropic/claude-sonnet-5-5"]
-        assert seen_kw["anthropic"]["timeout"] == 5.0
-        assert seen_kw["anthropic"]["max_retries"] == 0
+        assert (
+            ant_ok is True
+            and ant_list == ["anthropic/claude-sonnet-5-5"]
+            and seen_kw["anthropic"]["timeout"] == 5.0
+            and seen_kw["anthropic"]["max_retries"] == 0
+        )
 
     def test_discovery_rejects_c1_bidi_google_retries_and_isolates_xdg_data_home(
         self, tmp_path

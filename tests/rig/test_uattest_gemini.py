@@ -29,11 +29,10 @@ class TestGeminiRig:
         src = DRIVER.read_text(encoding="utf-8")
         assert '"g1": scenario_g1' in src
 
-    def test_scenario_g1_contract_constants_zero_aws_and_xdg_isolation(self):
+    def test_scenario_g1_contract_constants_and_isolation(self):
         gemini = _load("scenarios_gemini", GEMINI)
         assert gemini.RIG_GEMINI_FLASH == "google/gemini-3.8-flash"
         assert gemini.RIG_GEMINI_PRO == "google/gemini-4-hydrogen"
-
         src = inspect.getsource(gemini.scenario_g1)
         for aws_var in (
             "-u AWS_ACCESS_KEY_ID",
@@ -45,14 +44,19 @@ class TestGeminiRig:
             assert aws_var in src
         assert "XDG_CONFIG_HOME" in src
         assert "--model {RIG_GEMINI_FLASH}" in src
-        assert "config.yaml" in src
-        assert "GEMINI_SENTINEL_14" in src
-        assert "/context" in src
-        assert "Context — {RIG_GEMINI_FLASH}" in src
+
+    def test_scenario_g1_context_and_cost_markers(self):
+        gemini = _load("scenarios_gemini", GEMINI)
+        src = inspect.getsource(gemini.scenario_g1)
+        assert "config.yaml" in src and "GEMINI_SENTINEL_14" in src
+        assert "/context" in src and "Context — {RIG_GEMINI_FLASH}" in src
         assert "1.05M" in src and "1.00M" in src
-        assert "/cost" in src
-        assert "Cost — {RIG_GEMINI_FLASH}" in src
+        assert "/cost" in src and "Cost — {RIG_GEMINI_FLASH}" in src
         assert "Display only" in src
+
+    def test_scenario_g1_trace_and_switch_markers(self):
+        gemini = _load("scenarios_gemini", GEMINI)
+        src = inspect.getsource(gemini.scenario_g1)
         assert "RIG_GEMINI_PRO" in src
         assert "Dropping reasoningContent" in src
         assert "G1 PASS" in src

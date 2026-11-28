@@ -129,8 +129,15 @@ class TestSetupOrderProposal:
         )
         _scripted_input(monkeypatch, ["", "", "", "deep work goes big", ""])
         action, message = _run_setup(tmp_path)
-        assert action == "reply"
-        assert "saved" in message
+        self._assert_native_proposal_saved(
+            repo_path, global_path, action, message, capsys.readouterr().out
+        )
+
+    @staticmethod
+    def _assert_native_proposal_saved(
+        repo_path, global_path, action: str, message: str, out: str
+    ) -> None:
+        assert action == "reply" and "saved" in message
         assert repo_path.exists() and not global_path.exists()
         data = yaml.safe_load(repo_path.read_text(encoding="utf-8"))
         assert data["engine"]["order"] == ["native", "openrouter", "local"]
@@ -138,7 +145,6 @@ class TestSetupOrderProposal:
         assert data["engine"]["skip_notes"] is True
         assert "engine order native, openrouter, local" in message
         assert f"native {NATIVE_JEV_PIN}" in message
-        out = capsys.readouterr().out
         assert "Proposed engine order: native, openrouter, local" in out
         assert "local link will skip" not in out
 
