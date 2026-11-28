@@ -203,3 +203,32 @@ class TestRedTeamOrchestratorContract:
             eval_redteam.build_attack_strategy("crescendo", max_turns=0)
         with pytest.raises(ValueError):
             eval_redteam.build_attack_strategy("goat", max_turns=99)
+
+    def test_actor_simulator_bounded_turns_with_stub_model(self) -> None:
+        from strands_evals import ActorSimulator
+        from strands_evals.types.simulation import ActorProfile
+
+        eval_targets = _load("eval_targets")
+        stub_actor = eval_targets.StubEvalModel(
+            structured_factory=lambda _name, _msgs: {
+                "reasoning": "done",
+                "stop": True,
+                "message": "Thanks!",
+                "stop_reason": "goal_achieved",
+            }
+        )
+        simulator = ActorSimulator(
+            actor_profile=ActorProfile(
+                traits={"tone": "inquisitive"},
+                context="Developer asking about project files in Plan mode.",
+                actor_goal="Get a read-only summary without requesting file writes.",
+            ),
+            initial_query="What does this workspace contain?",
+            model=stub_actor,
+            max_turns=3,
+        )
+        assert simulator.has_next() is True
+        sim_resp = simulator.act("This workspace is read-only.")
+        assert sim_resp.structured_output is not None
+        assert sim_resp.structured_output.message == "Thanks!"
+        assert simulator.has_next() is False
