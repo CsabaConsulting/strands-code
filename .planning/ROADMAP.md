@@ -336,7 +336,15 @@ Plans:
   2. Oversized modules (`loop/core.py`, `dispatch/core.py`, `routing/core.py`, `memory/marketplace.py`, `model/model_switch.py`, `sandbox/box.py`) are split into coherent submodules and all four `CC 20` functions (`_check_explicit_provider`, `_setup_decision_entries`, `price_table`, `save_strategy`) drop to comfortable complexity headroom (`<= 12`)
   3. Dead `v1.0` shims (`Bedrock_SETUP_POINTER`, dead `routing/core.py` transport facades, `_LEGACY_TRACE_LABELS`, broken `agent.model.generate`, dead exports) are removed, `maybe_auto_compact` is reconciled with harness `ContextManager`, and `README.md`, `AGENTS.md`, `.planning/codebase/*`, `PROJECT.md`, and `ROADMAP.md` reflect the final shipped `v2.0` architecture with all 6 CI gates, unit tests, rig contracts, and evals green
 
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+- [ ] `23-01-PLAN.md` (Wave 1): Strict 7-layer DAG (9 cycle moves), Layer-7 DRY leaves (`platform_io.has_unsafe_chars`, `ui/`, `cost/`, `session/`), unified `model/` leaves, lazy `__init__.py`, and 5 `import-linter` contracts
+- [ ] `23-02-PLAN.md` (Wave 2): Hard-split `model/model_switch.py` & `memory/marketplace.py`, retire `_LEGACY_TRACE_LABELS` & `agent.model.generate`, and refactor Layers 6–7 to `CC <= 10`
+- [ ] `23-03-PLAN.md` (Wave 3): Hard-split `routing/core.py` & `sandbox/box.py`, retire dead transport aliases, and refactor Layers 4–5 to `CC <= 10`
+- [ ] `23-04-PLAN.md` (Wave 4): Hard-split `dispatch/core.py` & `loop/core.py`, delegate auto-compaction to harness `ContextManager`, retire `Bedrock_SETUP_POINTER`, and finish `CC <= 10` across `strands_code_cli/`
+- [ ] `23-05-PLAN.md` (Wave 5): Refactor all `141` `CC > 10` functions in `scripts/` & `tests/`, migrate `eval_models.py`, and tighten `.github/workflows/gates.yml` to `xenon --max-absolute B`
+- [ ] `23-06-PLAN.md` (Wave 6): Resync `README.md`, `AGENTS.md`, `GEMINI.md`, `.planning/INVARIANTS.md`, all 7 `.planning/codebase/*` docs, `PROJECT.md`, and `ROADMAP.md` + final gate sweep
 
 ---
 
@@ -357,4 +365,4 @@ Plans:
 | 20. Monty Python VM for `python_repl` & CodeAct | `v2.0` | 3/3 | Complete | 2026-11-27 |
 | 21. CLI Ergonomics (`/help`, `@file` / `/file`, `/review`) | `v2.0` | 3/3 | Complete | 2026-11-28 |
 | 22. Strands Evals & Red-Team Suite | `v2.0` | 3/3 | Complete | 2026-11-28 |
-| 23. v2.0 Structural Review + Hygiene | `v2.0` | 0/0 | Not started | - |
+| 23. v2.0 Structural Review + Hygiene | `v2.0` | 0/6 | Planned | - |
