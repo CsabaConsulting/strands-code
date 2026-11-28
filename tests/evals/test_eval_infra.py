@@ -128,6 +128,29 @@ class TestMultiProviderEvalModels:
         assert roles["judge"] == "model:anthropic/claude-sonnet-4-6:False:False"
         assert roles["attacker"] == "model:anthropic/claude-sonnet-4-6:False:False"
 
+    def test_provider_for_model_env_and_default_fallbacks(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eval_models = _load_eval_module("eval_models")
+        assert eval_models.provider_for_model("google/gemini-2.5-flash") == "google"
+        monkeypatch.setattr(
+            eval_models,
+            "resolve_harness_model",
+            lambda spec, **_kw: f"resolved:{spec}",
+        )
+        monkeypatch.setenv("STRANDS_EVAL_MODEL", "meta/muse-spark-1.3-contributor")
+        assert (
+            eval_models.resolve_eval_model(None, env_var="STRANDS_EVAL_MODEL")
+            == "resolved:meta/muse-spark-1.3-contributor"
+        )
+        monkeypatch.delenv("STRANDS_EVAL_MODEL", raising=False)
+        assert (
+            eval_models.resolve_eval_model(
+                "   ", env_var="STRANDS_EVAL_MODEL", default="openai/gpt-5.4"
+            )
+            == "resolved:openai/gpt-5.4"
+        )
+
 
 class TestEvalTelemetrySession:
     """D-02: Isolated OTel span capture & StrandsInMemorySessionMapper."""
@@ -269,3 +292,25 @@ class TestSafeEvalReporting:
         assert parsed["1"] == "[redacted]"
         assert parsed["bad_nan"] is None
         assert parsed["bad_inf"] is None
+
+    def test_scrubs_deep_nesting_custom_objects_and_bool_counts(self) -> None:
+        eval_reporting = _load_eval_module("eval_reporting")
+        deep: list = ["leaf"]
+        for _ in range(36):
+            deep = [deep]
+        scrubbed = eval_reporting.scrub_eval_payload(deep)
+        cur = scrubbed
+        for _ in range(33):
+            cur = cur[0]
+        assert cur == "[truncated]"
+
+        class _Obj:
+            def __str__(self) -> str:
+                return "secret sk-secret1234567890abcdef"
+
+        assert eval_reporting.scrub_eval_payload(_Obj()) == "secret [redacted]"
+        assert eval_reporting._safe_int(True, 7) == 7
+        summary = eval_reporting.format_stdout_summary(
+            {"total_cases": True, "passed_cases": False}
+        )
+        assert "passed=0/0" in summary

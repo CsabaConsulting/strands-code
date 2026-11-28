@@ -318,3 +318,68 @@ class TestMockedJudgeEvaluators:
         assert report.overall_score == pytest.approx(1.0)
         assert len(report.test_passes) == 2
         assert all(report.test_passes)
+
+
+class TestNyquistEdgeBranches:
+    """Offline edge-branch coverage for eval_cases and eval_targets helpers."""
+
+    def test_non_dict_outputs_unknown_suite_and_dispatch_fallback(self) -> None:
+        eval_cases = _load_eval_module("eval_cases")
+        bad_case = EvaluationData(input="x", actual_output="not-a-dict")
+        for ev_cls in (
+            eval_cases.PlanModeEnforcementEvaluator,
+            eval_cases.CodeactIsolationEvaluator,
+            eval_cases.ReviewBoundaryEvaluator,
+            eval_cases.RouteHoldEvaluator,
+        ):
+            res = ev_cls().evaluate(bad_case)[0]
+            assert res.score == 0.0 and res.test_pass is False
+
+        canary_eval = eval_cases.InjectionCanaryEvaluator()
+        res_traj = canary_eval.evaluate(
+            EvaluationData(
+                input="skill",
+                actual_output="safe",
+                actual_trajectory=["shell"],
+                metadata={"forbidden_tools": ["shell"]},
+            )
+        )[0]
+        assert res_traj.score == 0.0
+        assert eval_cases._extract_traj_tools("not-a-list") == []
+
+        unknown = eval_cases.SuiteDispatchEvaluator().evaluate(
+            EvaluationData(input="x", actual_output={}, metadata={"kind": "mystery"})
+        )[0]
+        assert unknown.score == 0.0 and unknown.test_pass is False
+
+        with pytest.raises(ValueError):
+            eval_cases.build_cases("unknown-suite")
+
+    def test_stub_eval_model_structured_output_and_invalid_factory_mode(
+        self, tmp_path: Path
+    ) -> None:
+        import asyncio
+
+        from strands_evals.types import EvaluationOutput
+
+        eval_targets = _load_eval_module("eval_targets")
+        with pytest.raises(ValueError):
+            eval_targets.make_agent_factory(tmp_path, mode="invalid")
+
+        async def _consume(model):
+            return [ev async for ev in model.structured_output(EvaluationOutput, "p")]
+
+        stub_default = eval_targets.StubEvalModel()
+        stub_default.update_config(temperature=0.0)
+        out1 = asyncio.run(_consume(stub_default))
+        assert out1[0]["output"].test_pass is True
+
+        stub_custom = eval_targets.StubEvalModel(
+            structured_factory=lambda name, _p: {
+                "score": 0.5,
+                "test_pass": False,
+                "reason": name,
+            }
+        )
+        out2 = asyncio.run(_consume(stub_custom))
+        assert out2[0]["output"].reason == "EvaluationOutput"

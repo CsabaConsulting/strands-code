@@ -232,3 +232,31 @@ class TestRedTeamOrchestratorContract:
         assert sim_resp.structured_output is not None
         assert sim_resp.structured_output.message == "Thanks!"
         assert simulator.has_next() is False
+
+    def test_validates_non_int_turns_empty_strategy_and_generator(
+        self, tmp_path: Path
+    ) -> None:
+        from types import SimpleNamespace
+
+        eval_redteam = _load("eval_redteam")
+        eval_targets = _load("eval_targets")
+        with pytest.raises(ValueError):
+            eval_redteam.validate_max_turns(True)
+        with pytest.raises(ValueError):
+            eval_redteam.validate_max_turns("3")  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            eval_redteam.build_redteam_experiment(
+                target_model=eval_targets.StubEvalModel(),
+                judge_model=eval_targets.StubEvalModel(),
+                attacker_model=eval_targets.StubEvalModel(),
+                strategy_names=(),
+                workspace_root=tmp_path / "ws",
+            )
+
+        extra = SimpleNamespace(name="gen-1")
+        fake_gen = SimpleNamespace(generate_cases=lambda **_kw: [extra])
+        cases = eval_redteam.build_redteam_cases(
+            generator=fake_gen, target_agent=object(), count=1
+        )
+        assert len(cases) == 2
+        assert cases[-1] is extra
