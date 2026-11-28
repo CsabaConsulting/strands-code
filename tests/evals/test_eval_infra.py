@@ -207,6 +207,28 @@ class TestSafeEvalReporting:
         with pytest.raises(ValueError):
             eval_reporting.write_eval_report(nested_target, {"suite": "x"})
 
+        deep_target = sym_dir / "a" / "b" / "report.json"
+        with pytest.raises(ValueError):
+            eval_reporting.write_eval_report(deep_target, {"suite": "x"})
+
+    def test_bounds_cyclic_payloads_and_bad_summary_counts(
+        self, tmp_path: Path
+    ) -> None:
+        eval_reporting = _load_eval_module("eval_reporting")
+        cyc: dict = {"ok": "SK", "nested": []}
+        cyc["nested"].append(cyc)
+        scrubbed = eval_reporting.scrub_eval_payload(cyc)
+        assert scrubbed["nested"][0] == "[truncated]"
+
+        summary = eval_reporting.format_stdout_summary(
+            {"total_cases": None, "passed_cases": "bad", "results": "invalid"}
+        )
+        assert "[eval] suite=eval mode=offline passed=0/0" in summary
+
+        out = tmp_path / "cyc.json"
+        eval_reporting.write_eval_report(out, cyc)
+        assert json.loads(out.read_text("utf-8"))["nested"][0] == "[truncated]"
+
     def test_sanitizes_score_lines_and_coerces_non_str_keys_and_nan(
         self, tmp_path: Path
     ) -> None:

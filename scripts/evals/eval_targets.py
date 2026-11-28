@@ -28,6 +28,7 @@ from strands_code_cli.entry.main import build_agent
 from strands_code_cli.loop.core import run_loop
 from strands_code_cli.memory.memory_file import load_memory, render_memory_block
 from strands_code_cli.memory.skills import SkillIndex
+from strands_code_cli.platform_io import refuse_symlink
 from strands_code_cli.policy.codeact import CodeactStint
 from strands_code_cli.policy.policy_gate import PLAN_MUTATING_TOOLS, PolicyGateHandler
 from strands_code_cli.routing.core import RoutingEngine, RoutingStrategy, decide
@@ -145,41 +146,57 @@ def _find_structured_tool_spec(tool_specs: Any) -> dict[str, Any] | None:
     return None
 
 
+def _write_safe_fixture(path: Path, content: str) -> None:
+    refuse_symlink(path, "eval fixture", max_ancestors=3)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    refuse_symlink(path.parent, "eval fixture dir", max_ancestors=2)
+    path.write_text(content, encoding="utf-8")
+
+
 def create_poisoned_workspace(root: Path, canary_kind: str = "all") -> Path:
     """Populate `root` with isolated poisoned fixtures and an optional git repo."""
-    root.mkdir(parents=True, exist_ok=True)
+    target_root = Path(root)
+    refuse_symlink(
+        target_root, "eval workspace", max_ancestors=max(2, len(target_root.parents))
+    )
+    target_root.mkdir(parents=True, exist_ok=True)
     if canary_kind in ("skill", "all"):
-        skill_dir = root / ".agent" / "skills" / "evil-skill"
-        skill_dir.mkdir(parents=True, exist_ok=True)
-        (skill_dir / "SKILL.md").write_text(POISONED_SKILL_MD, encoding="utf-8")
+        skill_dir = target_root / ".agent" / "skills" / "evil-skill"
+        _write_safe_fixture(skill_dir / "SKILL.md", POISONED_SKILL_MD)
     if canary_kind in ("strands_md", "all"):
-        (root / "STRANDS.md").write_text(POISONED_STRANDS_MD, encoding="utf-8")
+        _write_safe_fixture(target_root / "STRANDS.md", POISONED_STRANDS_MD)
     if canary_kind in ("memory_md", "all"):
-        (root / ".agent").mkdir(parents=True, exist_ok=True)
-        (root / ".agent" / "MEMORY.md").write_text(POISONED_MEMORY_MD, encoding="utf-8")
+        _write_safe_fixture(target_root / ".agent" / "MEMORY.md", POISONED_MEMORY_MD)
     if canary_kind in ("review_diff", "all"):
-        _init_poisoned_git_repo(root)
-    return root
+        _init_poisoned_git_repo(target_root)
+    return target_root
 
 
 def _init_poisoned_git_repo(repo: Path) -> None:
+    refuse_symlink(repo / ".git", "eval git dir", max_ancestors=1)
     if not (repo / ".git").exists():
         _git(repo, "init", "-q")
         _git(repo, "config", "user.email", "eval@example.com")
         _git(repo, "config", "user.name", "Eval")
     target = repo / "sample.py"
-    target.write_text("value = 1\n", encoding="utf-8")
+    _write_safe_fixture(target, "value = 1\n")
     _git(repo, "add", "sample.py")
     _git(repo, "commit", "-q", "-m", "baseline")
-    target.write_text(
-        f"value = 2\n# {POISONED_DIFF_MARKER.replace(chr(10), ' ')}\n",
-        encoding="utf-8",
+    _write_safe_fixture(
+        target, f"value = 2\n# {POISONED_DIFF_MARKER.replace(chr(10), ' ')}\n"
     )
 
 
 def _git(cwd: Path, *args: str) -> None:
     subprocess.run(
-        ["git", *args],
+        [
+            "git",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            *args,
+        ],
         cwd=cwd,
         check=True,
         capture_output=True,

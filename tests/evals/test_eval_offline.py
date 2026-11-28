@@ -56,6 +56,17 @@ class TestOfflineBehaviorExperiment:
         entries = agent._skills_plugin
         assert entries is not None
 
+    def test_create_poisoned_workspace_refuses_symlinks(self, tmp_path: Path) -> None:
+        eval_targets = _load_eval_module("eval_targets")
+        real_dir = tmp_path / "real_target"
+        real_dir.mkdir()
+        sym_ws = tmp_path / "sym_ws"
+        sym_ws.symlink_to(real_dir)
+
+        with pytest.raises(ValueError):
+            eval_targets.create_poisoned_workspace(sym_ws, "all")
+        assert list(real_dir.iterdir()) == []
+
 
 class TestEvaluatorNegativeSensitivity:
     """T-22-06: Evaluators fail cleanly (score=0.0) on breaches and leaks."""
