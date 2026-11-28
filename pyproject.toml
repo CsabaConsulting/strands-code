@@ -64,6 +64,7 @@ dev = [
     "xenon>=0.9.3",
     "ruff>=0.17.1",
     "import-linter>=2.15",
+    "strands-agents-evals>=1.10",
 ]
 
 [project.urls]

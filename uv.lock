@@ -4058,6 +4058,28 @@ otel = [
 ]
 
 [[package]]
+name = "strands-agents-evals"
+version = "1.12.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "boto3" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation-threading" },
+    { name = "opentelemetry-sdk" },
+    { name = "pydantic", version = "2.13.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
+    { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+    { name = "pyyaml" },
+    { name = "rich" },
+    { name = "strands-agents" },
+    { name = "tenacity" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a7/18/169031099864e5a0a381d2b857bbd65d74dcc6908645d4247a8b71991cd0/strands_agents_evals-1.12.1.tar.gz", hash = "sha256:b66c8e2c950b07527206289646a5156681f2cf241fe933dfddfef24bfed5f3ed", size = 1571413, upload-time = "2026-11-24T18:04:09.075Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7d/9e/8cfc37a2f661b79a43af2d5b6d78695fea8fbce62d34f87a8bef24d0a993/strands_agents_evals-1.12.1-py3-none-any.whl", hash = "sha256:7f132b3d227cc6ff882a6c33fcf94a33e417bee9d424fab6083d9d1d1afb3218", size = 988525, upload-time = "2026-11-24T18:04:07.288Z" },
+]
+
+[[package]]
 name = "strands-code-agent"
 version = "0.6.0"
 source = { editable = "." }
@@ -4114,6 +4136,7 @@ dev = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "seaborn" },
+    { name = "strands-agents-evals" },
     { name = "xenon" },
 ]
 
@@ -4154,6 +4177,7 @@ dev = [
     { name = "ruff", specifier = ">=0.17.1" },
     { name = "scipy", specifier = ">=1.10" },
     { name = "seaborn", specifier = ">=0.13" },
+    { name = "strands-agents-evals", specifier = ">=1.10" },
     { name = "xenon", specifier = ">=0.9.3" },
 ]
 
