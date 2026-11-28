@@ -230,6 +230,24 @@ def _format_skill_detail(entry) -> str:
     return "\n".join(lines)
 
 
+def _append_skills_overview_lines(lines: list[str], skills: SkillIndex | None) -> None:
+    if skills is None:
+        return
+    entries = skills.list_entries()
+    lines.extend(["", f"Loaded skills ({len(entries)}):"])
+    if not entries:
+        lines.append("  (none)")
+    else:
+        for entry in entries:
+            flag = " [shadowed by built-in]" if entry.shadowed else ""
+            desc = sanitize_display(entry.description or "")
+            suffix = f" — {desc}" if desc else ""
+            lines.append(f"  /{sanitize_display(entry.namespaced)}{flag}{suffix}")
+    if skills.warnings:
+        lines.extend(["", "Warnings:"])
+        lines.extend(f"  ! {sanitize_display(w)}" for w in skills.warnings)
+
+
 def _format_overview(skills: SkillIndex | None) -> str:
     lines = ["Built-in commands:"]
     by_cat: dict[str, list[CommandSpec]] = {cat: [] for cat in CATEGORIES}
@@ -243,24 +261,7 @@ def _format_overview(skills: SkillIndex | None) -> str:
         for spec in items:
             lines.append(f"    {spec.usage} — {spec.summary}")
 
-    if skills is not None:
-        entries = skills.list_entries()
-        lines.append("")
-        lines.append(f"Loaded skills ({len(entries)}):")
-        if not entries:
-            lines.append("  (none)")
-        else:
-            for entry in entries:
-                flag = " [shadowed by built-in]" if entry.shadowed else ""
-                desc = sanitize_display(entry.description or "")
-                suffix = f" — {desc}" if desc else ""
-                lines.append(f"  /{sanitize_display(entry.namespaced)}{flag}{suffix}")
-        warnings = skills.warnings
-        if warnings:
-            lines.append("")
-            lines.append("Warnings:")
-            for warning in warnings:
-                lines.append(f"  ! {sanitize_display(warning)}")
+    _append_skills_overview_lines(lines, skills)
 
     lines.append("")
     lines.append(

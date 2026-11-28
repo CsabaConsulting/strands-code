@@ -2490,7 +2490,7 @@ class TestRoutedEffort:
 
         import strands_harness.models as harness_models
 
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.history as loop_mod
 
         real_resolve = harness_models.resolve_model
         calls: list = []
@@ -2794,7 +2794,7 @@ class TestSingleCandidateFastPath:
     def test_hook_prints_routed_line_with_effort_usage(self, monkeypatch, capsys):
         from types import SimpleNamespace
 
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.routing_hook as loop_mod
         import strands_code_cli.routing.strategy as routing_strategy_mod
 
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")

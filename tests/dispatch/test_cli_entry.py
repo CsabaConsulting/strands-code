@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 from unittest.mock import patch
 
-from strands_code_cli.dispatch.core import USAGE_HINT, dispatch, show_picker
+from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
+from strands_code_cli.dispatch.session_cmd import show_picker
 
 
 def _fresh_index(tmp_path):
@@ -106,7 +107,7 @@ class TestSlashDispatch:
 class TestShowPicker:
     def test_empty_index_returns_none_without_prompting(self, tmp_path):
         index = _fresh_index(tmp_path)
-        with patch("strands_code_cli.dispatch.core.typer.prompt") as prompt:
+        with patch("strands_code_cli.dispatch.session_cmd.typer.prompt") as prompt:
             assert show_picker(index, session_dir=tmp_path / "sessions") is None
         prompt.assert_not_called()
 
@@ -120,7 +121,9 @@ class TestShowPicker:
         index.ensure(first)  # first is now the most recent
         _with_snapshot(session_dir, first)
         _with_snapshot(session_dir, second)
-        with patch("strands_code_cli.dispatch.core.typer.prompt", return_value=1):
+        with patch(
+            "strands_code_cli.dispatch.session_cmd.typer.prompt", return_value=1
+        ):
             assert show_picker(index, session_dir=session_dir) == first
 
     def test_entries_without_snapshots_hidden(self, tmp_path):
@@ -131,13 +134,15 @@ class TestShowPicker:
         backed = index.mint()
         index.rename(backed, "Backed Session")
         _with_snapshot(session_dir, backed)
-        with patch("strands_code_cli.dispatch.core.typer.prompt", return_value=1):
+        with patch(
+            "strands_code_cli.dispatch.session_cmd.typer.prompt", return_value=1
+        ):
             assert show_picker(index, session_dir=session_dir) == backed
 
     def test_all_orphans_returns_none_without_prompting(self, tmp_path):
         index = _fresh_index(tmp_path)
         index.mint()
-        with patch("strands_code_cli.dispatch.core.typer.prompt") as prompt:
+        with patch("strands_code_cli.dispatch.session_cmd.typer.prompt") as prompt:
             assert show_picker(index, session_dir=tmp_path / "sessions") is None
         prompt.assert_not_called()
 
@@ -147,7 +152,9 @@ class TestShowPicker:
         sid = index.mint()
         _with_snapshot(session_dir, sid)
         # 1 = session, 2 = delete row, 3 = start new.
-        with patch("strands_code_cli.dispatch.core.typer.prompt", return_value=3):
+        with patch(
+            "strands_code_cli.dispatch.session_cmd.typer.prompt", return_value=3
+        ):
             assert show_picker(index, session_dir=session_dir) is None
 
 
@@ -259,7 +266,7 @@ class TestPickerDeleteTyped:
         # then refreshed list (1 session): 3 = start new.
         prompts = iter([3, 1, 1, 3])
         with patch(
-            "strands_code_cli.dispatch.core.typer.prompt",
+            "strands_code_cli.dispatch.session_cmd.typer.prompt",
             side_effect=lambda *a, **k: next(prompts),
         ):
             assert show_picker(index, session_dir=session_dir) is None
@@ -276,7 +283,7 @@ class TestPickerDeleteTyped:
         # 2 = delete row, 2 = cancel in the sub-list, 3 = start new.
         prompts = iter([2, 2, 3])
         with patch(
-            "strands_code_cli.dispatch.core.typer.prompt",
+            "strands_code_cli.dispatch.session_cmd.typer.prompt",
             side_effect=lambda *a, **k: next(prompts),
         ):
             assert show_picker(index, session_dir=session_dir) is None
@@ -302,7 +309,7 @@ class TestAutoTitle:
     def test_model_title_capped_at_six_words(self, tmp_path):
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import _maybe_auto_title
+        from strands_code_cli.loop.metrics import _maybe_auto_title
 
         index = _fresh_index(tmp_path)
         sid = index.mint()
@@ -313,7 +320,7 @@ class TestAutoTitle:
         assert index.list_recent()[0]["title"] == "one two three four five six"
 
     def test_no_model_falls_back_to_first_ask(self, tmp_path):
-        from strands_code_cli.loop.core import _maybe_auto_title
+        from strands_code_cli.loop.metrics import _maybe_auto_title
 
         index = _fresh_index(tmp_path)
         sid = index.mint()
@@ -493,7 +500,7 @@ class TestPolicyDispatch:
 
 class TestSdkHints:
     def test_google_sdk_hint_mentions_gemini_extra(self):
-        from strands_code_cli.dispatch.core import _sdk_hint
+        from strands_code_cli.dispatch.model_picker import _sdk_hint
 
         hint = _sdk_hint("google/gemini-2.5-flash")
         assert "gemini" in hint
@@ -514,7 +521,7 @@ class TestSdkHints:
         assert "strands-code-agent[gemini]" in message
 
     def test_openai_and_anthropic_sdk_hints(self):
-        from strands_code_cli.dispatch.core import _sdk_hint
+        from strands_code_cli.dispatch.model_picker import _sdk_hint
 
         assert "strands-code-agent[openai]" in _sdk_hint("openai/gpt-6.2-sol")
         assert "strands-code-agent[anthropic]" in _sdk_hint(

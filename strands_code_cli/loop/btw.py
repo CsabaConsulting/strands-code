@@ -181,69 +181,73 @@ def render_btw_cancelled(question: str) -> None:
         print_plain(console, "--- end btw ---")
 
 
+def _convert_fork_block(
+    block: Mapping[str, Any], answered: set[str]
+) -> dict[str, Any] | None:
+    """Convert one content block for a /btw side fork, or None to drop it."""
+    if "reasoningContent" in block or "injected" in block:
+        return None
+    if "toolUse" in block and block["toolUse"].get("toolUseId") not in answered:
+        return None
+    if "summary" in block:
+        payload = block.get("summary")
+        text = payload.get("text") if isinstance(payload, dict) else None
+        return (
+            {"text": f"{SUMMARY_LABEL}\n{text}"}
+            if isinstance(text, str) and text.strip()
+            else None
+        )
+    copied = copy.deepcopy(dict(block))
+    if isinstance(copied.get("toolUse"), dict):
+        copied["toolUse"].pop("reasoningSignature", None)
+    return copied
+
+
 def _fork_message_content(
     message: Mapping[str, Any], answered: set[str]
 ) -> list[dict[str, Any]]:
     """Filter/convert one parent message's blocks for a /btw side-agent fork."""
     blocks: list[dict[str, Any]] = []
     for block in message.get("content", []):
-        if "reasoningContent" in block or "injected" in block:
-            continue
-        if "toolUse" in block and block["toolUse"].get("toolUseId") not in answered:
-            continue
-        if "summary" in block:
-            payload = block.get("summary")
-            text = payload.get("text") if isinstance(payload, dict) else None
-            if isinstance(text, str) and text.strip():
-                blocks.append({"text": f"{SUMMARY_LABEL}\n{text}"})
-            continue
-        copied = copy.deepcopy(block)
-        if isinstance(copied.get("toolUse"), dict):
-            copied["toolUse"].pop("reasoningSignature", None)
-        blocks.append(copied)
+        converted = _convert_fork_block(block, answered)
+        if converted is not None:
+            blocks.append(converted)
     return blocks
 
 
-def fork_btw_history(messages: list | None, question: str) -> list:
-    """Fork parent history for the side agent (replicated harness "all").
+def _answered_tool_use_ids(messages: list | None) -> set[str]:
+    """Return all toolUseIds that already received a toolResult."""
+    answered: set[str] = set()
+    for message in messages or ():
+        for block in message.get("content", ()):
+            result = block.get("toolResult") if isinstance(block, Mapping) else None
+            if isinstance(result, Mapping) and isinstance(result.get("toolUseId"), str):
+                answered.add(result["toolUseId"])
+    return answered
 
-    Replicates the ``strands-harness`` 0.1.2 ``_fork_messages`` "all"
-    algorithm (never import harness privates across the package
-    boundary): deep-copy, drop ``toolUse`` blocks with no matching
-    ``toolResult``, strip all ``reasoningContent`` and ``injected`` blocks
-    (the side agent runs its own memory injector), convert Anthropic
-    ``summary`` blocks to labeled text, and drop messages left empty.
-    The framed btw question becomes the trailing user turn —
-    absorbed into the trailing message when it is already user-role, so
-    emitted roles strictly alternate (per the harness ``_with_history``
-    rule). A trailing user turn with raw text (the mid-turn in-flight main
-    directive) is labeled context-only in place; trailing toolResult and
-    assistant turns stay unmarked.
-    """
-    forked: list = []
-    answered = {
-        block["toolResult"]["toolUseId"]
-        for message in (messages or [])
-        for block in message.get("content", [])
-        if "toolResult" in block
-    }
-    for message in messages or []:
+
+def _append_framed_btw(forked: list[dict[str, Any]], question: str) -> None:
+    """Append the framed btw question, preserving alternating role discipline."""
+    framed = {"text": f"{BTW_FORK_PREAMBLE}\n\n{question}"}
+    if not forked or forked[-1]["role"] != "user":
+        forked.append({"role": "user", "content": [framed]})
+        return
+    for block in forked[-1]["content"]:
+        if "text" in block and "toolResult" not in block:
+            block["text"] = f"{BTW_INFLIGHT_MARKER}\n{block['text']}"
+            break
+    forked[-1]["content"].append(framed)
+
+
+def fork_btw_history(messages: list | None, question: str) -> list:
+    """Fork parent history for the side agent (replicated harness "all")."""
+    answered = _answered_tool_use_ids(messages)
+    forked: list[dict[str, Any]] = []
+    for message in messages or ():
         content = _fork_message_content(message, answered)
         if content:
             forked.append({"role": message["role"], "content": content})
-    framed = {"text": f"{BTW_FORK_PREAMBLE}\n\n{question}"}
-    if forked and forked[-1]["role"] == "user":
-        # Mid-turn spawn: the trailing user turn is the unanswered main
-        # directive (raw text, not toolResults) — label it read-only
-        # context in place so the side agent never performs it. Trailing
-        # toolResult turns are completed exchanges, never directives.
-        for block in forked[-1]["content"]:
-            if "text" in block and "toolResult" not in block:
-                block["text"] = f"{BTW_INFLIGHT_MARKER}\n{block['text']}"
-                break
-        forked[-1]["content"].append(framed)
-    else:
-        forked.append({"role": "user", "content": [framed]})
+    _append_framed_btw(forked, question)
     return forked
 
 

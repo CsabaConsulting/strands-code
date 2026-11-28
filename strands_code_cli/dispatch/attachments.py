@@ -164,6 +164,42 @@ def _walk_files(root: Path, limit: int) -> list[Path]:
     return found
 
 
+def _gather_workspace_candidates(
+    real_base: Path, extra_roots: tuple[Path, ...], limit: int
+) -> list[Path]:
+    candidates = _git_ls_files(real_base, limit)
+    if candidates is None:
+        candidates = _walk_files(real_base, limit)
+    for extra in extra_roots:
+        if extra.is_dir() and len(candidates) < limit:
+            candidates.extend(_walk_files(extra, limit - len(candidates)))
+    return candidates
+
+
+def _collect_unique_labels(
+    candidates: list[Path],
+    real_base: Path,
+    extra_roots: tuple[Path, ...],
+    policy: PolicyConfig,
+    limit: int,
+) -> list[str]:
+    """Filter safe workspace candidates and deduplicate display labels."""
+    results: list[str] = []
+    seen: set[str] = set()
+    for cand in candidates:
+        if not _is_candidate_safe(
+            cand, real_base=real_base, extra_roots=extra_roots, policy=policy
+        ):
+            continue
+        rel = _display_label(cand, real_base)
+        if rel not in seen:
+            seen.add(rel)
+            results.append(rel)
+        if len(results) >= limit:
+            break
+    return sorted(results)
+
+
 def discover_workspace_files(
     cwd: str | Path | None = None, *, limit: int = 5000
 ) -> list[str]:
@@ -176,31 +212,8 @@ def discover_workspace_files(
     roots = effective_roots(real_base, policy, tool_name="read")
     real_tmp = Path(os.path.realpath("/tmp"))
     extra_roots = tuple(r for r in roots if r != real_base and r != real_tmp)
-
-    candidates = _git_ls_files(real_base, limit)
-    if candidates is None:
-        candidates = _walk_files(real_base, limit)
-    for extra in extra_roots:
-        if extra.is_dir() and len(candidates) < limit:
-            candidates.extend(_walk_files(extra, limit - len(candidates)))
-
-    results: list[str] = []
-    seen: set[str] = set()
-    for cand in candidates:
-        if not _is_candidate_safe(
-            cand, real_base=real_base, extra_roots=extra_roots, policy=policy
-        ):
-            continue
-        try:
-            rel = cand.relative_to(real_base).as_posix()
-        except ValueError:
-            rel = cand.as_posix()
-        if rel not in seen:
-            seen.add(rel)
-            results.append(rel)
-        if len(results) >= limit:
-            break
-    return sorted(results)
+    candidates = _gather_workspace_candidates(real_base, extra_roots, limit)
+    return _collect_unique_labels(candidates, real_base, extra_roots, policy, limit)
 
 
 def _fuzzy_filter_files(files: list[str], query: str) -> list[str]:
@@ -285,22 +298,25 @@ def sanitize_document_name(path: Path) -> str:
     return collapsed[:64]
 
 
+def _initial_symlink_walk_cursor(
+    expanded: Path, real_base: Path, roots: tuple[Path, ...]
+) -> tuple[Path, tuple[str, ...]]:
+    if not expanded.is_absolute():
+        return real_base, expanded.parts
+    for root in roots:
+        raw_root = Path(os.path.normpath(str(root)))
+        if expanded == root or root in expanded.parents:
+            return root, expanded.parts[len(root.parts) :]
+        if expanded == raw_root or raw_root in expanded.parents:
+            return root, expanded.parts[len(raw_root.parts) :]
+    return Path(expanded.anchor), expanded.parts[1:]
+
+
 def _refuse_token_symlinks(
     expanded: Path, real_base: Path, roots: tuple[Path, ...]
 ) -> None:
     """Walk un-collapsed segments of ``expanded`` and reject symlinks before confine."""
-    if not expanded.is_absolute():
-        cur, parts = real_base, expanded.parts
-    else:
-        cur, parts = Path(expanded.anchor), expanded.parts[1:]
-        for root in roots:
-            raw_root = Path(os.path.normpath(str(root)))
-            if expanded == root or root in expanded.parents:
-                cur, parts = root, expanded.parts[len(root.parts) :]
-                break
-            if expanded == raw_root or raw_root in expanded.parents:
-                cur, parts = root, expanded.parts[len(raw_root.parts) :]
-                break
+    cur, parts = _initial_symlink_walk_cursor(expanded, real_base, roots)
     for part in parts:
         if part in ("", "."):
             continue
@@ -463,13 +479,56 @@ def _display_label(target: Path, real_base: Path) -> str:
         return target.as_posix()
 
 
+def _read_and_classify_target(
+    target: Path,
+    real_base: Path,
+    total_bytes: int,
+) -> tuple[int, str | None, dict[str, Any] | None, str | None, str | None]:
+    label = _display_label(target, real_base)
+    raw_bytes, read_err = _read_bounded_bytes(target, label, ATTACHMENT_MAX_FILE_BYTES)
+    if read_err is not None or raw_bytes is None:
+        return total_bytes, None, None, label, read_err or f"Could not read @{label}"
+    new_total = total_bytes + len(raw_bytes)
+    if new_total > ATTACHMENT_MAX_TOTAL_BYTES:
+        return (
+            new_total,
+            None,
+            None,
+            label,
+            f"Total @file attachment size exceeds {ATTACHMENT_MAX_TOTAL_BYTES} byte limit.",
+        )
+    inline, binary, cls_err = _classify_attachment(target, raw_bytes, label)
+    return new_total, inline, binary, label, cls_err
+
+
+def _append_attachment(
+    target: Path,
+    real_base: Path,
+    total_bytes: int,
+    text_blocks: list[str],
+    binary_blocks: list[dict[str, Any]],
+    binary_names: list[str],
+) -> tuple[int, str | None]:
+    """Read and append one validated attachment target to the prompt buckets."""
+    new_total, inline, binary, label, item_err = _read_and_classify_target(
+        target, real_base, total_bytes
+    )
+    if item_err is not None:
+        return new_total, item_err
+    if inline is not None:
+        text_blocks.append(inline)
+    elif binary is not None:
+        binary_blocks.append(binary)
+        binary_names.append(label)
+    return new_total, None
+
+
 def _collect_attachments(
     tokens: list[str], real_base: Path, policy: PolicyConfig
 ) -> tuple[list[str], list[dict[str, Any]], list[str], str | None]:
     """Resolve, validate, read, and classify all attachment tokens for one turn."""
     roots = tuple(effective_roots(real_base, policy, tool_name="read"))
     extra_roots = tuple(r for r in roots if r != real_base)
-
     seen_targets: set[Path] = set()
     text_blocks: list[str] = []
     binary_blocks: list[dict[str, Any]] = []
@@ -490,35 +549,39 @@ def _collect_attachments(
             continue
         seen_targets.add(target)
         if len(seen_targets) > ATTACHMENT_MAX_COUNT:
-            return (
-                [],
-                [],
-                [],
-                f"Too many @file attachments (maximum {ATTACHMENT_MAX_COUNT} per turn).",
+            msg = (
+                f"Too many @file attachments (maximum {ATTACHMENT_MAX_COUNT} per turn)."
             )
-        label = _display_label(target, real_base)
-        raw_bytes, read_err = _read_bounded_bytes(
-            target, label, ATTACHMENT_MAX_FILE_BYTES
+            return ([], [], [], msg)
+        total_bytes, item_err = _append_attachment(
+            target, real_base, total_bytes, text_blocks, binary_blocks, binary_names
         )
-        if read_err is not None or raw_bytes is None:
-            return ([], [], [], read_err or f"Could not read @{label}")
-        total_bytes += len(raw_bytes)
-        if total_bytes > ATTACHMENT_MAX_TOTAL_BYTES:
-            return (
-                [],
-                [],
-                [],
-                f"Total @file attachment size exceeds {ATTACHMENT_MAX_TOTAL_BYTES} byte limit.",
-            )
-        inline, binary, cls_err = _classify_attachment(target, raw_bytes, label)
-        if cls_err is not None:
-            return ([], [], [], cls_err)
-        if inline is not None:
-            text_blocks.append(inline)
-        elif binary is not None:
-            binary_blocks.append(binary)
-            binary_names.append(label)
+        if item_err is not None:
+            return ([], [], [], item_err)
     return (text_blocks, binary_blocks, binary_names, None)
+
+
+def _format_attached_prompt(
+    agent_text: str,
+    text_blocks: list[str],
+    binary_blocks: list[dict[str, Any]],
+) -> str | list[dict[str, Any]]:
+    combined_text = (
+        f"{agent_text}\n\n" + "\n\n".join(text_blocks) if text_blocks else agent_text
+    )
+    if not binary_blocks:
+        return combined_text
+    return validate_content_blocks([{"text": combined_text}, *binary_blocks])
+
+
+def _media_rejection_message(current_model: str, binary_names: list[str]) -> str:
+    """Format an actionable refusal when the active model cannot accept binaries."""
+    model_label = sanitize_display(current_model)
+    files_label = ", ".join(sanitize_display(name) for name in binary_names)
+    return (
+        f"Model '{model_label}' does not support binary image/document attachments "
+        f"({files_label}). Switch models with /model or remove the binary attachment."
+    )
 
 
 def prepare_turn_prompt(
@@ -530,14 +593,11 @@ def prepare_turn_prompt(
     scan_attachments: bool = True,
 ) -> tuple[str | list[dict[str, Any]] | None, str | None]:
     """Resolve real `@file` tokens in ``raw_ask`` after routing; return `(prompt, abort_msg)`."""
-    if not scan_attachments:
-        return (agent_text, None)
-    tokens = extract_at_tokens(raw_ask)
+    tokens = extract_at_tokens(raw_ask) if scan_attachments else []
     if not tokens:
         return (agent_text, None)
 
-    base = Path(cwd) if cwd is not None else Path.cwd()
-    real_base = Path(os.path.realpath(base))
+    real_base = Path(os.path.realpath(Path(cwd or Path.cwd())))
     policy, pol_err = _load_read_policy(real_base)
     if pol_err is not None or policy is None:
         return (None, pol_err or "Refused by policy")
@@ -547,18 +607,6 @@ def prepare_turn_prompt(
     )
     if col_err is not None:
         return (None, col_err)
-
     if binary_blocks and not supports_media(current_model):
-        model_label = sanitize_display(current_model)
-        files_label = ", ".join(sanitize_display(n) for n in binary_names)
-        return (
-            None,
-            f"Model '{model_label}' does not support binary image/document attachments ({files_label}). Switch models with /model or remove the binary attachment.",
-        )
-
-    combined_text = (
-        f"{agent_text}\n\n" + "\n\n".join(text_blocks) if text_blocks else agent_text
-    )
-    if not binary_blocks:
-        return (combined_text, None)
-    return (validate_content_blocks([{"text": combined_text}, *binary_blocks]), None)
+        return (None, _media_rejection_message(current_model, binary_names))
+    return (_format_attached_prompt(agent_text, text_blocks, binary_blocks), None)

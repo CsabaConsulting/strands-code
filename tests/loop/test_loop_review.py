@@ -105,7 +105,7 @@ class TestReviewLoopIsolation:
         monkeypatch.setattr("strands_code_cli.loop.core.PromptSession", _Sess)
         routing_asks: list[str] = []
         monkeypatch.setattr(
-            "strands_code_cli.loop.core._route_pre_turn",
+            "strands_code_cli.loop.routing_hook._route_pre_turn",
             lambda _a, *, current_model, ask_text, **_kw: (
                 routing_asks.append(ask_text) or current_model
             ),
@@ -113,6 +113,10 @@ class TestReviewLoopIsolation:
         printed: list[str] = []
         monkeypatch.setattr(
             "strands_code_cli.loop.core.print_plain",
+            lambda _c, text, **_kw: printed.append(str(text)),
+        )
+        monkeypatch.setattr(
+            "strands_code_cli.loop.metrics.print_plain",
             lambda _c, text, **_kw: printed.append(str(text)),
         )
 
@@ -212,6 +216,10 @@ class TestReviewLoopIsolation:
         printed: list[str] = []
         monkeypatch.setattr(
             "strands_code_cli.loop.core.print_plain",
+            lambda _c, text, **_kw: printed.append(str(text)),
+        )
+        monkeypatch.setattr(
+            "strands_code_cli.loop.metrics.print_plain",
             lambda _c, text, **_kw: printed.append(str(text)),
         )
         run_loop(

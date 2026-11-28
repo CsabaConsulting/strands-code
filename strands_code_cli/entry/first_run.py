@@ -152,6 +152,34 @@ def _probe_bedrock_or_openrouter_pointer(probe: Callable[[], None] | None) -> No
     )
 
 
+def _check_env_keyed_provider(provider: str, base_url: str | None) -> None:
+    """Validate credentials or scoped custom base_url for API-keyed providers."""
+    effective_url = base_url or _env_custom_base_url(provider)
+    if provider in ("openai", "anthropic", "meta", "openrouter") and effective_url:
+        return
+    if provider == "openrouter" and _is_truthy("STRANDS_BOX"):
+        return
+    keys = PROVIDER_ENV_KEYS[provider]
+    if not any(nonempty_env(name) for name in keys):
+        _fail_preflight(f"Missing credentials for {provider}. Set {' or '.join(keys)}.")
+
+
+def _check_litellm_provider(base_url: str | None) -> None:
+    """Validate endpoint or API keys for LiteLLM-prefixed model specs."""
+    has_key = any(nonempty_env(key) for key in LITELLM_ANY_KEYS)
+    if (
+        base_url
+        or _env_custom_base_url("litellm")
+        or _is_truthy("STRANDS_BOX")
+        or has_key
+    ):
+        return
+    _fail_preflight(
+        "Missing credentials for litellm model. Set OPENROUTER_API_KEY, "
+        "LITELLM_API_KEY, or the target provider's API key."
+    )
+
+
 def _check_explicit_provider(
     provider: str,
     base_url: str | None,
@@ -169,28 +197,11 @@ def _check_explicit_provider(
             )
         return
     if provider in PROVIDER_ENV_KEYS:
-        effective_url = base_url or _env_custom_base_url(provider)
-        if provider in ("openai", "anthropic", "meta", "openrouter") and effective_url:
-            return
-        if provider == "openrouter" and _is_truthy("STRANDS_BOX"):
-            return
-        keys = PROVIDER_ENV_KEYS[provider]
-        if not any(nonempty_env(name) for name in keys):
-            joined = " or ".join(keys)
-            _fail_preflight(f"Missing credentials for {provider}. Set {joined}.")
+        _check_env_keyed_provider(provider, base_url)
         return
     if provider == "litellm":
-        if (
-            base_url
-            or _env_custom_base_url("litellm")
-            or _is_truthy("STRANDS_BOX")
-            or any(nonempty_env(key) for key in LITELLM_ANY_KEYS)
-        ):
-            return
-        _fail_preflight(
-            "Missing credentials for litellm model. Set OPENROUTER_API_KEY, "
-            "LITELLM_API_KEY, or the target provider's API key."
-        )
+        _check_litellm_provider(base_url)
+        return
     if provider in ("bedrock", "bedrock-mantle"):
         _run_bedrock_probe(probe)
         return

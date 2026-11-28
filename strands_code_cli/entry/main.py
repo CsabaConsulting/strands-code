@@ -15,11 +15,8 @@ from strands_code_agent.code_agent import (
     CODE_AGENT_INSTRUCTIONS,
     DEFAULT_CODE_AGENT_CALLBACK_HANDLER,
 )
-from strands_code_cli.dispatch.core import show_picker
-from strands_code_cli.entry.first_run import (
-    BEDROCK_SETUP_POINTER,
-    preflight_credentials,
-)
+from strands_code_cli.dispatch.session_cmd import show_picker
+from strands_code_cli.entry.first_run import preflight_credentials
 from strands_code_cli.loop.btw import LockedHandler
 from strands_code_cli.loop.core import run_loop
 from strands_code_cli.loop.steering import register_steering_hook
@@ -81,8 +78,6 @@ app.add_typer(
     help="Strands Box Linux sandbox config, diagnostics, and execution.",
 )
 
-Bedrock_SETUP_POINTER = BEDROCK_SETUP_POINTER
-
 
 def _preflight_credentials(
     *, model: str | None = None, base_url: str | None = None
@@ -122,22 +117,55 @@ def resolve_session_id(explicit: str | None, index: SessionIndex) -> str:
     return index.mint()
 
 
+def _build_chat_completions_adapter(
+    model: str, prefix: str, rest: str, eff_base_url: str
+) -> Any | None:
+    """Build a Chat Completions OpenAIModel adapter when optional SDK is available."""
+    try:
+        from strands.models.openai import OpenAIModel
+    except ImportError:
+        return None
+    chat_id = rest if prefix == "openai" else model
+    has_creds = (
+        has_litellm_credentials() if prefix == "litellm" else has_openai_credentials()
+    )
+    client_args: dict[str, Any] = {"base_url": eff_base_url}
+    if not has_creds:
+        client_args["api_key"] = "not-required"
+    resolved = OpenAIModel(model_id=chat_id, client_args=client_args)
+    resolved._strands_model_ref = model
+    return resolved
+
+
+def _safe_build_meta(model: str, base_url: str | None) -> Any:
+    """Resolve custom Meta adapter or fall back to raw ref on missing optional SDK."""
+    try:
+        return build_meta_model(model, base_url=base_url)
+    except ImportError:
+        return model
+
+
+def _maybe_build_chat_adapter(
+    model: str, prefix: str, rest: str, base_url: str | None, api_mode: str | None
+) -> Any | None:
+    """Build legacy Chat Completions OpenAIModel adapter when gateway URL applies."""
+    eff_base_url = (
+        openai_base_url()
+        if base_url is None and prefix == "openai" and api_mode == "chat"
+        else base_url
+    )
+    wants_chat = prefix == "litellm" or (prefix == "openai" and api_mode == "chat")
+    if eff_base_url and wants_chat:
+        return _build_chat_completions_adapter(model, prefix, rest, eff_base_url)
+    return None
+
+
 def model_for_config(
     model: str | None,
     base_url: str | None = None,
     api_mode: str | None = None,
 ) -> Any:
-    """Map a persisted model string (+ optional endpoint host / api_mode) to a model.
-
-    Plain ``provider/name`` strings — including ``openai/`` and ``anthropic/``
-    with a custom ``base_url`` in default ``responses`` mode — pass through as
-    strings so ``create_harness`` retains ``effort``, ``CacheConfig``, and
-    native ``web_search``, with ``base_url`` post-applied by ``build_agent``.
-    Custom ``litellm/`` gateways or explicit ``api_mode == "chat"`` on
-    ``openai/`` build a legacy Chat Completions ``OpenAIModel`` (stripping the
-    ``openai/`` prefix). Falls back to the string when the optional provider
-    SDK is unavailable.
-    """
+    """Map a persisted model string (+ optional endpoint host / api_mode) to a model."""
     if model is None:
         return None
     model = normalize_model_ref(model)
@@ -146,33 +174,9 @@ def model_for_config(
     )
     prefix = raw_prefix.lower()
     if prefix == "meta" and not upstream_supports_meta():
-        try:
-            return build_meta_model(model, base_url=base_url)
-        except ImportError:
-            return model
-    eff_base_url = base_url
-    if eff_base_url is None and prefix == "openai" and api_mode == "chat":
-        eff_base_url = openai_base_url()
-    use_chat_completions = eff_base_url and (
-        prefix == "litellm" or (prefix == "openai" and api_mode == "chat")
-    )
-    if use_chat_completions:
-        try:
-            from strands.models.openai import OpenAIModel
-
-            chat_id = rest if prefix == "openai" else model
-            client_args: dict[str, Any] = {"base_url": eff_base_url}
-            if prefix == "litellm":
-                if not has_litellm_credentials():
-                    client_args["api_key"] = "not-required"
-            elif not has_openai_credentials():
-                client_args["api_key"] = "not-required"
-            resolved = OpenAIModel(model_id=chat_id, client_args=client_args)
-            resolved._strands_model_ref = model
-            return resolved
-        except ImportError:
-            pass  # provider SDK missing: harness resolve reports it
-    return model
+        return _safe_build_meta(model, base_url)
+    adapter = _maybe_build_chat_adapter(model, prefix, rest, base_url, api_mode)
+    return adapter if adapter is not None else model
 
 
 def _apply_custom_web_fetch(
@@ -197,6 +201,49 @@ def _apply_custom_web_fetch(
         kwargs["builtin_tools"]["web_fetch"] = {"model": wf_model}
 
 
+def _apply_initial_endpoint_metadata(
+    agent: Any,
+    kwargs: dict[str, Any],
+    target_id: str,
+    base_url: str | None,
+    api_mode: str | None,
+) -> None:
+    """Attach scoped base_url and api_mode metadata on agent and harness kwargs."""
+    if not base_url or not target_id:
+        return
+    owner = provider_of(normalize_model_ref(target_id), unwrap_litellm=True)
+    if owner is None:
+        return
+    kwargs["_base_url"] = base_url
+    kwargs["_base_url_provider"] = owner
+    agent._base_url = base_url
+    agent._base_url_provider = owner
+    if api_mode:
+        kwargs["_api_mode"] = api_mode
+        agent._api_mode = api_mode
+
+
+def _maybe_wrap_openrouter_agent(agent: Any, model: Any) -> None:
+    """Wrap an OpenRouter model handle on turn one for live cost reporting."""
+    if not isinstance(model, str):
+        return
+    try:
+        import strands_code_cli.cost.live_pricing as live_pricing
+        from strands_code_cli.cost.reported_cost import wrap_for_openrouter
+
+        resolved = getattr(agent, "model", None)
+        if (
+            live_pricing.is_openrouter_id(model)
+            and callable(getattr(resolved, "format_chunk", None))
+            and not callable(getattr(resolved, "take_reported_costs", None))
+        ):
+            agent.model = _stamp_model_ref(
+                wrap_for_openrouter(model, resolved), normalize_model_ref(model)
+            )
+    except Exception:
+        pass
+
+
 def build_agent(
     session_id: str,
     session_dir: str | Path,
@@ -206,15 +253,7 @@ def build_agent(
     api_mode: str | None = None,
     diff_mode: str | None = None,
 ):
-    """Construct the session agent through the harness factory only.
-
-    The harness default tool set (shell/read/write/edit live) is edited via
-    an explicit ``builtin_tools`` MAPPING — not a pin list — so future
-    upstream defaults still flow: shell/read stay on, builtin write/edit are
-    pinned off in favor of the diff-gated wrappers of the same names
-    (name-collision rule), and the local ``search`` tool rides the
-    consumer ``tools`` list.
-    """
+    """Construct the session agent through the harness factory only."""
     session_path = ensure_private_dir(
         session_dir, "session dir", mode=0o700, max_ancestors=1
     )
@@ -224,12 +263,6 @@ def build_agent(
     store = PendingStore(session_path, session_id=session_id)
     bind_session(session_id, store)
     diff_holder = DiffModeState(initial=diff_mode or DEFAULT_MODE)
-    # Owned skills plugin (G-6-R2-6): the harness passes AgentSkills
-    # instances through verbatim, so this handle lets /skills reload
-    # refresh the model's registry via set_available_skills instead of
-    # leaving it stale behind the CLI index. Always constructed (even
-    # when the dir is missing — the tool then reports no skills, and a
-    # later reload picks up the created dir).
     skills_plugin = AgentSkills(
         skills=discover_plugin_sources(Path(DEFAULT_SKILLS_DIR))
     )
@@ -255,27 +288,14 @@ def build_agent(
             "read": True,
             "write": False,
             "edit": False,
-            # Risk 9: programmatic_tool_caller inner tool calls are
-            # unverifiable through before_tool_call without a live model,
-            # so the convenience tool stays off (fail-closed); airtightness
-            # over convenience until the tracer proves inner-call gating.
             "programmatic_tool_caller": False,
             "subagent": False,
         },
-        # Single deterministic PolicyGateHandler on Strands InterventionHandler;
-        # never a second instance (name-collision rule) and never
-        # "ask"/"smart"/NL-string/Cedar (D-05 determinism).
         "interventions": (interventions := build_interventions()),
         "instructions": CODE_AGENT_INSTRUCTIONS,
         "session": {"id": session_id, "dir": str(session_path)},
-        # Render-locked proxy (LOOP-03): main message blocks stay
-        # contiguous against fenced /btw side blocks on RENDER_LOCK.
+        "context_manager": "auto",
         "callback_handler": LockedHandler(DEFAULT_CODE_AGENT_CALLBACK_HANDLER),
-        # Phase 6: explicit skills + memory seams — the owned
-        # AgentSkills loads ./.agent/skills and MemoryManager runs the
-        # ./.agent/memory fact store. The dual conventions file
-        # (STRANDS.md + .agent/MEMORY.md) injects via the CLI-owned
-        # register_memory_plugin below.
         "skills": skills_plugin,
         "memory": True,
     }
@@ -283,7 +303,6 @@ def build_agent(
     if model is not None:
         kwargs["model"] = model
         if isinstance(getattr(model, "_strands_model_ref", None), str):
-            # Pre-built adapter already carries config/CacheConfig; avoid harness warning.
             kwargs["caching"] = False
     parent_holder: dict[str, Any] = {"agent": None}
     subagent_tool = build_cli_subagent(parent_holder, kwargs)
@@ -294,62 +313,22 @@ def build_agent(
     if isinstance(model, str):
         _stamp_model_ref(resolved_model, normalize_model_ref(model))
     target_id = model if isinstance(model, str) else model_id_of(resolved_model, "")
-    if base_url:
-        owner = (
-            provider_of(normalize_model_ref(target_id), unwrap_litellm=True)
-            if target_id
-            else None
-        )
-        if owner is not None:
-            kwargs["_base_url"] = base_url
-            kwargs["_base_url_provider"] = owner
-            agent._base_url = base_url
-            agent._base_url_provider = owner
-            if api_mode:
-                kwargs["_api_mode"] = api_mode
-                agent._api_mode = api_mode
-    # Stash the factory kwargs for /btw side-agent rebuilds (LOOP-03):
-    # the loop replays this dict through create_harness with the
-    # delegate overrides, so the child is built the way the parent was.
+    _apply_initial_endpoint_metadata(agent, kwargs, target_id, base_url, api_mode)
     agent._harness_kwargs = kwargs
     configure_streaming_for_model(target_id, resolved_model)
     configure_gemini_for_model(target_id, resolved_model)
     configure_openai_for_model(target_id, resolved_model)
     configure_base_url_for_model(target_id, resolved_model, base_url=base_url)
-    if isinstance(model, str):
-        # Initial-build wrap (D-07): a session starting on an OpenRouter
-        # id captures from turn one. In-place promotion preserves the
-        # resolved config; the stash keeps the STRING for side rebuilds
-        # (which fresh-copy per build). Fail soft to the estimate path.
-        try:
-            import strands_code_cli.cost.live_pricing as live_pricing
-            from strands_code_cli.cost.reported_cost import wrap_for_openrouter
-
-            resolved = getattr(agent, "model", None)
-            if (
-                live_pricing.is_openrouter_id(model)
-                and callable(getattr(resolved, "format_chunk", None))
-                and not callable(getattr(resolved, "take_reported_costs", None))
-            ):
-                agent.model = _stamp_model_ref(
-                    wrap_for_openrouter(model, resolved), normalize_model_ref(model)
-                )
-        except Exception:
-            pass
-    agent._skills_plugin = skills_plugin  # owned handle for /skills reload
+    _maybe_wrap_openrouter_agent(agent, model)
+    agent._skills_plugin = skills_plugin
     agent._diff_mode = diff_holder
     agent._python_repl_tool = repl_tool
     agent._subagent_tool = subagent_tool
     gate = interventions[0]
     agent._policy_gate = gate
-    gate.bind_main_agent(agent)  # D-12 delegated-turn detection
-    # Phase 4: single steering hook (BeforeToolCallEvent at SDK_FIRST, so
-    # it runs before PolicyGateHandler) closed over a session slot swapped per
-    # turn; PolicyGateHandler checks event.cancel_tool directly and starts in Act.
+    gate.bind_main_agent(agent)
     register_steering_hook(agent)
     register_reject_caller_tool_use_hook(agent)
-    # Phase 6: single memory injector (dual STRANDS.md + .agent/MEMORY.md
-    # auto-load, .agent wins); idempotent per agent like the hook above.
     register_memory_plugin(agent, load_memory)
     gate.set_mode("act")
     return agent
@@ -364,6 +343,47 @@ def _validate_cli_model(model: str | None) -> None:
         raise typer.BadParameter(
             "invalid --model: must be a non-empty model id without whitespace or control characters"
         )
+
+
+def _validate_cli_launch_flags(
+    session_id: str | None, codeact: str | None, model: str | None
+) -> ProviderConfig:
+    """Validate CLI flags and load saved ProviderConfig before session setup."""
+    if session_id is not None:
+        try:
+            _validate_session_id(session_id)
+        except ValueError as exc:
+            raise typer.BadParameter(f"invalid --session-id: {exc}") from exc
+    if codeact is not None and codeact not in ("tool", "code", "both"):
+        raise typer.BadParameter("invalid --codeact: expected tool|code|both")
+    _validate_cli_model(model)
+    try:
+        return ProviderConfig.load()
+    except ValueError as exc:
+        typer.echo(f"Invalid config.yaml: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
+def _resolve_launch_model_config(
+    model: str | None, config: ProviderConfig
+) -> tuple[str | None, str | None, str | None]:
+    """Compute effective model id, scoped base_url, and api_mode for launch."""
+    raw_model = model.strip() if model is not None else config.model
+    effective_model = (
+        normalize_model_ref(raw_model) if isinstance(raw_model, str) else raw_model
+    )
+    owner_provider = (
+        provider_of(normalize_model_ref(config.model), unwrap_litellm=True)
+        if config.model is not None
+        else None
+    )
+    effective_base_url = (
+        scoped_base_url(config.base_url, owner_provider, effective_model)
+        if owner_provider is not None
+        else None
+    )
+    effective_api_mode = config.api_mode if effective_base_url is not None else None
+    return effective_model, effective_base_url, effective_api_mode
 
 
 @app.callback(invoke_without_command=True)
@@ -386,43 +406,15 @@ def _root(
     """Open the REPL immediately (D-01); --session-id resumes directly (D-02)."""
     if ctx.invoked_subcommand is not None:
         return
-    if session_id is not None:
-        try:
-            _validate_session_id(session_id)
-        except ValueError as exc:
-            raise typer.BadParameter(f"invalid --session-id: {exc}") from exc
-    if codeact is not None and codeact not in ("tool", "code", "both"):
-        raise typer.BadParameter("invalid --codeact: expected tool|code|both")
-    _validate_cli_model(model)
-    try:
-        config = ProviderConfig.load()
-    except ValueError as exc:
-        typer.echo(f"Invalid config.yaml: {exc}", err=True)
-        raise typer.Exit(2) from exc
-    raw_model = model.strip() if model is not None else config.model
-    effective_model = (
-        normalize_model_ref(raw_model) if isinstance(raw_model, str) else raw_model
+    config = _validate_cli_launch_flags(session_id, codeact, model)
+    effective_model, effective_base_url, effective_api_mode = (
+        _resolve_launch_model_config(model, config)
     )
-    owner_provider = (
-        provider_of(normalize_model_ref(config.model), unwrap_litellm=True)
-        if config.model is not None
-        else None
-    )
-    effective_base_url = (
-        scoped_base_url(config.base_url, owner_provider, effective_model)
-        if owner_provider is not None
-        else None
-    )
-    effective_api_mode = config.api_mode if effective_base_url is not None else None
-    # Gate runs before construction and before any session or index side
-    # effect (D-05; reversing this to offline-first reworks launch).
     detected_model = _preflight_credentials(
         model=effective_model, base_url=effective_base_url
     )
     if effective_model is None:
         effective_model = detected_model
-    # Index construction creates directories, so it runs only after the
-    # side-effect-free validation and the credential gate above.
     index = SessionIndex(Path(DEFAULT_SESSION_DIR).parent / "session_index")
     if session_id is not None:
         resolved = resolve_session_id(session_id, index)

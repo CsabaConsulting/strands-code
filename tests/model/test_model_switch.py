@@ -726,7 +726,7 @@ class TestRichHistory:
     def test_switch_back_restores_thinking_plus_suffix(self, tmp_path):
         import warnings
 
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
 
         agent = self._agent_with_thinking(tmp_path)
         rich = RichHistory()
@@ -765,7 +765,7 @@ class TestRichHistory:
     def test_trim_below_stash_disables_restore(self, tmp_path):
         import warnings
 
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
 
         agent = self._agent_with_thinking(tmp_path)
         rich = RichHistory()
@@ -791,7 +791,7 @@ class TestRichHistory:
     def test_cross_vendor_back_does_not_restore(self, tmp_path):
         import warnings
 
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
 
         agent = self._agent_with_thinking(tmp_path)
         rich = RichHistory()
@@ -817,7 +817,7 @@ class TestRichHistory:
     def test_stash_survives_resume_restores_thinking(self, tmp_path):
         import warnings
 
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
 
         agent = self._agent_with_thinking(tmp_path)
         rich = RichHistory()
@@ -869,7 +869,7 @@ class TestRichHistory:
     def test_compact_summary_breaks_restore(self, tmp_path):
         import warnings
 
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
 
         agent = self._agent_with_thinking(tmp_path)
         rich = RichHistory()
@@ -900,7 +900,7 @@ class TestRichHistory:
         assert "thinking restored" not in reply
 
     def test_missing_and_corrupt_stash_load_empty(self, tmp_path):
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
 
         assert RichHistory.load(None).messages is None
         assert RichHistory.load(tmp_path / "nope.json").messages is None
@@ -911,7 +911,7 @@ class TestRichHistory:
         assert RichHistory.load(bad).messages is None
 
     def test_empty_save_removes_stale_file(self, tmp_path):
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
 
         path = tmp_path / "s.json"
         path.write_text("{}", encoding="utf-8")
@@ -1015,7 +1015,9 @@ class TestTurnGuard:
         def _boom(agent, message, **kwargs):
             raise RuntimeError("boom")
 
-        monkeypatch.setattr(loop_mod, "apply_model_action", _boom)
+        import strands_code_cli.loop.history as loop_hist
+
+        monkeypatch.setattr(loop_hist, "apply_model_action", _boom)
         monkeypatch.setattr(
             loop_mod, "_steering_slot_for", lambda agent: SimpleNamespace(state=None)
         )
@@ -1192,7 +1194,7 @@ class TestTurnGuard:
         assert "returned empty twice" in capsys.readouterr().out
 
     def test_empty_detector_rejects_weird_shapes(self):
-        from strands_code_cli.loop.core import _turn_appended_empty
+        from strands_code_cli.loop.history import _turn_appended_empty
 
         assert _turn_appended_empty(0, []) is False  # nothing appended
         assert (
@@ -1829,7 +1831,7 @@ class TestCascadePicker:
         assert (action, message) == ("reply", "Model unchanged.")
 
     def test_back_from_family_returns_to_vendor(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import _MODEL_BACK
+        from strands_code_cli.dispatch.model_picker import _MODEL_BACK
 
         action, message, calls = self._dispatch(
             monkeypatch,
@@ -1841,7 +1843,7 @@ class TestCascadePicker:
         assert (action, message) == ("model", "qwen.qwen3-32b-v1:0")
 
     def test_back_from_route_returns_to_model(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import _MODEL_BACK
+        from strands_code_cli.dispatch.model_picker import _MODEL_BACK
 
         opus = "anthropic.claude-opus-5"
         action, message, calls = self._dispatch(
@@ -1860,7 +1862,7 @@ class TestCascadePicker:
         assert (action, message) == ("model", opus)
 
     def test_back_skips_auto_advance_levels(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import _MODEL_BACK
+        from strands_code_cli.dispatch.model_picker import _MODEL_BACK
 
         # One vendor, one family: Back from the model step lands on the
         # vendor step, not on the auto-advanced family level.
@@ -1907,7 +1909,8 @@ class TestCascadePicker:
 
         import strands_code_cli.model.discovery as model_discovery_mod
         import strands_code_cli.ui.choice as choice_mod
-        from strands_code_cli.dispatch.core import _MODEL_CANCEL, dispatch
+        from strands_code_cli.dispatch.core import dispatch
+        from strands_code_cli.dispatch.model_picker import _MODEL_CANCEL
         from strands_code_cli.session.session_index import SessionIndex
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
@@ -2160,7 +2163,7 @@ class TestModelRouterBranch:
 
 class TestIdleOnlySwap:
     def test_idle_switch_continues_conversation(self, tmp_path):
-        from strands_code_cli.loop.core import apply_model_action
+        from strands_code_cli.loop.history import apply_model_action
 
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions", "before")
         agent("first ask")
@@ -2203,7 +2206,7 @@ class TestIdleOnlySwap:
         assert "first ask" in texts and "second ask" in texts
 
     def test_oversize_switch_compacts(self, tmp_path):
-        from strands_code_cli.loop.core import apply_model_action
+        from strands_code_cli.loop.history import apply_model_action
 
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
         agent.messages.extend(
@@ -2219,7 +2222,7 @@ class TestIdleOnlySwap:
         assert "compacted" in reply
 
     def test_mid_turn_refusal_exact_text_model_unchanged(self, tmp_path):
-        from strands_code_cli.loop.core import apply_model_action
+        from strands_code_cli.loop.history import apply_model_action
 
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
         before = agent.model
@@ -2239,7 +2242,7 @@ class TestIdleOnlySwap:
     def test_switch_to_llama_warns_in_reply(self, tmp_path):
         import warnings
 
-        from strands_code_cli.loop.core import apply_model_action
+        from strands_code_cli.loop.history import apply_model_action
 
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions", "before")
         agent("first ask")
@@ -2274,7 +2277,7 @@ class TestIdleOnlySwap:
     def test_bad_selection_leaves_session_untouched(self, tmp_path):
         import copy
 
-        from strands_code_cli.loop.core import apply_model_action
+        from strands_code_cli.loop.history import apply_model_action
 
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions", "before")
         agent("first ask")
@@ -2596,7 +2599,7 @@ class TestConfigureStreamingForModel:
 
         import strands_harness.models as harness_models
 
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.routing_hook as loop_mod
         import strands_code_cli.routing.core as routing_mod
         import strands_code_cli.routing.strategy as routing_strategy_mod
         from strands_code_cli.session.session_index import SessionIndex
@@ -2689,7 +2692,7 @@ class TestPrepareResumedHistory:
         import copy
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import prepare_resumed_history
 
         for target in (
@@ -2708,7 +2711,7 @@ class TestPrepareResumedHistory:
         import copy
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import (
             canonical_prefix_hash,
             prepare_resumed_history,
@@ -2743,7 +2746,7 @@ class TestPrepareResumedHistory:
         import copy
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import prepare_resumed_history
 
         original = _fixture_history()
@@ -2762,7 +2765,7 @@ class TestPrepareResumedHistory:
     def test_empty_or_unchanged_history_returns_false(self):
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import prepare_resumed_history
 
         empty_agent = SimpleNamespace(messages=[])
@@ -2948,7 +2951,7 @@ class TestGeminiCrossProviderSafety:
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
         from strands_code_cli.model.history import prepare_resumed_history
 
         gemini_history = [
@@ -2984,7 +2987,7 @@ class TestGeminiCrossProviderSafety:
         agent = SimpleNamespace(messages=copy.deepcopy(gemini_history), model=object())
         rich = RichHistory()
         with patch(
-            "strands_code_cli.loop.core.apply_switch",
+            "strands_code_cli.loop.history.apply_switch",
             side_effect=lambda ag, target, **kw: (object(), target),
         ):
             _new_id, reply = apply_model_action(
@@ -3135,8 +3138,8 @@ class TestGeminiCrossProviderSafety:
             )
         assert built_gem.config["params"]["thinking_config"] == {"thinking_budget": -1}
 
-        # 3. Wired in loop/core.py _route_side_spawn
-        import strands_code_cli.loop.core as loop_mod
+        # 3. Wired in loop/routing_hook.py _route_side_spawn
+        import strands_code_cli.loop.routing_hook as loop_mod
         import strands_code_cli.routing.core as routing_mod
         import strands_code_cli.routing.strategy as routing_strategy_mod
 
@@ -3236,7 +3239,7 @@ class TestGeminiCrossProviderSafety:
         import copy
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import (
             canonical_prefix_hash,
             prepare_resumed_history,
@@ -3468,7 +3471,7 @@ class TestConfigureBaseUrlAndResolveHarness:
         import anthropic
         import strands_harness.models as harness_models
 
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.routing_hook as loop_mod
         import strands_code_cli.routing.core as routing_mod
         import strands_code_cli.routing.strategy as routing_strategy_mod
 
@@ -3558,8 +3561,8 @@ class TestSameProviderSummaryAndOpenAIGuard:
         import copy
         import warnings
 
-        import strands_code_cli.loop.core as loop_core
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        import strands_code_cli.loop.history as loop_core
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
         from strands_code_cli.model.history import convert_history
         from strands_code_cli.model.model_switch import (
             TRACE_LABEL,
@@ -3672,8 +3675,8 @@ class TestSameProviderSummaryAndOpenAIGuard:
     def test_summary_block_switch_and_rich_history_restore(self, monkeypatch, tmp_path):
         import copy
 
-        import strands_code_cli.loop.core as loop_core
-        from strands_code_cli.loop.core import RichHistory, apply_model_action
+        import strands_code_cli.loop.history as loop_core
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
         from strands_code_cli.model.history import (
             _has_reasoning,
             canonical_prefix_hash,
@@ -5074,7 +5077,7 @@ class TestMetaModelAdapter:
         import copy
         from types import SimpleNamespace
 
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import prepare_resumed_history
         from strands_code_cli.model.model_switch import SUMMARY_LABEL, TRACE_LABEL
 
@@ -5176,7 +5179,6 @@ class TestMetaModelAdapter:
         import anthropic
 
         import strands_code_cli.entry.main as entry_main
-        import strands_code_cli.loop.core as loop_mod
         from strands_code_cli.model.resolve import (
             apply_switch,
             configure_base_url_for_model,
@@ -5218,7 +5220,9 @@ class TestMetaModelAdapter:
         assert resolved_ref == "openai/gpt-4.1"
 
         # Cross-provider switch clears in-memory base_url & api_mode on agent & harness kwargs.
-        loop_mod._clear_agent_base_url_on_provider_change(
+        import strands_code_cli.loop.history as loop_history_mod
+
+        loop_history_mod._clear_agent_base_url_on_provider_change(
             agent, "anthropic/claude-sonnet-5-5"
         )
         assert agent._base_url is None
@@ -5374,7 +5378,7 @@ class TestMetaModelAdapter:
         from types import SimpleNamespace
 
         import strands_code_cli.entry.main as entry_main
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model import history as ms_hist
         from strands_code_cli.model.provider_config import _validate_base_url
 

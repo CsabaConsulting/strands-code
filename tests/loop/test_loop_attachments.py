@@ -157,7 +157,9 @@ class TestAtFileCompleterAndLoopIntegration:
             # Simulate /route switching onto a verified media-less model.
             return "openai/nemotron-70b"
 
-        monkeypatch.setattr("strands_code_cli.loop.core._route_pre_turn", _fake_route)
+        monkeypatch.setattr(
+            "strands_code_cli.loop.routing_hook._route_pre_turn", _fake_route
+        )
         printed: list[str] = []
         monkeypatch.setattr(
             "strands_code_cli.loop.core.print_plain",

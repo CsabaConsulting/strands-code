@@ -17,20 +17,19 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
-from strands_code_cli.dispatch.core import (
+from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
+from strands_code_cli.dispatch.memory_cmd import (
     _MEMORY_USAGE,
-    USAGE_HINT,
     apply_memory_section,
-    dispatch,
     read_memory_section,
 )
-from strands_code_cli.loop.core import (
+from strands_code_cli.loop.memory_review import (
     _drain_revise_rounds,
-    _result_text,
     consume_init_turn,
     consume_revise_turn,
     review_memory_queue,
 )
+from strands_code_cli.loop.pump import _result_text
 from strands_code_cli.memory.memory_file import (
     MAX_SCAN_BYTES,
     MAX_SCAN_FILES,
@@ -65,9 +64,10 @@ def _dispatch(text, tmp_path, **kwargs):
 
 
 def _loop_source() -> str:
-    return (
-        Path(__file__).resolve().parents[2] / "strands_code_cli" / "loop" / "core.py"
-    ).read_text(encoding="utf-8")
+    loop_dir = Path(__file__).resolve().parents[2] / "strands_code_cli" / "loop"
+    return "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(loop_dir.glob("*.py"))
+    )
 
 
 # ----------------------------------------------------------------------
@@ -168,7 +168,7 @@ class TestCurateLoop:
         )
 
     def test_memory_approve_verb_acts_immediately(self, tmp_path, monkeypatch):
-        import strands_code_cli.dispatch.core as router_mod
+        import strands_code_cli.dispatch.memory_cmd as router_mod
 
         queue = CurateQueue()
         queue.propose("Build", "promoted", "Run uv build.\n", proposal_id="p1")
@@ -180,7 +180,7 @@ class TestCurateLoop:
         assert [p.id for p in calls] == ["p1"]
 
     def test_memory_deny_verb_never_writes(self, tmp_path, monkeypatch):
-        import strands_code_cli.dispatch.core as router_mod
+        import strands_code_cli.dispatch.memory_cmd as router_mod
 
         queue = CurateQueue()
         queue.propose("Test", "promoted", "Run pytest.\n", proposal_id="p1")
@@ -284,7 +284,7 @@ class TestCurateLoop:
         assert "p2" in queue.denied_ids
 
     def test_review_curate_strips_ansi_from_displayed_proposal(self, monkeypatch):
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.memory_review as loop_mod
 
         buf = io.StringIO()
         monkeypatch.setattr(
@@ -423,7 +423,7 @@ class TestCurateLoop:
         assert "approve <id>|deny <id>" in USAGE_HINT
 
     def test_apply_memory_proposal_writes_through_dump(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import apply_memory_proposal
+        from strands_code_cli.dispatch.memory_cmd import apply_memory_proposal
         from strands_code_cli.memory.memory_file import parse_memory_file
 
         monkeypatch.chdir(tmp_path)
@@ -436,7 +436,7 @@ class TestCurateLoop:
         assert "Use uv run." in body
 
     def test_apply_memory_proposal_stamps_freshness_marker(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import apply_memory_proposal
+        from strands_code_cli.dispatch.memory_cmd import apply_memory_proposal
 
         monkeypatch.chdir(tmp_path)
         apply_memory_proposal(Proposal("p1", "Build", "promoted", "Run uv build.\n"))
@@ -447,7 +447,7 @@ class TestCurateLoop:
     def test_apply_memory_proposal_marks_existing_section_only(
         self, tmp_path, monkeypatch
     ):
-        from strands_code_cli.dispatch.core import apply_memory_proposal
+        from strands_code_cli.dispatch.memory_cmd import apply_memory_proposal
 
         monkeypatch.chdir(tmp_path)
         _write_memory(tmp_path, "## Build\nRun make.\n\n## Test\nRun pytest.\n")
@@ -460,7 +460,7 @@ class TestCurateLoop:
         assert "## Test\nRun pytest.\n" in body
 
     def test_apply_memory_proposal_refreshes_stale_marker(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import apply_memory_proposal
+        from strands_code_cli.dispatch.memory_cmd import apply_memory_proposal
 
         monkeypatch.chdir(tmp_path)
         old = (date.today() - timedelta(days=91)).isoformat()
@@ -473,7 +473,7 @@ class TestCurateLoop:
         assert f"{fresh}\n## Build\n" in body
 
     def test_approved_section_reads_fresh_to_diff(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import apply_memory_proposal
+        from strands_code_cli.dispatch.memory_cmd import apply_memory_proposal
 
         monkeypatch.chdir(tmp_path)
         apply_memory_proposal(Proposal("p1", "Build", "promoted", "Run uv build.\n"))
@@ -490,10 +490,8 @@ class TestCurateLoop:
         assert (
             "promotion_seen: set[str] = seed_promotion_seen(MEMORY_FACT_DIR)" in source
         )
-        assert (
-            "review_memory_queue(\n                curate_queue,\n                memory_mode"
-            in source
-        )
+        normalized = " ".join(source.split())
+        assert "review_memory_queue( curate_queue, memory_mode" in normalized
         assert "apply_approved_proposal," in source
         assert "except (OSError, ValueError) as exc:" in source
         assert "Memory review skipped — write failed:" in source
@@ -562,7 +560,7 @@ class TestReviseRounds:
             assert message == _MEMORY_USAGE
 
     def test_consume_accept_applies_block_verbatim(self, tmp_path, monkeypatch):
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.memory_review as loop_mod
 
         monkeypatch.chdir(tmp_path)
         path = _write_memory(tmp_path, "## Build\nRun make.\n")
@@ -589,7 +587,7 @@ class TestReviseRounds:
         assert "Summary: Switched to uv." in printed  # one-line summary
 
     def test_consume_revise_turn_strips_ansi_on_display(self, tmp_path, monkeypatch):
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.memory_review as loop_mod
 
         monkeypatch.chdir(tmp_path)
         _write_memory(tmp_path, "## Build\nRun make.\n")
@@ -774,7 +772,7 @@ class TestReviseRounds:
     def test_section_span_keeps_marker_glued_to_next_heading(
         self, tmp_path, monkeypatch
     ):
-        from strands_code_cli.dispatch.core import apply_memory_proposal
+        from strands_code_cli.dispatch.memory_cmd import apply_memory_proposal
 
         monkeypatch.chdir(tmp_path)
         path = _write_memory(
@@ -1107,7 +1105,7 @@ class TestMemoryGapRound:
         assert queue.sweep_promotions(fact_dir, seen, skip_sections=skip) == []
 
     def test_approve_all_applies_each_pending(self, tmp_path, monkeypatch):
-        import strands_code_cli.dispatch.core as router_mod
+        import strands_code_cli.dispatch.memory_cmd as router_mod
 
         queue = CurateQueue()
         queue.propose("Build", "promoted", "Run uv build.\n", proposal_id="p1")
@@ -1121,7 +1119,7 @@ class TestMemoryGapRound:
         assert queue.list_pending() == []
 
     def test_deny_all_skips_each_without_writing(self, tmp_path, monkeypatch):
-        import strands_code_cli.dispatch.core as router_mod
+        import strands_code_cli.dispatch.memory_cmd as router_mod
 
         queue = CurateQueue()
         queue.propose("Build", "promoted", "Run uv build.\n", proposal_id="p1")
@@ -1154,7 +1152,7 @@ class TestMemoryGapRound:
     def test_curate_and_revise_returned_notes_sanitize_ansi_while_applying_verbatim(
         self, monkeypatch
     ):
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.memory_review as loop_mod
         from strands_code_cli.memory.memory_modes import ReviseState, silent_note
 
         q = CurateQueue()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typer.testing import CliRunner
 
-from strands_code_cli.dispatch.core import _policy_message
+from strands_code_cli.dispatch.session_cmd import _policy_message
 from strands_code_cli.entry import main as entry_main
 from strands_code_cli.sandbox import box as sandbox_box
 from strands_code_cli.sandbox import doctor as sandbox_doctor

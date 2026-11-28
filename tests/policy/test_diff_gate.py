@@ -736,7 +736,7 @@ class TestGateSubsumption:
     ):
         from pathlib import Path
 
-        from strands_code_cli.dispatch.core import _resolve_pending_key
+        from strands_code_cli.dispatch.session_cmd import _resolve_pending_key
         from strands_code_cli.session.session_index import SessionIndex
 
         real_repo = tmp_path / "real_repo"

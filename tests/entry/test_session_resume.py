@@ -382,7 +382,7 @@ class TestCliConstructionContract:
 
         from rich.console import Console
 
-        import strands_code_cli.dispatch.core as dispatch_mod
+        import strands_code_cli.dispatch.session_cmd as dispatch_mod
         import strands_code_cli.entry.main as main_module
         from strands_code_cli.session.session_index import SessionIndex
 

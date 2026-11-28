@@ -7,10 +7,10 @@ import re
 import selectors
 import subprocess
 import time
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+from strands_code_cli.platform_io import has_unsafe_chars
 from strands_code_cli.ui.console import sanitize_display, sanitize_multiline
 
 REVIEW_USAGE = "Usage: /review [--staged | <base-ref>] [-- <focus> | <focus>]"
@@ -28,10 +28,6 @@ class ReviewTurnPayload:
     prompt_text: str
     routing_ask: str
     target_label: str
-
-
-def _has_control_or_whitespace(text: str) -> bool:
-    return any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf") for ch in text)
 
 
 def parse_review_args(rest: str) -> tuple[str, str | None, str]:
@@ -109,6 +105,26 @@ def _terminate_proc(proc: subprocess.Popen[bytes]) -> None:
         proc.wait(timeout=2)
 
 
+def _consume_selector_key(
+    sel: selectors.BaseSelector,
+    key: selectors.SelectorKey,
+    err_buf: bytearray,
+    out_buf: bytearray,
+    max_bytes: int,
+) -> bool:
+    """Read one ready fd chunk; returns True when stdout exceeds ``max_bytes``."""
+    chunk = os.read(key.fd, 65536)
+    if not chunk:
+        sel.unregister(key.fileobj)
+        return False
+    if key.data == "err":
+        if len(err_buf) < 8192:
+            err_buf.extend(chunk[: 8192 - len(err_buf)])
+        return False
+    out_buf.extend(chunk)
+    return len(out_buf) > max_bytes
+
+
 def _drain_stream_chunks(
     proc: subprocess.Popen[bytes], max_bytes: int, timeout: int
 ) -> tuple[bytearray, bytearray, bool]:
@@ -127,16 +143,7 @@ def _drain_stream_chunks(
                 _terminate_proc(proc)
                 raise subprocess.TimeoutExpired(proc.args, timeout)
             for key, _ in sel.select(timeout=remaining):
-                chunk = os.read(key.fd, 65536)
-                if not chunk:
-                    sel.unregister(key.fileobj)
-                    continue
-                if key.data == "err":
-                    if len(err_buf) < 8192:
-                        err_buf.extend(chunk[: 8192 - len(err_buf)])
-                    continue
-                out_buf.extend(chunk)
-                if len(out_buf) > max_bytes:
+                if _consume_selector_key(sel, key, err_buf, out_buf, max_bytes):
                     truncated = True
                     return (out_buf, err_buf, True)
     finally:
@@ -172,7 +179,7 @@ def _run_git_bounded(
 
 def validate_base_ref(ref: str, cwd: Path) -> str:
     """Validate `<base-ref>` fail-closed against option injection and resolve commit SHA."""
-    if not ref or ref.startswith("-") or ".." in ref or _has_control_or_whitespace(ref):
+    if not ref or ref.startswith("-") or ".." in ref or has_unsafe_chars(ref):
         raise ValueError(f"Invalid git base ref {sanitize_display(ref)!r}.")
     try:
         proc = _run_git(
@@ -185,7 +192,7 @@ def validate_base_ref(ref: str, cwd: Path) -> str:
     if proc.returncode != 0:
         raise ValueError(f"Unknown git commit ref {sanitize_display(ref)!r}.")
     sha = proc.stdout.strip()
-    if not sha or _has_control_or_whitespace(sha):
+    if not sha or has_unsafe_chars(sha):
         raise ValueError(f"Invalid resolved commit SHA for {sanitize_display(ref)!r}.")
     return sha
 
@@ -222,15 +229,9 @@ def _diff_args_for_target(
     return ([], "working tree", None)
 
 
-def collect_review_turn(
-    rest: str = "", cwd: str | Path | None = None
-) -> tuple[ReviewTurnPayload | None, str | None]:
-    """Validate `/review` args, collect bounded git diff, and return `(payload, reply)`."""
-    try:
-        mode, base_ref, focus = parse_review_args(rest)
-    except ValueError as exc:
-        return (None, str(exc))
-
+def _resolve_review_repo(
+    cwd: str | Path | None,
+) -> tuple[Path | None, str | None]:
     base = Path(cwd) if cwd is not None else Path.cwd()
     try:
         top = _run_git(base, ["rev-parse", "--show-toplevel"], timeout=5)
@@ -238,17 +239,12 @@ def collect_review_turn(
         return (None, f"Not inside a git repository (/review failed: {exc}).")
     if top.returncode != 0:
         return (None, "Not inside a git repository — /review requires git.")
-    repo_root = Path(top.stdout.strip() or base)
+    return (Path(top.stdout.strip() or base), None)
 
-    try:
-        diff_args, target_label, arg_err = _diff_args_for_target(
-            mode, base_ref, repo_root
-        )
-    except ValueError as exc:
-        return (None, str(exc))
-    if arg_err is not None:
-        return (None, arg_err)
 
+def _fetch_review_diffs(
+    repo_root: Path, diff_args: list[str], target_label: str
+) -> tuple[str, str, bool, str | None]:
     try:
         _, stat_out, _, _ = _run_git_bounded(
             repo_root,
@@ -278,14 +274,22 @@ def collect_review_turn(
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return (None, f"Git diff failed: {exc}")
+        return ("", "", False, f"Git diff failed: {exc}")
     if not truncated and diff_rc != 0:
         detail = sanitize_display(diff_err.strip() or "git diff failed")
-        return (None, f"Git diff failed ({detail}).")
-
+        return ("", "", False, f"Git diff failed ({detail}).")
     if not raw_diff.strip():
-        return (None, f"No changes to review ({target_label}).")
+        return ("", "", False, f"No changes to review ({target_label}).")
+    return (stat_out, raw_diff, truncated, None)
 
+
+def _assemble_review_payload(
+    stat_out: str,
+    raw_diff: str,
+    truncated: bool,
+    target_label: str,
+    focus: str,
+) -> ReviewTurnPayload:
     shown_bytes = len(raw_diff.encode("utf-8", errors="replace"))
     bounded_diff = raw_diff
     total_bytes_attr = str(shown_bytes)
@@ -325,11 +329,41 @@ def collect_review_turn(
     routing_ask = sanitize_display(
         f"/review {target_label}" + (f" {safe_focus}" if safe_focus else "")
     )
+    return ReviewTurnPayload(
+        prompt_text="\n".join(lines),
+        routing_ask=routing_ask,
+        target_label=target_label,
+    )
+
+
+def collect_review_turn(
+    rest: str = "", cwd: str | Path | None = None
+) -> tuple[ReviewTurnPayload | None, str | None]:
+    """Validate `/review` args, collect bounded git diff, and return `(payload, reply)`."""
+    try:
+        mode, base_ref, focus = parse_review_args(rest)
+    except ValueError as exc:
+        return (None, str(exc))
+
+    repo_root, repo_err = _resolve_review_repo(cwd)
+    if repo_root is None:
+        return (None, repo_err)
+
+    try:
+        diff_args, target_label, arg_err = _diff_args_for_target(
+            mode, base_ref, repo_root
+        )
+    except ValueError as exc:
+        return (None, str(exc))
+    if arg_err is not None:
+        return (None, arg_err)
+
+    stat_out, raw_diff, truncated, fetch_err = _fetch_review_diffs(
+        repo_root, diff_args, target_label
+    )
+    if fetch_err is not None:
+        return (None, fetch_err)
     return (
-        ReviewTurnPayload(
-            prompt_text="\n".join(lines),
-            routing_ask=routing_ask,
-            target_label=target_label,
-        ),
+        _assemble_review_payload(stat_out, raw_diff, truncated, target_label, focus),
         None,
     )

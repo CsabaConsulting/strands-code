@@ -90,9 +90,10 @@ def _write_skill(skills_dir: Path, name: str) -> Path:
 
 
 def _loop_source() -> str:
-    return (
-        Path(__file__).resolve().parents[2] / "strands_code_cli" / "loop" / "core.py"
-    ).read_text(encoding="utf-8")
+    loop_dir = Path(__file__).resolve().parents[2] / "strands_code_cli" / "loop"
+    return "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(loop_dir.glob("*.py"))
+    )
 
 
 # ----------------------------------------------------------------------
@@ -359,7 +360,7 @@ class TestCodeactHistory:
 
 class TestCodeactCostRows:
     def test_session_turn_row_keys_unchanged(self):
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         turns: list = []
         record_turn_metrics(_Summary(1000, 200), "bedrock/x-model", turns)
@@ -1255,8 +1256,8 @@ class TestCodeactSwap:
     def test_turn_setup_side_pool_path_performs_no_swap(self):
         import inspect
 
-        import strands_code_cli.loop.core as core_module
         import strands_code_cli.loop.pump as pump_module
+        import strands_code_cli.loop.routing_hook as core_module
 
         homes = (
             (pump_module, "_invoke_parallel"),
@@ -1440,7 +1441,7 @@ class TestCodeactBothRouting:
 
 class TestCodeactSwitchingCoherence:
     def test_turn_rows_exclude_interface_across_turns(self):
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         turns: list = []
         interfaces: list[str] = []
@@ -1456,7 +1457,7 @@ class TestCodeactSwitchingCoherence:
 
     def test_cost_report_byte_identical_across_interfaces(self):
         from strands_code_cli.cost.cost_context import cost_report
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         def _session(interfaces: list[str]) -> str:
             turns: list = []

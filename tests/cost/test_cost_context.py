@@ -819,7 +819,7 @@ class TestContextOps:
                 assert "toolResult" not in block or SUMMARY_MARKER not in str(block)
 
     def test_clear_keeps_session_id_with_empty_history(self, tmp_path):
-        from strands_code_cli.loop.core import explicit_save
+        from strands_code_cli.loop.metrics import explicit_save
 
         session_id = str(uuid.uuid4())
         agent = _make_replay_agent(session_id, tmp_path / "sessions")
@@ -984,7 +984,7 @@ class TestCostRouterBranches:
 
 class TestLoopUsageWiring:
     def test_record_turn_metrics_appends_row_and_usage_line(self):
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         turns: list = []
         line = record_turn_metrics(
@@ -1003,12 +1003,12 @@ class TestLoopUsageWiring:
         ]
 
     def test_record_turn_metrics_without_metrics_returns_none(self):
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         assert record_turn_metrics(None, "bedrock/x", []) is None
 
     def test_btw_spend_melts_into_session_totals(self):
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         turns: list = []
         record_turn_metrics(_Summary(1000, 200), "bedrock/x-model", turns)
@@ -1019,53 +1019,75 @@ class TestLoopUsageWiring:
         assert "Total: in 4.00K, out 600" in report
         assert "btw" not in report.lower()
 
-    def test_auto_compact_fires_at_80_and_keeps_pairs(self, tmp_path):
-        from strands_code_cli.loop.core import maybe_auto_compact
+    def test_harness_auto_context_manager_enabled_and_manual_compact_preserved(
+        self, tmp_path, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import strands_code_cli.entry.main as entry_main
+        import strands_code_cli.loop.core as loop_core
+        from strands_code_cli.cost.cost_context import model_summarize
+
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(
+            entry_main,
+            "create_harness",
+            lambda **kw: (
+                captured.update(kw)
+                or SimpleNamespace(
+                    model=None,
+                    messages=[],
+                    add_hook=lambda *_a, **_k: None,
+                    add_middleware=lambda *_a, **_k: None,
+                )
+            ),
+        )
+        entry_main.build_agent("s-auto", tmp_path / "sessions")
+        assert captured["context_manager"] == "auto"
+        assert not hasattr(loop_core, "maybe_auto_compact")
 
         agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
         agent.messages.extend(
-            {"role": "user", "content": [{"text": "z" * 400}]} for _ in range(1700)
+            {"role": "user", "content": [{"text": "z" * 400}]} for _ in range(40)
         )
         agent.messages.extend(_pair_history())
-        announcement = maybe_auto_compact(
-            agent, "bedrock/anthropic.claude-3-haiku-20240307"
+        kept = compact_messages(
+            agent, summarize=lambda old: model_summarize(agent, old)
         )
-        assert announcement is not None
-        assert "auto-compacted" in announcement
-        assert "recent messages kept" in announcement
-        uses = {
-            block["toolUse"]["toolUseId"]
-            for msg in agent.messages
-            for block in msg.get("content", [])
-            if "toolUse" in block
-        }
-        results = {
-            block["toolResult"]["toolUseId"]
-            for msg in agent.messages
-            for block in msg.get("content", [])
-            if "toolResult" in block
-        }
-        assert sorted(uses) == sorted(results)
+        assert isinstance(kept, int) and kept >= 0
+        from strands_code_cli.dispatch.core import dispatch
+        from strands_code_cli.session.session_index import SessionIndex
 
-    def test_auto_compact_quiet_below_threshold_and_unknown(self, tmp_path):
-        from strands_code_cli.loop.core import maybe_auto_compact
-
-        agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
-        agent.messages.append({"role": "user", "content": [{"text": "hi"}]})
-        assert (
-            maybe_auto_compact(agent, "bedrock/global.anthropic.claude-sonnet-4-6")
-            is None
+        action, reply = dispatch(
+            "/context",
+            session_id="s-auto",
+            index=SessionIndex(tmp_path / "index"),
+            agent=agent,
+            current_model="bedrock/anthropic.claude-3-haiku-20240307",
         )
-        assert maybe_auto_compact(agent, "mystery/acme-1") is None
+        assert action == "reply"
+        assert "Context —" in reply
 
     def test_no_budgets_or_enforcement_vocabulary(self):
         from pathlib import Path as _Path
 
         roots = [
             _Path("strands_code_cli/model/model_switch.py"),
+            _Path("strands_code_cli/model/history.py"),
+            _Path("strands_code_cli/model/discovery.py"),
+            _Path("strands_code_cli/model/resolve.py"),
             _Path("strands_code_cli/cost/cost_context.py"),
             _Path("strands_code_cli/dispatch/core.py"),
+            _Path("strands_code_cli/dispatch/route_setup.py"),
+            _Path("strands_code_cli/dispatch/model_picker.py"),
+            _Path("strands_code_cli/dispatch/skills_cmd.py"),
+            _Path("strands_code_cli/dispatch/memory_cmd.py"),
+            _Path("strands_code_cli/dispatch/session_cmd.py"),
             _Path("strands_code_cli/loop/core.py"),
+            _Path("strands_code_cli/loop/history.py"),
+            _Path("strands_code_cli/loop/routing_hook.py"),
+            _Path("strands_code_cli/loop/memory_review.py"),
+            _Path("strands_code_cli/loop/metrics.py"),
             _Path("strands_code_cli/loop/pump.py"),
             _Path("strands_code_agent/utils.py"),
         ]
@@ -1108,9 +1130,21 @@ class TestLoopUsageWiring:
 
         for mod in (
             "model/model_switch",
+            "model/history",
+            "model/discovery",
+            "model/resolve",
             "cost/cost_context",
             "dispatch/core",
+            "dispatch/route_setup",
+            "dispatch/model_picker",
+            "dispatch/skills_cmd",
+            "dispatch/memory_cmd",
+            "dispatch/session_cmd",
             "loop/core",
+            "loop/history",
+            "loop/routing_hook",
+            "loop/memory_review",
+            "loop/metrics",
             "loop/pump",
             "entry/main",
         ):
@@ -1230,7 +1264,7 @@ class TestCacheAwareUsageAndCost:
         return _R()
 
     def test_record_turn_metrics_anthropic_exclusive_vs_openai_inclusive(self):
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         anthropic_turns: list[dict[str, Any]] = []
         a_line = record_turn_metrics(
@@ -1455,7 +1489,7 @@ class TestCacheAwareUsageAndCost:
         assert "(10%, 50% cache write)" in write_only
 
     def test_nyquist_extract_prompt_usage_zero_total_and_malformed_fallbacks(self):
-        from strands_code_cli.loop.core import (
+        from strands_code_cli.loop.metrics import (
             _extract_prompt_usage,
             record_turn_metrics,
         )
@@ -1500,7 +1534,7 @@ class TestCacheAwareUsageAndCost:
         self, monkeypatch
     ):
         from strands_code_cli.cost.cost_context import scrub_credentials
-        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.metrics import record_turn_metrics
 
         monkeypatch.setattr(live_pricing, "openrouter_entry", lambda _id: None)
         monkeypatch.setattr(live_pricing, "litellm_entry", lambda _id: None)

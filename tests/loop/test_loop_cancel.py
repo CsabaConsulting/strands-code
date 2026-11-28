@@ -133,6 +133,7 @@ class TestBackgroundCancelAndShutdown:
         from concurrent.futures import ThreadPoolExecutor
 
         import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.metrics as loop_metrics_mod
         from strands_code_cli.session.session_index import SessionIndex
 
         events: list[Any] = []
@@ -147,10 +148,10 @@ class TestBackgroundCancelAndShutdown:
                 events.append("shutdown")
 
         monkeypatch.setattr(
-            loop_mod, "explicit_save", lambda a: events.append("explicit_save")
+            loop_metrics_mod, "explicit_save", lambda a: events.append("explicit_save")
         )
         monkeypatch.setattr(
-            loop_mod, "flush_memory", lambda a: events.append("flush_memory")
+            loop_metrics_mod, "flush_memory", lambda a: events.append("flush_memory")
         )
         index = SessionIndex(tmp_path / "index")
         sid = index.mint()
@@ -175,7 +176,8 @@ class TestBackgroundCancelAndShutdown:
         import warnings
         from types import SimpleNamespace
 
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.history as loop_hist
+        import strands_code_cli.loop.metrics as loop_metrics_mod
         from strands_code_cli.model import history as ms_hist
         from strands_code_cli.model import model_switch as ms
 
@@ -208,7 +210,7 @@ class TestBackgroundCancelAndShutdown:
                 ],
             },
         ]
-        rich = loop_mod.RichHistory()
+        rich = loop_hist.RichHistory()
         rich.messages = g_prefix
         rich.model_id = "google/gemini-2.5-pro"
         rich.length = len(g_prefix)
@@ -224,7 +226,7 @@ class TestBackgroundCancelAndShutdown:
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            _id, reply = loop_mod.apply_model_action(
+            _id, reply = loop_hist.apply_model_action(
                 agent,
                 "google/gemini-3.8-flash",
                 turn_running=False,
@@ -255,11 +257,11 @@ class TestBackgroundCancelAndShutdown:
                 }
             )
         )
-        assert loop_mod._extract_prompt_usage(
+        assert loop_metrics_mod._extract_prompt_usage(
             bdr_res, "bedrock/us.anthropic.claude-sonnet-4-6", 100, 50
         ) == (20600, 20000, 500)
         # Non-Bedrock inclusive usage stays raw_in.
-        assert loop_mod._extract_prompt_usage(
+        assert loop_metrics_mod._extract_prompt_usage(
             bdr_res, "google/gemini-2.5-flash", 100, 50
         ) == (100, 20000, 500)
 
@@ -269,6 +271,7 @@ class TestBackgroundCancelAndShutdown:
         from concurrent.futures import Future
 
         import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.metrics as loop_metrics_mod
         from strands_code_cli.policy.policy_gate import PolicyGateHandler
         from strands_code_cli.session.session_index import SessionIndex
 
@@ -311,10 +314,10 @@ class TestBackgroundCancelAndShutdown:
         gate.enter_read_only(live_btw)
 
         monkeypatch.setattr(
-            loop_mod, "explicit_save", lambda _a: events.append("explicit_save")
+            loop_metrics_mod, "explicit_save", lambda _a: events.append("explicit_save")
         )
         monkeypatch.setattr(
-            loop_mod, "flush_memory", lambda _a: events.append("flush_memory")
+            loop_metrics_mod, "flush_memory", lambda _a: events.append("flush_memory")
         )
         index = SessionIndex(tmp_path / "index")
         sid = index.mint()
@@ -362,6 +365,7 @@ class TestBackgroundCancelAndShutdown:
         from concurrent.futures import Future, ThreadPoolExecutor
 
         import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.metrics as loop_metrics_mod
         from strands_code_cli.policy.policy_gate import PolicyGateHandler
         from strands_code_cli.session.session_index import SessionIndex
 
@@ -381,8 +385,8 @@ class TestBackgroundCancelAndShutdown:
         live_btw._policy_gate = gate
         gate.enter_read_only(live_btw)
 
-        monkeypatch.setattr(loop_mod, "explicit_save", lambda _a: None)
-        monkeypatch.setattr(loop_mod, "flush_memory", lambda _a: None)
+        monkeypatch.setattr(loop_metrics_mod, "explicit_save", lambda _a: None)
+        monkeypatch.setattr(loop_metrics_mod, "flush_memory", lambda _a: None)
         index = SessionIndex(tmp_path / "index")
         sid = index.mint()
         btw = BtwContext(
@@ -453,6 +457,7 @@ class TestBackgroundCancelAndShutdown:
         from types import SimpleNamespace
 
         import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.metrics as loop_metrics_mod
         from strands_code_cli.policy.codeact import CodeactStint
         from strands_code_cli.policy.monty import MontyPythonInterpreter
         from strands_code_cli.session.session_index import SessionIndex
@@ -464,8 +469,8 @@ class TestBackgroundCancelAndShutdown:
         stint = CodeactStint(cwd=tmp_path)
         stint.execute_code("stint_var = 2")
 
-        monkeypatch.setattr(loop_mod, "explicit_save", lambda _a: None)
-        monkeypatch.setattr(loop_mod, "flush_memory", lambda _a: None)
+        monkeypatch.setattr(loop_metrics_mod, "explicit_save", lambda _a: None)
+        monkeypatch.setattr(loop_metrics_mod, "flush_memory", lambda _a: None)
         index = SessionIndex(tmp_path / "index")
         btw = BtwContext(
             spawn_queue=BtwQueue(),

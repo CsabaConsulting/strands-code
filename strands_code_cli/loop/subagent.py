@@ -51,6 +51,20 @@ from strands_code_cli.policy.monty import close_agent_repls
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
 
 
+def _resolve_child_builtins(
+    spec_tools: Any, parent_builtin: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Build clamped child builtin tool mapping with ``subagent`` disabled."""
+    if spec_tools is None:
+        return {**parent_builtin, "subagent": False}
+    return {
+        name: False
+        if name == "subagent"
+        else (setting if name == "web_search" or name in spec_tools else False)
+        for name, setting in parent_builtin.items()
+    }
+
+
 def _select_child_tools(
     spec: AgentSpec,
     parent_builtin: Mapping[str, Any],
@@ -59,18 +73,12 @@ def _select_child_tools(
     child_config: dict[str, Any],
 ) -> None:
     """Populate clamped ``builtin_tools`` and isolated ``tools`` on ``child_config``."""
+    child_config["builtin_tools"] = _resolve_child_builtins(spec.tools, parent_builtin)
     if spec.tools is not None:
-        child_config["builtin_tools"] = {
-            name: False
-            if name == "subagent"
-            else (setting if name == "web_search" or name in spec.tools else False)
-            for name, setting in parent_builtin.items()
-        }
         selected_consumer = [
             consumer_by_name[name] for name in spec.tools if name in consumer_by_name
         ]
     else:
-        child_config["builtin_tools"] = {**parent_builtin, "subagent": False}
         selected_consumer = list(consumer_by_name.values())
 
     non_mcp = [t for t in selected_consumer if not isinstance(t, MCPClient)]
@@ -99,6 +107,32 @@ def _resolve_child_memory(parent_memory: Any) -> Any:
     return resolve_memory(writable=False)
 
 
+def _resolve_spec_model(
+    spec_model: Any,
+    base_url: str | None,
+    base_url_provider: str | None,
+    api_mode: str | None,
+) -> Any:
+    """Resolve an explicit ``spec.model`` override for custom Meta/OpenAI-chat endpoints."""
+    if not isinstance(spec_model, str):
+        return spec_model
+    scoped = scoped_base_url(base_url, base_url_provider, spec_model)
+    eff_mode = api_mode if scoped is not None else None
+    normalized_spec = normalize_model_ref(spec_model)
+    owner = provider_of(normalized_spec)
+    needs_adapter = owner == "meta" or (
+        scoped and owner == "openai" and eff_mode == "chat"
+    )
+    if not needs_adapter:
+        return spec_model
+    try:
+        return resolve_harness_model(
+            normalized_spec, base_url=scoped, api_mode=eff_mode
+        )
+    except ImportError:
+        return spec_model
+
+
 def _resolve_child_model(
     spec: AgentSpec,
     parent: Any,
@@ -116,25 +150,9 @@ def _resolve_child_model(
         else parent_config.get("model")
     )
     if spec.model is not None:
-        if isinstance(spec.model, str):
-            scoped = scoped_base_url(base_url, base_url_provider, spec.model)
-            eff_mode = api_mode if scoped is not None else None
-            normalized_spec = normalize_model_ref(spec.model)
-            if provider_of(normalized_spec) == "meta" or (
-                scoped
-                and provider_of(normalized_spec) == "openai"
-                and eff_mode == "chat"
-            ):
-                try:
-                    child_config["model"] = resolve_harness_model(
-                        normalized_spec, base_url=scoped, api_mode=eff_mode
-                    )
-                except ImportError:
-                    child_config["model"] = spec.model
-            else:
-                child_config["model"] = spec.model
-        else:
-            child_config["model"] = spec.model
+        child_config["model"] = _resolve_spec_model(
+            spec.model, base_url, base_url_provider, api_mode
+        )
     elif live_model is not None:
         child_config["model"] = fresh_side_model(live_model)
     chosen = child_config.get("model")
@@ -167,6 +185,39 @@ def _strip_foreign_signatures_hook(parent_id: str, target_id: str):
     return _on_before_model
 
 
+def _attach_child_gate(
+    child: Any, parent: Any, child_config: Mapping[str, Any]
+) -> None:
+    """Register child on parent PolicyGateHandler and inherit read-only state."""
+    gate = getattr(parent, "_policy_gate", None)
+    for handler in child_config.get("interventions") or ():
+        if callable(getattr(handler, "register_agent", None)):
+            gate = handler
+            break
+    if gate is None or not callable(getattr(gate, "register_agent", None)):
+        return
+    gate.register_agent(child, "subagent")
+    child._policy_gate = gate
+    is_ro = getattr(gate, "is_read_only", None)
+    enter_ro = getattr(gate, "enter_read_only", None)
+    if parent is not None and callable(is_ro) and callable(enter_ro) and is_ro(parent):
+        enter_ro(child)
+
+
+def _attach_delegate_repl_tools(child: Any, child_config: Mapping[str, Any]) -> None:
+    """Attach isolated python_repl handles onto ``child``, ignoring read-only doubles."""
+    repl_tools = [
+        t
+        for t in (child_config.get("tools") or ())
+        if getattr(t, "tool_name", None) == "python_repl"
+    ]
+    if repl_tools:
+        try:
+            child._delegate_repl_tools = repl_tools
+        except (AttributeError, TypeError):
+            pass
+
+
 def _configure_child_agent(
     child: Any,
     parent: Any,
@@ -175,27 +226,7 @@ def _configure_child_agent(
     base_url_provider: str | None,
 ) -> None:
     """Attach CLI gate identity/read-only posture, provider config, and memory."""
-    gate = next(
-        (
-            handler
-            for handler in (child_config.get("interventions") or ())
-            if callable(getattr(handler, "register_agent", None))
-        ),
-        getattr(parent, "_policy_gate", None),
-    )
-    if gate is not None and callable(getattr(gate, "register_agent", None)):
-        gate.register_agent(child, "subagent")
-        child._policy_gate = gate
-        is_ro = getattr(gate, "is_read_only", None)
-        enter_ro = getattr(gate, "enter_read_only", None)
-        if (
-            parent is not None
-            and callable(is_ro)
-            and callable(enter_ro)
-            and is_ro(parent)
-        ):
-            enter_ro(child)
-
+    _attach_child_gate(child, parent, child_config)
     resolved_model = getattr(child, "model", None)
     raw_model = child_config.get("model")
     target_id = (
@@ -215,16 +246,7 @@ def _configure_child_agent(
         resolved_model,
         base_url=scoped_base_url(base_url, base_url_provider, target_id),
     )
-    repl_tools = [
-        t
-        for t in (child_config.get("tools") or ())
-        if getattr(t, "tool_name", None) == "python_repl"
-    ]
-    if repl_tools:
-        try:
-            child._delegate_repl_tools = repl_tools
-        except (AttributeError, TypeError):
-            pass
+    _attach_delegate_repl_tools(child, child_config)
     register_memory_plugin(child, load_memory)
 
 

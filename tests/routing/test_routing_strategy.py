@@ -19,10 +19,10 @@ import strands_code_cli.routing.core as routing_mod
 import strands_code_cli.routing.strategy as routing_strategy_mod
 import strands_code_cli.routing.transports as routing_transports_mod
 import strands_code_cli.routing.validate as routing_validate_mod
-from strands_code_cli.dispatch.core import (
+from strands_code_cli.dispatch.core import dispatch
+from strands_code_cli.dispatch.route_setup import (
     _SETUP_DONE,
     _setup_decision_entries,
-    dispatch,
 )
 from strands_code_cli.routing.strategy import (
     RoutingCandidate,

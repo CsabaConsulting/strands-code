@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
-from strands_code_cli.loop.core import flush_memory
+from strands_code_cli.loop.metrics import flush_memory
 from strands_code_cli.memory.memory_file import (
     AGENT_MEMORY,
     MEMORY_FRONTMATTER_DEFAULTS,

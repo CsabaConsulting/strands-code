@@ -219,7 +219,7 @@ class TestKillAfterCancel:
         import uuid
         from pathlib import Path
 
-        from strands_code_cli.loop.core import explicit_save
+        from strands_code_cli.loop.metrics import explicit_save
         from tests.session.test_kill_resume import _make_session_agent, _transcript_text
 
         session_id = str(uuid.uuid4())

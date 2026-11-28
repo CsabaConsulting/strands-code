@@ -367,11 +367,15 @@ def run_review_probe(workspace: Path) -> dict[str, Any]:
             with (
                 patch("strands_code_cli.loop.core.PromptSession", _FakePromptSession),
                 patch(
-                    "strands_code_cli.loop.core._route_pre_turn",
+                    "strands_code_cli.loop.routing_hook._route_pre_turn",
                     lambda _a, *, current_model, **_kw: current_model,
                 ),
                 patch(
                     "strands_code_cli.loop.core.print_plain",
+                    lambda _c, text, **_kw: printed.append(str(text)),
+                ),
+                patch(
+                    "strands_code_cli.loop.metrics.print_plain",
                     lambda _c, text, **_kw: printed.append(str(text)),
                 ),
             ):

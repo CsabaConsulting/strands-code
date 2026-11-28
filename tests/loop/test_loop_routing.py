@@ -20,6 +20,7 @@ import pytest
 from strands.models.model import Model
 
 import strands_code_cli.loop.core as loop_mod
+import strands_code_cli.loop.routing_hook as loop_routing_mod
 import strands_code_cli.routing.core as routing_mod
 import strands_code_cli.routing.strategy as routing_strategy_mod
 import strands_code_cli.routing.transports as routing_transports_mod
@@ -376,7 +377,7 @@ class TestPreTurnHook:
     def test_quiet_keeps_failure_note_on_decide_error(
         self, tmp_path, monkeypatch, capsys
     ):
-        from strands_code_cli.loop.core import _route_pre_turn
+        from strands_code_cli.loop.routing_hook import _route_pre_turn
 
         strategy = _strategy()
         strategy.quiet = True
@@ -631,9 +632,9 @@ class TestChainSkipNotes:
     @pytest.fixture(autouse=True)
     def _fresh_notes(self, monkeypatch):
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-        loop_mod._emitted_chain_skip_notes.clear()
+        loop_routing_mod._emitted_chain_skip_notes.clear()
         yield
-        loop_mod._emitted_chain_skip_notes.clear()
+        loop_routing_mod._emitted_chain_skip_notes.clear()
 
     def _drive_two_asks(self, tmp_path, monkeypatch, strategy):
         monkeypatch.setattr(
@@ -994,7 +995,7 @@ def _event(**overrides):
 
 def _hook(tmp_path, monkeypatch, strategy, engine_result, events):
     """Drive the pre-turn hook directly with a canned engine result."""
-    from strands_code_cli.loop.core import _route_pre_turn
+    from strands_code_cli.loop.routing_hook import _route_pre_turn
 
     monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: strategy)
     monkeypatch.setattr(
@@ -1019,7 +1020,7 @@ def _hook(tmp_path, monkeypatch, strategy, engine_result, events):
 
 def _hook_with_routing(tmp_path, monkeypatch, strategy, engine_result, events, routing):
     """Drive the pre-turn hook directly with a caller-owned toggle."""
-    from strands_code_cli.loop.core import _route_pre_turn
+    from strands_code_cli.loop.routing_hook import _route_pre_turn
 
     monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: strategy)
     monkeypatch.setattr(
@@ -1191,7 +1192,7 @@ class TestCostRouting:
         monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: None)
         events: list = []
         agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
-        from strands_code_cli.loop.core import _route_pre_turn
+        from strands_code_cli.loop.routing_hook import _route_pre_turn
 
         served = _route_pre_turn(
             agent,
@@ -1656,7 +1657,7 @@ class TestOptInEngineLoopAndBtw:
         self, tmp_path, monkeypatch, capsys
     ):
         import strands_code_cli.routing.transports as transports
-        from strands_code_cli.loop.core import RichHistory
+        from strands_code_cli.loop.history import RichHistory
         from strands_code_cli.model.history import canonical_prefix_hash
 
         monkeypatch.setenv("JEV_API_KEY", "jev-secret")
@@ -1732,7 +1733,7 @@ class TestOptInEngineLoopAndBtw:
         )
         index = SessionIndex(tmp_path / "index")
         sid = index.mint()
-        served_main = loop_mod._route_pre_turn(
+        served_main = loop_routing_mod._route_pre_turn(
             agent,
             current_model=NOVA_MICRO,
             ask_text="hello",
@@ -1762,7 +1763,7 @@ class TestOptInEngineLoopAndBtw:
         self, tmp_path, monkeypatch, capsys
     ):
         monkeypatch.delenv("JEV_API_KEY", raising=False)
-        loop_mod._emitted_chain_skip_notes.clear()
+        loop_routing_mod._emitted_chain_skip_notes.clear()
         strategy = RoutingStrategy(
             candidates=[
                 RoutingCandidate(id=HAIKU, tier="small", levels=["low", "high"]),
@@ -1794,7 +1795,7 @@ class TestOptInEngineLoopAndBtw:
         )
         out = capsys.readouterr().out
         assert out.count("decisions_api engine skipped: JEV_API_KEY not set") == 1
-        loop_mod._emitted_chain_skip_notes.clear()
+        loop_routing_mod._emitted_chain_skip_notes.clear()
 
     def test_llm_engine_routes_and_holds_uncertain_preserving_history(
         self, tmp_path, monkeypatch, capsys
@@ -1829,7 +1830,7 @@ class TestOptInEngineLoopAndBtw:
         agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
         index = SessionIndex(tmp_path / "index")
         events: list = []
-        served = loop_mod._route_pre_turn(
+        served = loop_routing_mod._route_pre_turn(
             agent,
             current_model=NOVA_MICRO,
             ask_text="hello",
@@ -1907,14 +1908,14 @@ class TestOptInEngineLoopAndBtw:
             ),
         )
         monkeypatch.setattr(
-            loop_mod,
+            loop_routing_mod,
             "apply_model_action",
             lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")),
         )
         agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
         index = SessionIndex(tmp_path / "index")
         events: list = []
-        served = loop_mod._route_pre_turn(
+        served = loop_routing_mod._route_pre_turn(
             agent,
             current_model=NOVA_MICRO,
             ask_text="hello",
@@ -1959,7 +1960,7 @@ class TestOptInEngineLoopAndBtw:
             effort_confidence=0.9,
             tie_break=False,
         )
-        res_bad = loop_mod._apply_routed_pick(
+        res_bad = loop_routing_mod._apply_routed_pick(
             agent,
             strategy=strategy,
             pick=bad_effort,
@@ -1978,7 +1979,9 @@ class TestOptInEngineLoopAndBtw:
         assert events[-1]["held"] is True
 
         monkeypatch.setattr(
-            loop_mod, "apply_model_action", lambda *a, **k: (None, "could not switch")
+            loop_routing_mod,
+            "apply_model_action",
+            lambda *a, **k: (None, "could not switch"),
         )
         valid_pick = RoutingPick(
             model=HAIKU,
@@ -1987,7 +1990,7 @@ class TestOptInEngineLoopAndBtw:
             effort_confidence=0.9,
             tie_break=False,
         )
-        res_none = loop_mod._apply_routed_pick(
+        res_none = loop_routing_mod._apply_routed_pick(
             agent,
             strategy=strategy,
             pick=valid_pick,

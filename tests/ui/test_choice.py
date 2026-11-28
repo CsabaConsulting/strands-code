@@ -17,7 +17,7 @@ from strands.interventions.actions import Deny as HitlDeny
 from strands.interventions.actions import Proceed
 
 import strands_code_cli.ui.choice as choice_module
-from strands_code_cli.dispatch.core import show_picker
+from strands_code_cli.dispatch.session_cmd import show_picker
 from strands_code_cli.policy.core import PolicyConfig
 from strands_code_cli.policy.policy_gate import PolicyGateHandler
 
@@ -116,7 +116,7 @@ class TestSessionPickerDialog:
         return calls
 
     def test_picker_delete_confirmed(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import (
+        from strands_code_cli.dispatch.session_cmd import (
             _SESSION_DELETE,
             _SESSION_DELETE_CONFIRM,
         )
@@ -137,7 +137,7 @@ class TestSessionPickerDialog:
         assert second in {e["id"] for e in index.list_recent(limit=None)}
 
     def test_picker_delete_cancel_at_target(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import _SESSION_DELETE
+        from strands_code_cli.dispatch.session_cmd import _SESSION_DELETE
 
         index, session_dir, first, _second = self._real_index(tmp_path)
         self._script(monkeypatch, [_SESSION_DELETE, None, None])
@@ -146,7 +146,7 @@ class TestSessionPickerDialog:
         assert (session_dir / "session" / first).exists()
 
     def test_picker_delete_cancel_at_confirm(self, tmp_path, monkeypatch):
-        from strands_code_cli.dispatch.core import _SESSION_DELETE
+        from strands_code_cli.dispatch.session_cmd import _SESSION_DELETE
 
         index, session_dir, first, _second = self._real_index(tmp_path)
         self._script(monkeypatch, [_SESSION_DELETE, first, None, None])

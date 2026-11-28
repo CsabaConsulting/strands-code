@@ -137,7 +137,7 @@ class TestMerge:
 
         import strands_code_cli.model.model_capabilities as caps
         from strands_code_cli.cost.cost_context import context_report
-        from strands_code_cli.dispatch.core import _context_message
+        from strands_code_cli.dispatch.session_cmd import _context_message
 
         monkeypatch.setattr(caps, "active_overrides", lambda: [CapabilityOverride()])
         report = context_report(

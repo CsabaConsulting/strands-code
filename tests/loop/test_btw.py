@@ -1501,7 +1501,7 @@ class TestBtwLiveModelBillingAndReplIsolation:
             assert "_api_mode" not in kw
 
     def test_routed_btw_bills_under_side_model_rates(self, monkeypatch):
-        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.metrics as loop_mod
         from strands_code_cli.cost.cost_context import cost_for, cost_report
 
         opus_id = "us.anthropic.claude-opus-4-6-v1"

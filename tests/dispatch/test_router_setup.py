@@ -16,7 +16,8 @@ import yaml
 import strands_code_cli.routing.core as routing_mod
 import strands_code_cli.routing.strategy as routing_strategy_mod
 import strands_code_cli.routing.validate as routing_validate_mod
-from strands_code_cli.dispatch.core import _SETUP_DONE, dispatch
+from strands_code_cli.dispatch.core import dispatch
+from strands_code_cli.dispatch.route_setup import _SETUP_DONE
 from strands_code_cli.routing.strategy import (
     NATIVE_JEV_ALIAS,
     NATIVE_JEV_PIN,
@@ -561,7 +562,7 @@ class TestSetupCatalogSanitization:
         ],
     )
     def test_catalog_and_decision_entries_reject_ansi_or_control_ids(self, poisoned_id):
-        from strands_code_cli.dispatch.core import (
+        from strands_code_cli.dispatch.route_setup import (
             _setup_catalog_entries,
             _setup_decision_entries,
         )
@@ -608,7 +609,7 @@ class TestSetupCatalogSanitization:
 
         from rich.console import Console
 
-        import strands_code_cli.dispatch.core as dispatch_mod
+        import strands_code_cli.dispatch.route_setup as dispatch_mod
 
         buf = io.StringIO()
         monkeypatch.setattr(
@@ -634,7 +635,7 @@ class TestSetupCatalogSanitization:
         assert "decide/a ($1/1M)" in out
 
     def test_clean_catalog_model_id_rejects_spaces_commas_controls_and_bidi(self):
-        from strands_code_cli.dispatch.core import _clean_catalog_model_id
+        from strands_code_cli.dispatch.route_setup import _clean_catalog_model_id
 
         for bad in (
             "openai/gpt-5 evil",
@@ -653,7 +654,7 @@ class TestSetupCatalogSanitization:
     def test_setup_manual_model_prompts_reject_unsafe_chars_with_reprompt(
         self, monkeypatch
     ):
-        import strands_code_cli.dispatch.core as dispatch_mod
+        import strands_code_cli.dispatch.route_setup as dispatch_mod
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         for bad in ("nimble bad", "id\x1b[31m", "id\x9b31m", "id\u202e"):
@@ -678,7 +679,7 @@ class TestSetupCatalogSanitization:
     def test_setup_prompt_interrupt_empty_and_meta_owner_resolution(
         self, monkeypatch, tmp_path
     ):
-        import strands_code_cli.dispatch.core as dispatch_mod
+        import strands_code_cli.dispatch.route_setup as dispatch_mod
         from strands_code_cli.model.provider_config import ProviderConfig
         from strands_code_cli.session.session_index import SessionIndex
 
@@ -707,7 +708,7 @@ class TestSetupCatalogSanitization:
             "build_meta_model",
             lambda target, **kw: seen.update({"target": target, **kw}) or object(),
         )
-        action, payload = dispatch_mod.dispatch(
+        action, payload = dispatch(
             "/model meta/muse-spark-1.3",
             session_id="s1",
             index=SessionIndex(tmp_path / "idx"),
