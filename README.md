@@ -43,18 +43,25 @@ Sessions live in `./.agent/sessions` relative to your working directory —
 `cd` into the repo you want to work on, then launch. Resume with
 `strands-code --session-id <uuid>` or the picker at launch.
 
-First run without AWS credentials stops with a Bedrock setup pointer
-(exit 2); the provider choice persists to a config file afterwards.
+First run resolves credentials for the selected or auto-picked provider
+(`GOOGLE_API_KEY`/`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`MODEL_API_KEY`/`META_API_KEY`, `OPENROUTER_API_KEY`, or Amazon Bedrock),
+stopping before touching session directories if missing (exit 2); provider
+model choices persist to `~/.config/strands-code/config.yaml` via `/model`.
 
-REPL basics: type an ask, keep asking — one conversation. `/resume`,
+REPL basics: type an ask, keep asking — one conversation. `/help`, `/resume`,
 `/rename`, `/forget`, `/model`, `/cost [refresh|table]`, `/compact`,
 `/clear`, `/context`, `/mode`, `/approve`, `/diff`, `/search`,
 `/policy`, `/skills`, `/init`, `/memory`, `/btw`, `/route`,
-`/codeact`, `/exit` work;
+`/codeact`, `/file`, `/review`, `/exit` work (plus `@file` inline
+fuzzy attachments);
 unknown `/slash` shows a usage hint. Ask a side question mid-task with
 `/btw` — the main task keeps running. Ctrl-C cancels a running task
 (asks which when main + side both run), Ctrl-D exits with state saved.
-See `docs/QUICKSTART.md` for the live-pricing sources behind `/cost`.
+See `docs/QUICKSTART.md` for provider extras (`gemini`, `openai`,
+`anthropic`, `meta`, `ollama`, `litellm`, `agentcore`), Strands Box
+(`strands-code box init|doctor|run`), remote skill marketplaces, and
+live-pricing sources behind `/cost`.
 
 ## Library use
 
@@ -88,23 +95,26 @@ agent = CodeAgent(
 
 ## CLI status
 
-Working today (Phase 12 complete — roadmap v1 fully gated): resumable multi-ask REPL, resume
-picker with session deletion, `--session-id`, `/resume` `/rename`
-`/forget` `/exit`, `/model` switching with history conversion, `/cost`
-`/context` display, `/compact` `/clear`, Plan/Act modes (`/mode`,
-`/approve`), anytime steering, gated `/diff` review, `/search`,
-`/policy` with standing rules, local skills (`/skills`), repo memory
-(`/init`, `/memory`), session auto-titles, Bedrock-or-stop first-run
-gate, kill-safe persistence, the `/btw` side channel (parallel
-side questions under the same deny-first gate), decision-model
-routing (`/route`: per-ask model + effort selection via OpenRouter,
-Ollama, and native TypeSafe engines, with calibration), native
-TypeSafe decision engine, provider-reported spend (marked `/cost`
-actuals plus estimated split), the opt-in CodeAct action
-interface (`--codeact`, `/codeact`), and modular 10-package architecture
-with gating under xenon, radon, and import-linter. Coming next: `/review`, fuzzy file picker.
+Working today (**`v2.0` complete** — Phases 1–23 shipped and gated): resumable
+multi-ask REPL with prefix `/resume` / `--session-id`, resume picker with
+session deletion, `/forget` `/rename` `/exit`, `/help`, 8-provider `/model`
+switching with history conversion (`gemini`, `openai`, `anthropic`, `meta`,
+`bedrock`, `bedrock-mantle`, `litellm`, `ollama`), cache-aware `/cost`
+and `/context` display, `/compact` `/clear`, Plan/Act modes (`/mode`,
+`/approve`), anytime steering, gated `/diff` and read-only `/review` diffs,
+`/search`, `@file` / `/file` gitignore-confined attachments, `/policy` with
+standing rules, local skills + remote HTTPS marketplaces (`/skills` +
+`skills-lock.json`), repo memory (`/init`, `/memory`), multi-provider zero-AWS
+first-run gate, kill-safe `0o600` persistence, `/btw` parallel side channel,
+`DecisionModel` routing (`/route`: `native`, `openrouter`, `local`,
+`decisions_api`, `llm` + calibration), crash-isolated Monty Rust Python VM
+(`pydantic-monty` for `python_repl` and opt-in `--codeact` / `/codeact`),
+Strands Box Linux containment (`strands-code box init|doctor|run` +
+Dogwood `policy.dw`), `strands-agents-evals` regression & red-team suite
+(`scripts/evals/`), and a strict 7-layer DAG enforced by 5 `import-linter`
+contracts, `ruff`, and `xenon --max-absolute B` (`CC <= 10`).
 
-For a detailed analysis of how the v1 milestone was built by Muse Code using Muse Spark 1.3 under GSD Spec-Driven Development ($25.39 API spend across 2.27B tokens), see the [Initial Build Retrospective](docs/initial_build/RETROSPECTIVE.md).
+For a detailed analysis of how the `v1.0` milestone was built by Muse Code using Muse Spark 1.3 under GSD Spec-Driven Development ($25.39 API spend across 2.27B tokens), see the [Initial Build Retrospective](docs/initial_build/RETROSPECTIVE.md).
 
 ## Upstream sync
 

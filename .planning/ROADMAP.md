@@ -3,7 +3,7 @@
 ## Milestones
 
 - ✅ **v1.0 Conversational Coding CLI** — Phases 1–12 (shipped 2026-10-16) — [Archive](milestones/v1.0-ROADMAP.md)
-- 🚧 **v2.0 Ecosystem Alignment, Marketplaces, Sandbox & Evals** — Phases 13–23 (in progress)
+- ✅ **v2.0 Ecosystem Alignment, Marketplaces, Sandbox & Evals** — Phases 13–23 (completed 2026-11-28)
 
 ---
 
@@ -20,12 +20,12 @@
 - [x] **Phase 17: Decision Routing Convergence (`DecisionModel`)** — Migrate `routing/` engine transports onto `strands.decisions.DecisionModel` while preserving `apply_model_action`, `0.62`/`0.04` gate, two-call effort flow & `/cost` actuals
 - [x] **Phase 18: Skills Marketplaces & Lockfile Installer** — `/skills marketplace|browse|install|update|sync|remove`, `./.agent/skills-marketplaces/` + `./.agent/skills-lock.json`, dynamic `<ns>:` completion & deny-first supply-chain guards (completed 2026-11-24)
 - [x] **Phase 19: Strands Box Linux Sandbox Floor & Dogwood Policy** — `box.toml` + `policy.dw` generator, 8-provider + `--allow-github-skills` egress profiles, temporal Dogwood rule + scoped `D-05` revisit, `STRANDS_BOX=1` `codeact_shell` alignment & Ubuntu 24.04 AppArmor docs (completed 2026-11-25)
-- [ ] **Phase 19.1: Policy Gate, Persistence & Concurrency Hardening** *(INSERTED)* — Direct `PolicyGateHandler(InterventionHandler)` (`id(agent)` + per-agent `read_only_agents`), `policy/core.py` P0 bypass fixes (`is_fetch_get`, TOML escaping, `read` deny/scope, `trust_delegated`, `BatchState`, `effective_roots`, protected `.agent/`+`.git/`+`.env*`, live harness `KNOWN_TOOLS`), shared atomic `mkstemp`/`0o600`/symlink persistence helper, shared `ui/console.py`, and `CurateQueue`/`/btw`/`subagent` fixes
+- [x] **Phase 19.1: Policy Gate, Persistence & Concurrency Hardening** *(INSERTED)* — Direct `PolicyGateHandler(InterventionHandler)` (`id(agent)` + per-agent `read_only_agents`), `policy/core.py` P0 bypass fixes (`is_fetch_get`, TOML escaping, `read` deny/scope, `trust_delegated`, `BatchState`, `effective_roots`, protected `.agent/`+`.git/`+`.env*`, live harness `KNOWN_TOOLS`), shared atomic `mkstemp`/`0o600`/symlink persistence helper, shared `ui/console.py`, and `CurateQueue`/`/btw`/`subagent` fixes (completed 2026-11-25)
 - [x] **Phase 19.2: CLI, Routing/Cost, Provider & Packaging Parity** *(INSERTED)* — Session-sticky toggles + `config.yaml` consolidation (retiring `diff.yaml`, `memory.yaml`, `/diff approve-each`, redundant aliases), `/resume`/`--session-id` prefix parity, retiring `engine.primary` + 5-engine `/route setup` + `/cost` lanes + `_route_pre_turn` fix, `bedrock-mantle/`/`base_url`/discovery + OpenAI/`bedrock-mantle` per-model effort parity (`#6522`/`#6525` forward-compat + retirement bridge), `requires-python >=3.11`, `httpx`/`ollama`/`_SDK_EXTRA_HINTS`, hermetic `conftest.py` & CI extras (completed 2026-11-27)
 - [x] **Phase 20: Monty Python VM for `python_repl` & CodeAct** — Crash-isolated Rust Python VM (`pydantic-monty`) replacing in-process `smolagents` in `strands_code_cli`, explicit host callbacks (`read`/`write`/`edit`/`shell`), memory/timeout caps, worker teardown, `box.toml` compatibility & optional Strands Box Monty alignment (completed 2026-11-27)
-- [ ] **Phase 21: CLI Ergonomics (`/help`, `@file` / `/file`, `/review`)** — Isolated UX modules respecting `xenon C <= 20`, `"document"` history conversion & Python-collected read-only `/review`
-- [ ] **Phase 22: Strands Evals & Red-Team Suite** — `strands-agents-evals >=1.10` in `scripts/evals/` + `tests/evals/`, offline CI trajectory/canary invariants + `@pytest.mark.integration` `ActorSimulator` & Crescendo/GOAT/PAIR red-teaming
-- [ ] **Phase 23: v2.0 Structural Review + Hygiene** — 7-layer DAG untangling & 5 `import-linter` contracts, breakup of 6 oversized modules & 4 `CC 20` functions, dead `v1.0` shim sweep & repo-wide doc/codebase-map resync
+- [x] **Phase 21: CLI Ergonomics (`/help`, `@file` / `/file`, `/review`)** — Isolated UX modules respecting `xenon C <= 20`, `"document"` history conversion & Python-collected read-only `/review` (completed 2026-11-28)
+- [x] **Phase 22: Strands Evals & Red-Team Suite** — `strands-agents-evals >=1.10` in `scripts/evals/` + `tests/evals/`, offline CI trajectory/canary invariants + `@pytest.mark.integration` `ActorSimulator` & Crescendo/GOAT/PAIR red-teaming (completed 2026-11-28)
+- [x] **Phase 23: v2.0 Structural Review + Hygiene** — 7-layer DAG untangling & 5 `import-linter` contracts, breakup of 6 oversized modules & repo-wide `xenon --max-absolute B` (`CC <= 10`), dead `v1.0` shim sweep, DRY consolidation onto `platform_io`, and repo-wide doc/codebase-map resync (completed 2026-11-28)
 
 ---
 
@@ -339,12 +339,12 @@ Plans:
 **Plans**: 6 plans
 
 Plans:
-- [ ] `23-01-PLAN.md` (Wave 1): Strict 7-layer DAG (9 cycle moves), Layer-7 DRY leaves (`platform_io.has_unsafe_chars`, `ui/`, `cost/`, `session/`), unified `model/` leaves, lazy `__init__.py`, and 5 `import-linter` contracts
-- [ ] `23-02-PLAN.md` (Wave 2): Hard-split `model/model_switch.py` & `memory/marketplace.py`, retire `_LEGACY_TRACE_LABELS` & `agent.model.generate`, and refactor Layers 6–7 to `CC <= 10`
-- [ ] `23-03-PLAN.md` (Wave 3): Hard-split `routing/core.py` & `sandbox/box.py`, retire dead transport aliases, and refactor Layers 4–5 to `CC <= 10`
-- [ ] `23-04-PLAN.md` (Wave 4): Hard-split `dispatch/core.py` & `loop/core.py`, delegate auto-compaction to harness `ContextManager`, retire `Bedrock_SETUP_POINTER`, and finish `CC <= 10` across `strands_code_cli/`
-- [ ] `23-05-PLAN.md` (Wave 5): Refactor all `141` `CC > 10` functions in `scripts/` & `tests/`, migrate `eval_models.py`, and tighten `.github/workflows/gates.yml` to `xenon --max-absolute B`
-- [ ] `23-06-PLAN.md` (Wave 6): Resync `README.md`, `AGENTS.md`, `GEMINI.md`, `.planning/INVARIANTS.md`, all 7 `.planning/codebase/*` docs, `PROJECT.md`, and `ROADMAP.md` + final gate sweep
+- [x] `23-01-PLAN.md` (Wave 1): Strict 7-layer DAG (9 cycle moves), Layer-7 DRY leaves (`platform_io.has_unsafe_chars`, `ui/`, `cost/`, `session/`), unified `model/` leaves, lazy `__init__.py`, and 5 `import-linter` contracts (`9d42559`)
+- [x] `23-02-PLAN.md` (Wave 2): Hard-split `model/model_switch.py` & `memory/marketplace.py`, retire `_LEGACY_TRACE_LABELS` & `agent.model.generate`, and refactor Layers 6–7 to `CC <= 10` (`e2338c4`)
+- [x] `23-03-PLAN.md` (Wave 3): Hard-split `routing/core.py` & `sandbox/box.py`, retire dead transport aliases, and refactor Layers 4–5 to `CC <= 10` (`9c12993`)
+- [x] `23-04-PLAN.md` (Wave 4): Hard-split `dispatch/core.py` & `loop/core.py`, delegate auto-compaction to harness `ContextManager`, retire `Bedrock_SETUP_POINTER`, and finish `CC <= 10` across `strands_code_cli/` (`925574f`)
+- [x] `23-05-PLAN.md` (Wave 5): Refactor all `141` `CC > 10` functions in `scripts/` & `tests/`, migrate `eval_models.py`, and tighten `.github/workflows/gates.yml` to `xenon --max-absolute B` (`fcf62da`)
+- [x] `23-06-PLAN.md` (Wave 6): Resync `README.md`, `AGENTS.md`, `GEMINI.md`, `.planning/INVARIANTS.md`, all 7 `.planning/codebase/*` docs, `PROJECT.md`, and `ROADMAP.md` + final gate sweep
 
 ---
 
@@ -365,4 +365,4 @@ Plans:
 | 20. Monty Python VM for `python_repl` & CodeAct | `v2.0` | 3/3 | Complete | 2026-11-27 |
 | 21. CLI Ergonomics (`/help`, `@file` / `/file`, `/review`) | `v2.0` | 3/3 | Complete | 2026-11-28 |
 | 22. Strands Evals & Red-Team Suite | `v2.0` | 3/3 | Complete | 2026-11-28 |
-| 23. v2.0 Structural Review + Hygiene | `v2.0` | 0/6 | Planned | - |
+| 23. v2.0 Structural Review + Hygiene | `v2.0` | 6/6 | Complete | 2026-11-28 |

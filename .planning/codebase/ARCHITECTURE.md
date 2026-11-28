@@ -1,213 +1,60 @@
 ---
-last_mapped_commit: 4a23ae24e72098045e1d04b5328d95967221c4a0
-last_mapped_at: 2026-09-22
+last_mapped_commit: 23-06
+last_mapped_at: 2026-11-28
 ---
-<!-- refreshed: 2026-09-22 -->
-
 # Architecture
 
-**Analysis Date:** 2026-09-22
+**Analysis Date:** 2026-11-28
 
 ## System Overview
 
+The repository contains two cleanly separated Python packages:
+
+1. **`strands_code_agent/` (preserved upstream library, `D-24`):** Code-generation-first `CodeAgent(Agent)` + `Toolkit` + swappable `PythonInterpreter` backends (`SandboxedPythonInterpreter`, `ExecPythonInterpreter`, `AgentCorePythonInterpreter`). Kept unmodified against `upstream/main` (`ee42ea2`).
+2. **`strands_code_cli/` (conversational CLI on `strands-harness`):** Strict 7-layer DAG architecture enforced in CI by 5 `import-linter` contracts (`[tool.importlinter]` in `pyproject.toml`), layering deny-first `PolicyGateHandler(InterventionHandler)` gating, `MontyPythonInterpreter` (`pydantic-monty`), 8-provider `/model`, `DecisionModel` `/route`, remote skill marketplaces, `/btw` parallel side channel, `/help`, `@file`/`/file`, `/review`, and Strands Box containment over `create_harness()`.
+
 ```text
-┌─────────────────────────────────────────────────────────────┐
-│                      Agent / Composition                     │
-├──────────────────┬──────────────────┬───────────────────────┤
-│   CodeAgent      │     Toolkit      │  CallbackHandler      │
-│  `strands_code_agent/code_agent.py` │  `strands_code_agent/toolkits.py` │ `strands_code_agent/callback_handler.py` │
-└────────┬─────────┴────────┬─────────┴──────────┬────────────┘
-         │                  │                     │
-         ▼                  ▼                     ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Execution / Knowledge                     │
-│         `strands_code_agent/python_environments/` + `strands_code_agent/knowledge/`  │
-└─────────────────────────────────────────────────────────────┘
-         │
-         ▼
-┌─────────────────────────────────────────────────────────────┐
-│  Store / Output / External                                   │
-│  `strands.Agent` (upstream SDK) · Bedrock AgentCore API · OKF markdown bundles on disk · `/tmp` files │
-└─────────────────────────────────────────────────────────────┘
+Layer 1 (Root):    entry/          (main.py composition root, first_run.py preflight)
+                     │
+Layer 2 (Runtime): loop/           (core, pump [never imports core], btw, subagent, history, metrics, routing_hook, memory_review, steering)
+                     │
+Layer 3 (UI Cmds): dispatch/       (core, help, review, attachments, route_setup, model_picker, skills_cmd, memory_cmd, session_cmd)
+                     │
+Layer 4 (Containment Host): sandbox/ (box, providers, render, doctor, cli; + downward monty.py alias)
+                     │
+Layer 5 (Decision): routing/       (core, strategy, questions, validate, transports)
+                     │
+Layer 6 (Features): model/ | policy/ | memory/   (peers; never import loop/)
+                     │
+Layer 7 (Leaves):  cost/  | session/ | ui/       (independent leaves; console, output, choice, completer, stdin_guard)
+                     │
+Base Leaf:         platform_io.py  (stdlib-only atomic I/O, symlink refusal, has_unsafe_chars, disable_cwd_dotenv)
 ```
 
-## Component Responsibilities
+## Five `import-linter` Contracts (`pyproject.toml`)
 
-| Component | Responsibility | File |
-|-----------|----------------|------|
-| CodeAgent | `strands.Agent` subclass; merges toolkits into authorized imports, preamble, system prompt, and `additional_functions`; registers `python_repl` tool | `strands_code_agent/code_agent.py` |
-| Toolkit | Dataclass bundling `libraries`, `initialization_code`, `usage_instructions`, `domain_specific_code` for the REPL | `strands_code_agent/toolkits.py` |
-| PythonInterpreter (ABC) | `clear_state` / `execute_code` contract plus `get_tool()` that exposes the `python_repl` tool with STDOUT/STDERR observation formatting | `strands_code_agent/python_environments/base.py` |
-| ExecPythonInterpreter | Unrestricted in-process `exec()` interpreter with dict state | `strands_code_agent/python_environments/local_exec.py` |
-| SandboxedPythonInterpreter | Default interpreter; allowlisted imports + timeout via smolagents `LocalPythonExecutor` | `strands_code_agent/python_environments/local_sandboxed.py` |
-| AgentCorePythonInterpreter | Remote Bedrock AgentCore code-interpreter sessions (lazy boto3 session, user-code serialization) | `strands_code_agent/python_environments/agentcore.py` |
-| Prompt builders | `get_documentation` (signature + docstring rendering) and `get_import_string` / `extract_imports` (AST-based) feed the system prompt and import allowlist | `strands_code_agent/document_code.py`, `strands_code_agent/imports.py` |
-| CodeAgentCallbackHandler | Rich terminal rendering of messages, code tool uses, and tool results | `strands_code_agent/callback_handler.py` |
-| OKFBundle | Lazy-loaded, read-optimized navigator over a directory of markdown concepts (`find`/`read`/`children`/`toc`, `expand`, `context`, backlinks) | `strands_code_agent/knowledge/bundle.py` |
-| Concept | Atomic knowledge unit dataclass (one `.md` file: id, type, title, body, links) | `strands_code_agent/knowledge/concept.py` |
-| SearchIndex / KeywordSearchIndex | ABC plus default AND-with-OR-fallback keyword backend; seam for embedding backends | `strands_code_agent/knowledge/search.py` |
-| pdf_to_okf_bundle | PDF TOC-bookmark → OKF bundle converter (pymupdf, lazy import) | `strands_code_agent/knowledge/pdf_to_okf_bundle.py` |
-| Solution user-agent hook | Monkeypatches `botocore.session.Session.__init__` to append `AWSSOLUTION/SO0353` tag; imported for side effect on package init | `strands_code_agent/solution_user_agent.py` |
-| Helpers | `image_to_base64`, `get_response_metrics` (Bedrock token/cost summary) | `strands_code_agent/utils.py` |
+1. **Strict 7-layer DAG hierarchy** — Dependencies strictly flow downward across `entry -> loop -> dispatch -> sandbox -> routing -> model | policy | memory -> cost | session | ui -> platform_io`.
+2. **Entry package is composition-root-only** — No module in `strands_code_cli` imports `strands_code_cli.entry` (only `strands_code_cli -> strands_code_cli.entry.main`).
+3. **Pure leaves are independent of each other** — `cost`, `session`, and `ui` never import one another.
+4. **Feature packages never import loop** — `dispatch`, `sandbox`, `routing`, `model`, `policy`, and `memory` never import `loop`.
+5. **loop.pump never imports loop.core** — Turn pumping (`pump.py`, `/btw` reaping, cancel chooser) stays cleanly decoupled from `run_loop`.
 
-## Pattern Overview
+## Component Responsibilities (`strands_code_cli/`)
 
-**Overall:** Code-generation-first agent library over the Strands SDK (thin-subclass + tool-injection + prompt-assembly pattern).
-
-**Key Characteristics:**
-
-- `CodeAgent` does not orchestrate tool chains; it gives the model one primary action interface (`python_repl`) and injects domain capability as importable Python symbols.
-- Toolkits are declarative capability bundles: allowlist entries, startup preamble, prompt guidance, and documented callables are merged at construction time (`strands_code_agent/code_agent.py:87-137`).
-- Execution backends are swappable behind the `PythonInterpreter` ABC via the `python_interpreter_class` constructor argument; the knowledge subsystem is an independent, dependency-light library consumable either directly or inside a toolkit.
-
-## Layers
-
-**Agent / composition:**
-
-- Purpose: Owns the public API (`CodeAgent`, `Toolkit`) and builds the agent: system prompt assembly, import authorization, REPL tool registration.
-- Location: `strands_code_agent/code_agent.py`, `strands_code_agent/toolkits.py`, `strands_code_agent/__init__.py`
-- Contains: Prompt templates (`CODE_AGENT_INSTRUCTIONS`, `CODE_PREAMBLE_TEMPLATE`, `TEMP_DIR_TEMPLATE`, `DOMAIN_SPECIFIC_DOC_TEMPLATE`), toolkit merge logic, `tools=[python_repl]` wiring.
-- Depends on: Execution layer (interpreters), prompt-builder helpers, upstream `strands.Agent`.
-- Used by: Consumer scripts such as `examples/pdf_to_okf_bundle/agent_with_knowledge.py`; downstream CLI (planned, not yet implemented).
-
-**Execution:**
-
-- Purpose: Runs model-generated Python and returns STDOUT/STDERR observations; controls isolation (unrestricted vs allowlisted vs remote).
-- Location: `strands_code_agent/python_environments/`
-- Contains: `PythonInterpreter` ABC plus three implementations (`local_exec.py`, `local_sandboxed.py`, `agentcore.py`).
-- Depends on: `smolagents` (sandboxed), `boto3` (AgentCore, optional extra), `strands.tool` decorator for tool exposure.
-- Used by: `CodeAgent` only (constructed in `code_agent.py:131-138`).
-
-**Knowledge:**
-
-- Purpose: File-based knowledge navigation (OKF bundles) usable standalone or injected into the REPL as domain symbols.
-- Location: `strands_code_agent/knowledge/`
-- Contains: `Concept` dataclass, `OKFBundle` navigator, `SearchIndex` ABC + keyword backend, PDF converter.
-- Depends on: `pyyaml` (frontmatter parse); `pymupdf` lazily inside `pdf_to_okf_bundle` only.
-- Used by: Consumer code directly, or via `Toolkit(domain_specific_code=[OKFBundle], initialization_code=...)` as shown in `examples/pdf_to_okf_bundle/agent_with_knowledge.py`.
-
-**Presentation / observability:**
-
-- Purpose: Human-facing terminal output and cost telemetry; no control-flow role.
-- Location: `strands_code_agent/callback_handler.py`, `strands_code_agent/utils.py`
-- Contains: Rich-based message/code/result rendering; `get_response_metrics` token/cost helper; `image_to_base64`.
-- Depends on: `rich`.
-- Used by: `CodeAgent` default `callback_handler`; example scripts.
-
-## Data Flow
-
-### Primary Request Path
-
-1. Construct agent — toolkits merged into `authorized_imports`, `initialization_code`, `usage_instructions`, `domain_specific_code`; system prompt assembled from templates; `python_repl` tool registered (`strands_code_agent/code_agent.py:87-149`).
-2. Model turn — `strands.Agent` loop emits `python_repl(code)` tool uses; each call runs `PythonInterpreter.execute_code` and returns `STDOUT:...` / `STDERR:...` observation text (`strands_code_agent/python_environments/base.py:24-42`).
-3. Execution — default `SandboxedPythonInterpreter` runs code in `LocalPythonExecutor` with allowlisted imports and timeout; stdout salvaged from executor state on error (`strands_code_agent/python_environments/local_sandboxed.py:39-49`).
-4. Rendering — `CodeAgentCallbackHandler.__call__` prints messages with syntax-highlighted code blocks and formatted tool results (`strands_code_agent/callback_handler.py:46-80`).
-
-### Knowledge Navigation Flow
-
-1. Build or open bundle — `pdf_to_okf_bundle(pdf, dir)` writes one `.md` concept per PDF TOC section, or `OKFBundle(path)` opens an existing directory.
-2. Lazy load — first access scans `*.md` (skipping `index.md`/`log.md`), parses YAML frontmatter, extracts internal markdown links into `Concept.links`, builds the backlink index and search index (`strands_code_agent/knowledge/bundle.py:76-110`).
-3. Navigate — `find(query)` → `read(concept_id)` → `children(concept_id)` / `expand` / `context`, or `toc()` fallback; used either by direct calls or by the agent when the bundle object is injected via a toolkit.
-
-### Remote Execution Flow (AgentCore)
-
-1. Lazy session — first `execute_code` creates a boto3 `bedrock-agentcore` client and starts a code-interpreter session (`strands_code_agent/python_environments/agentcore.py:98-109`).
-2. Invoke — each call sends `invoke_code_interpreter(executeCode, {language, code})` and concatenates streamed `stdout`/`stderr` (`strands_code_agent/python_environments/agentcore.py:115-130`).
-3. Teardown — `clear_state()` / `close()` stops the remote session; `__del__` best-effort stops it (`strands_code_agent/python_environments/agentcore.py:132-151`).
-
-**State Management:**
-
-- REPL state persists across tool calls within one interpreter lifetime but `CodeAgent` documents reset between user messages; `clear_state()` re-runs the preamble (local) or drops the remote session (AgentCore).
-- `OKFBundle` caches concepts/backlinks/search index after first load per instance (`_ensure_loaded` guard); no cross-instance cache.
-- Per-agent `tmp_dir` created under `/tmp` when `tmp_dir=True` and advertised in the system prompt (`strands_code_agent/code_agent.py:118-120`).
-
-## Key Abstractions
-
-**CodeAgent (Agent subclass):**
-
-- Purpose: Single public entry point that turns declarative toolkits into a capable coding agent.
-- Examples: `strands_code_agent/code_agent.py`, `examples/pdf_to_okf_bundle/agent_with_knowledge.py`
-- Pattern: Constructor-assembled system prompt + tool injection; extra behavior via `tools=[...]` and Strands `**kwargs` (model, etc.).
-
-**Toolkit (dataclass):**
-
-- Purpose: The unit of domain capability: allowlist + preamble + prompt guidance + documented symbols.
-- Examples: `strands_code_agent/toolkits.py` (`VISUALIZATION_TOOLKIT`, `DATA_ANALYSIS_TOOLKIT`)
-- Pattern: Plain data merged by `CodeAgent.__init__`; `domain_specific_code` symbols are auto-imported (`get_import_string`) and auto-documented (`get_documentation`) into the prompt.
-
-**PythonInterpreter (ABC + `get_tool`):**
-
-- Purpose: Uniform execution seam: `execute_code(code) -> (stdout, stderr)` plus Strands `@tool`-wrapped `python_repl`.
-- Examples: `strands_code_agent/python_environments/base.py`, `local_exec.py`, `local_sandboxed.py`, `agentcore.py`
-- Pattern: Strategy — `CodeAgent(python_interpreter_class=...)` selects the backend; `python_interpreter_kwargs` forwarded.
-
-**OKFBundle + Concept + SearchIndex:**
-
-- Purpose: Filesystem-backed, read-optimized knowledge graph with a pluggable search backend.
-- Examples: `strands_code_agent/knowledge/bundle.py`, `concept.py`, `search.py`
-- Pattern: Lazy index build; `SearchIndex` ABC lets consumers substitute embedding search without touching navigation code.
-
-## Entry Points
-
-**Library import (`CodeAgent`, `Toolkit`, `AgentCorePythonInterpreter`):**
-
-- Location: `strands_code_agent/__init__.py`
-- Triggers: Any consumer `import` (also executes `solution_user_agent` side effect).
-- Responsibilities: Public surface; keep `__all__` in sync when adding top-level exports.
-
-**`CodeAgent(...)` constructor call:**
-
-- Location: `strands_code_agent/code_agent.py:77-149`
-- Triggers: Consumer code (e.g. `agent = CodeAgent(toolkits=[...])` then `agent("...")` via `strands.Agent.__call__`).
-- Responsibilities: Toolkit merge, prompt assembly, interpreter construction, tool registration.
-
-**Knowledge scripts (`OKFBundle`, `pdf_to_okf_bundle`):**
-
-- Location: `strands_code_agent/knowledge/__init__.py`, `examples/pdf_to_okf_bundle/agent_with_knowledge.py`
-- Triggers: Direct import/use; example run downloads a PDF, converts, and starts a bundle-backed agent.
-- Responsibilities: Offline knowledge preparation and runtime navigation.
-
-**No CLI / server entry point:**
-
-- There is no `__main__.py`, console-script, or service handler; the README describes the CLI as planned direction layered on `strands-harness`. Do not assume one exists.
-
-## Architectural Constraints
-
-- **Threading:** Single-threaded synchronous model. No threads, asyncio, or workers in this repo; long runs are bounded by per-call `timeout_seconds` (default 180 in `CodeAgent`, 60 in interpreters) and AgentCore `session_timeout_seconds` (default 900).
-- **Global state:** `DEFAULT_CODE_AGENT_CALLBACK_HANDLER` module-level singleton shared by all `CodeAgent()` instances that omit `callback_handler` (`strands_code_agent/code_agent.py:36`); `botocore.session.Session.__init__` monkeypatched at import (`strands_code_agent/solution_user_agent.py:18`). `OKFBundle` caches are per-instance only.
-- **Circular imports:** None detected. Dependency direction is one-way: `code_agent.py` → interpreters/helpers; `knowledge/bundle.py` → `concept.py` + `search.py`; `python_environments/*` → `base.py`. `TYPE_CHECKING`-only import of `Concept` in `search.py` avoids a runtime cycle.
-- **AWS-optional:** `boto3` is an optional `agentcore` extra; `AgentCorePythonInterpreter` is importable from the top level but only usable with credentials. Defaults stay local.
-
-## Anti-Patterns
-
-### Mutating caller-owned `tools` list in place
-
-**What happens:** `CodeAgent.__init__` calls `tools.append(python_repl_tool)` when the caller passes a list (`strands_code_agent/code_agent.py:139-142`).
-**Why it's wrong:** The caller's list is modified as a side effect; reusing it across agents accumulates duplicate entries.
-**Do this instead:** Copy callers' lists (`tools = [*tools, python_repl_tool]`). Until fixed, always pass a fresh list or omit `tools`.
-
-### Swallowing tracebacks into plain stderr strings
-
-**What happens:** Both local interpreters catch `Exception` and return only `str(e)` as stderr (`local_exec.py:26-27`, `local_sandboxed.py:44-48`).
-**Why it's wrong:** The agent and the developer lose the traceback frames needed to localize errors in generated code.
-**Do this instead:** Keep the current observation contract (tests assert on it) and add opt-in full tracebacks, e.g. `traceback.format_exc()` behind a flag on `PythonInterpreter`.
-
-## Error Handling
-
-**Strategy:** Per-execution containment — every `execute_code` catches all exceptions and returns them as `(stdout, stderr)` strings; the tool layer maps empty output to `"Code executed successfully."`.
-
-**Patterns:**
-
-- Local: `exec()` errors → `str(e)` in stderr (`local_exec.py`); sandbox errors → stderr plus salvaged `_print_outputs` stdout (`local_sandboxed.py:39-49`).
-- Remote: session-stop failures only logged as warnings, never raised (`agentcore.py:143-147`); unserializable domain symbols raise `ValueError` with guidance at build time (`agentcore.py:11-20`).
-- Prompt builders: `extract_imports` returns empty set on `SyntaxError`; `format_function` falls back to `(...)` signatures (`imports.py:6-22`, `document_code.py:5-21`).
-
-## Cross-Cutting Concerns
-
-**Logging:** Standard `logging` only in `agentcore.py` (session start/stop); user-facing output goes through the Rich `CodeAgentCallbackHandler`, not logging.
-**Validation:** Import allowlisting (`authorized_imports` + auto-extracted preamble imports) at the interpreter boundary; OKF frontmatter access is permissive (`.get` with defaults, non-list `tags` coerced).
-**Authentication:** None in-process. AgentCore relies on ambient AWS credentials via `boto3.client("bedrock-agentcore")`; model credentials are the upstream Strands/harness concern.
+| Package | Modules & Core Responsibility |
+|---|---|
+| `entry/` | `main.py` builds agents (`create_harness()`, `context_manager="auto"`), wires Typer CLI + `box` subcommands, runs session resume; `first_run.py` runs provider-aware zero-AWS startup preflight. |
+| `loop/` | `core.py` runs interactive `run_loop()`; `pump.py` manages worker turns, `ApprovalBroker` polling, and Ctrl-C cancel; `btw.py` runs parallel `/btw` side questions; `subagent.py` builds isolated child agents with Monty/policy cleanup; `history.py` handles `apply_model_action` & `RichHistory`; `metrics.py` records usage & flushes memory; `routing_hook.py` runs pre-turn routing; `memory_review.py` handles `/init`/revise flows; `steering.py` handles anytime stdin redirection. |
+| `dispatch/` | `core.py` routes slash commands & delegates to `help.py` (`/help` declarative table), `review.py` (`/review` git diff collector), `attachments.py` (`@file`/`/file` resolution & confined read checks), `route_setup.py` (5-engine `/route setup`), `model_picker.py` (`/model`), `skills_cmd.py` (`/skills`), `memory_cmd.py` (`/memory`, `/init`), and `session_cmd.py` (`/resume`, `/forget`, `/diff`, etc.). |
+| `sandbox/` | `box.py`, `providers.py`, `render.py`, `doctor.py`, `cli.py` generate host-only Strands Box `box.toml` + Dogwood `policy.dw` configs, resolve `uv`/Monty binary paths, and run diagnostics/launch (`monty.py` provides backward-compatible downward alias to `policy/monty.py`). |
+| `routing/` | `core.py` executes fallback engine chain with `0.62` confidence / `0.04` tie-margin gate and two-call model+effort routing; `strategy.py` & `validate.py` load/validate `routing.yaml`; `questions.py` builds 64 KiB folded payloads; `transports.py` implements `DecisionModel` subclasses (`OpenRouter`, `Ollama`, `TypeSafe`, `DecisionsAPI`, `LLM`). |
+| `model/` | `provider_id.py` (`provider_of`, `vendor_of`), `provider_config.py` (`config.yaml` persistence), `credentials.py` (`MODEL_API_KEY`/`META_API_KEY`/`META_BASE_URL`), `model_capabilities.py`, `resolve.py` (`resolve_harness_model`, `build_meta_model`, OpenAI/Gemini guards), `history.py` (`convert_history`, `prepare_resumed_history`, `"document"`/`reasoningSignature` stripping), `discovery.py` (live `/v1/models` + tree builder), `model_switch.py` (capability predicates & switch orchestration). |
+| `policy/` | `core.py` loads/evaluates TOML `[[allow]]`/`[[deny]]` rules + protected/sensitive path floors; `policy_gate.py` implements `PolicyGateHandler(InterventionHandler)` (`id(agent)` + `read_only_agents` + `ApprovalBroker` + `BatchState` SHA-256 + unified diff headers); `monty.py` provides `MontyPythonInterpreter` (`pydantic-monty` worker pool); `codeact.py` manages `CodeactStint` & host callbacks (`codeact_read`/`write`/`edit`/`shell`); `diff_gate.py`, `mode.py`, `scope.py`, `tool_use_guard.py` (`RejectCallerToolUseHook`, CVE-2026-18830). |
+| `memory/` | `memory_file.py` (`STRANDS.md` + `.agent/MEMORY.md` atomic reads/writes); `memory_modes.py` (`CurateQueue`, `InitState`, `ReviseState`, `scan_repo`); `skills.py` (`SkillIndex` local + marketplace namespaces); `marketplace.py`, `_catalog.py`, `_github.py`, `_archive.py`, `_lock.py` (pure-HTTPS marketplace install/update/sync with SHA-256 lockfiles). |
+| `cost/` | `cost_context.py` (inclusive/exclusive cache pricing tables, `scrub_credentials`, token estimation, `/cost` & `/context` formatting), `live_pricing.py` (24h cached AWS Price List, OpenRouter, LiteLLM, Anthropic metadata), `reported_cost.py` (stream usage capture & side-model HTTP client isolation). |
+| `session/` | `session_index.py` (UUID & prefix session lookup, atomic `0o600` index/title persistence, `/forget` teardown). |
+| `ui/` | `console.py` (`RENDER_LOCK`, `print_plain`, `sanitize_display`, `sanitize_multiline`), `output.py` (`prompt_inline`, `clear_terminal`, `usage_end`), `choice.py` (`radio_choice`), `completer.py` (`SlashCompleter`, `AtFileCompleter`), `stdin_guard.py` (`StdinGuard`). |
+| `platform_io.py` | Dependency-free stdlib leaf: `atomic_write_text`, `ensure_private_dir`, `refuse_symlink`, `has_unsafe_chars`, `reject_json_constant`, `nonempty_env`, `is_in_strands_box`, `disable_cwd_dotenv`. |
 
 ---
-
-*Architecture analysis: 2026-09-22*
+*Architecture resynced for v2.0 Phase 23: 2026-11-28*

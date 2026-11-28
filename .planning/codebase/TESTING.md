@@ -1,228 +1,46 @@
 ---
-last_mapped_commit: 4a23ae24e72098045e1d04b5328d95967221c4a0
-last_mapped_at: 2026-09-22
+last_mapped_commit: 23-06
+last_mapped_at: 2026-11-28
 ---
 # Testing Patterns
 
-**Analysis Date:** 2026-09-22
-
-## Test Framework
-
-**Runner:**
-
-- `pytest>=8` (dev dependency group in `pyproject.toml`)
-- Config: `pyproject.toml` (`[tool.pytest.ini_options]` — registers the `integration` marker and sets `addopts = "-m 'not integration'"` so live-AWS tests are deselected by default)
-
-**Assertion Library:**
-
-- Plain `assert` statements (no `unittest.TestCase`, no third-party assertion library)
-
-**Run Commands:**
-
-```bash
-uv run pytest              # Run all tests (integration deselected by default)
-uv run pytest tests/test_code_agent.py   # Run one file
-uv run pytest -m integration   # Run live AWS tests only (requires credentials)
-uv run pytest --cov=strands_code_agent   # Coverage (requires pytest-cov, not currently installed)
-```
-
-## Test File Organization
-
-**Location:**
-
-- Separate top-level `tests/` directory, mirroring package structure. No co-located tests inside `strands_code_agent/`.
-
-**Naming:**
-
-- `tests/test_<module>.py` per source module: `tests/test_code_agent.py`, `tests/test_toolkits.py`, `tests/test_utils.py`, `tests/test_document_code.py`, `tests/test_sandboxed_python_interpreter.py`, `tests/test_exec_python_interpreter.py`, `tests/test_agentcore_python_interpreter.py`, `tests/test_okf_bundle.py`, `tests/test_readme_examples.py`
-- `tests/__init__.py` exists (1 line); test helpers are module-private functions, not shared `conftest.py` (no `conftest.py` exists)
-
-**Structure:**
-
-```
-tests/
-├── __init__.py
-├── test_agentcore_python_interpreter.py   # Remote interpreter (fully mocked boto3)
-├── test_code_agent.py                     # Agent wiring (Agent base mocked)
-├── test_document_code.py                  # Docstring extraction
-├── test_exec_python_interpreter.py         # Unrestricted exec() interpreter
-├── test_okf_bundle.py                     # Knowledge-bundle navigation (tmp_path fixture)
-├── test_readme_examples.py                # README examples as regression tests
-├── test_sandboxed_python_interpreter.py   # Sandboxed interpreter + get_import_string
-├── test_toolkits.py                       # Toolkit dataclass + built-ins
-└── test_utils.py                          # image_to_base64
-```
-
-## Test Structure
-
-**Suite Organization:**
-
-```python
-
-# tests/test_code_agent.py — one class per behavior area, plain test methods
-
-def _make_agent(*, system_prompt=None, tools=None, toolkits=None, tmp_dir=True, **kwargs):
-    """Create a CodeAgent with the Strands Agent.__init__ mocked out."""
-    with patch("strands_code_agent.code_agent.Agent.__init__", return_value=None):
-        return CodeAgent(...)
-
-class TestCodeAgentSystemPrompt:
-    def test_includes_base_instructions(self):
-        with patch("strands_code_agent.code_agent.Agent.__init__", return_value=None) as mock_init:
-            CodeAgent(system_prompt="Be helpful.", tmp_dir=False)
-            call_kwargs = mock_init.call_args[1]
-            prompt = call_kwargs["system_prompt"]
-            assert "Be helpful." in prompt
-            assert "code agent" in prompt.lower()
-```
-
-**Patterns:**
-
-- Group tests in classes named `Test<Unit><Aspect>` (`TestCodeAgentSystemPrompt`, `TestPythonInterpreterExecution`, `TestToolkitInit`); each class covers one behavior area with focused `test_<behavior>` methods.
-- Put reusable construction in module-private helpers (`_make_agent` in `tests/test_code_agent.py`, `_make_stream` in `tests/test_agentcore_python_interpreter.py`) or small local sample types (`_sample_func`, `_SampleClass`, `simple_func`, `SampleClass`, `DataProcessor`, `calculate_roi`).
-- Assert on behavior, not internals: check prompt contents (`assert "Be helpful." in prompt`), REPL output (`assert "10" in stdout`), and stderr emptiness (`assert stderr == ""`) rather than call counts — except for session-lifecycle tests that assert `mock_client.start_code_interpreter_session.assert_called_once()`.
-- Use `tmp_dir=False` in `CodeAgent` tests unless the test is about temp dirs, to avoid creating `/tmp` directories on every test (`tests/test_code_agent.py`).
-
-## Mocking
-
-**Framework:** `unittest.mock` stdlib (`patch`, `MagicMock`) — no `pytest-mock`, `responses`, or `moto`.
-
-**Patterns:**
-
-```python
-
-# tests/test_code_agent.py — mock the model-dependent base class, exercise real REPL
-
-with patch("strands_code_agent.code_agent.Agent.__init__", return_value=None) as mock_init:
-    CodeAgent(system_prompt="Be helpful.", tmp_dir=False)
-    prompt = mock_init.call_args[1]["system_prompt"]
-    assert "Be helpful." in prompt
-```
-
-```python
-
-# tests/test_agentcore_python_interpreter.py — mock boto3, inject fake client
-
-@pytest.fixture
-def mock_client():
-    client = MagicMock()
-    client.start_code_interpreter_session.return_value = {"sessionId": "sess-123"}
-    client.invoke_code_interpreter.return_value = _make_stream(stdout="42\n")
-    return client
-
-@pytest.fixture
-def interpreter(mock_client):
-    with patch("boto3.client", return_value=mock_client):
-        yield AgentCorePythonInterpreter()
-```
-
-**What to Mock:**
-
-- Mock the Strands `Agent.__init__` in every `CodeAgent` test — never instantiate a real agent with a live model (`tests/test_code_agent.py`, `tests/test_readme_examples.py`).
-- Mock `boto3.client` in every `AgentCorePythonInterpreter` test and feed canned `start_code_interpreter_session` / `invoke_code_interpreter` responses (`tests/test_agentcore_python_interpreter.py`).
-- Set throwaway `__module__` / `__qualname__` attributes on local dummy functions to test import-string generation without creating real modules (`tests/test_sandboxed_python_interpreter.py::TestGetImportString`).
-
-**What NOT to Mock:**
-
-- Do not mock the local interpreters (`SandboxedPythonInterpreter`, `ExecPythonInterpreter`) — execute real code snippets and assert on real stdout/stderr.
-- Do not mock the filesystem for bundle tests — build real `.md` files under pytest's `tmp_path` (`tests/test_okf_bundle.py::bundle_dir`).
-- Do not mock `Toolkit` construction — use real dataclass instances, including the built-in `VISUALIZATION_TOOLKIT` / `DATA_ANALYSIS_TOOLKIT` with `@pytest.mark.parametrize` (`tests/test_toolkits.py`).
-
-## Fixtures and Factories
-
-**Test Data:**
-
-```python
-
-# tests/test_okf_bundle.py — real markdown bundle under tmp_path
-
-@pytest.fixture
-def bundle_dir(tmp_path):
-    """Create a minimal OKF bundle for testing."""
-    (tmp_path / "datasets").mkdir()
-    (tmp_path / "datasets" / "sales.md").write_text(
-        "---\n"
-        "type: Dataset\n"
-        "title: Sales\n"
-        "description: All sales-related tables.\n"
-        "tags: [sales]\n"
-        "timestamp: 2026-05-28T00:00:00Z\n"
-        "---\n\n"
-        "Contains [orders](/tables/orders.md) and [customers](/tables/customers.md).\n"
-    )
-    ...
-```
-
-**Location:**
-
-- Fixtures live at the top of the test module that uses them (`bundle_dir` in `tests/test_okf_bundle.py`; `mock_client` / `interpreter` in `tests/test_agentcore_python_interpreter.py`). There is no shared `conftest.py` — add a new fixture to the module that needs it, and only promote to `conftest.py` when three or more modules need it.
-
-## Coverage
-
-**Requirements:** None enforced — no `--cov` flag, no `fail-under`, and no coverage service in `.github/workflows/` (the only workflow publishes to PyPI on release).
-
-**View Coverage:**
-
-```bash
-uv pip install pytest-cov
-uv run pytest --cov=strands_code_agent --cov-report=term-missing
-```
-
-## Test Types
-
-**Unit Tests:**
-
-- Scope: single module or class in isolation with external boundaries mocked (model, AWS). Examples: `tests/test_toolkits.py` (dataclass fields, equality, built-in toolkit contents), `tests/test_document_code.py` (signature/docstring rendering, private-method exclusion, `TypeError` on non-callables), `tests/test_utils.py` (base64 roundtrip via real temp files).
-- Approach: construct the real object, call one method, assert on the return value or on a captured `mock_init.call_args` kwarg.
-
-**Integration Tests:**
-
-- Scope: real wiring across modules without a live model or live AWS. Examples: `tests/test_code_agent.py` (toolkit → authorized imports → real REPL execution, e.g. `stats.pearsonr` through `scipy.*` wildcards), `tests/test_okf_bundle.py` (markdown files → parse → links → search → formatted read output), `tests/test_readme_examples.py` (every README example as a regression test).
-- Mark live-AWS tests with `@pytest.mark.integration` so they are deselected by default (`pyproject.toml` `addopts`). Follow the existing `interpreter`/`mock_client` pattern so new remote tests run offline by default.
-
-**E2E Tests:**
-
-- Not used. No browser, notebook, or deployed-agent harness exists. The closest proxy is `tests/test_readme_examples.py`, which mirrors each README section (`TestReadmeQuickStart`, `TestReadmeToolkitConstruction`, `TestReadmeBuiltinToolkits`) — update it whenever README examples change.
-
-## Common Patterns
-
-**Async Testing:**
-
-```python
-
-# Not used — the codebase is fully synchronous. Do not add asyncio, anyio, or trio
-
-# markers. New interpreter or bundle APIs must stay sync to match execute_code(),
-
-# read(), find(), children(), and toc().
-
-```
-
-**Error Testing:**
-
-```python
-
-# tests/test_exec_python_interpreter.py — errors surface as stderr text, not raises
-
-def test_runtime_error(self):
-    interp = ExecPythonInterpreter()
-    _, stderr = interp.execute_code("1 / 0")
-    assert stderr != ""
-
-# tests/test_document_code.py — programmer errors raise with matchable messages
-
-def test_invalid_input(self):
-    with pytest.raises(TypeError, match="Expected a function or class"):
-        get_documentation(42)
-
-# tests/test_sandboxed_python_interpreter.py — sandbox denials surface as stderr
-
-def test_unauthorized_import_fails(self):
-    interp = SandboxedPythonInterpreter(authorized_imports=[])
-    _, stderr = interp.execute_code("import subprocess")
-    assert stderr != ""
-```
+**Analysis Date:** 2026-11-28
+
+## Test Framework & CI Gates
+
+- **Runner:** `pytest>=8` with `addopts = "-m 'not integration'"` (`pyproject.toml`).
+- **Hermetic Isolation (`tests/conftest.py`):** Automatically scrubs `_PROVIDER_ENV_VARS` (all API keys, `AWS_*`, `OPENROUTER_*`, `TYPESAFE_API_KEY`, `JEV_API_KEY`, `GITHUB_TOKEN`, `STRANDS_BOX_*`, `MONTY_BIN`, `STRANDS_EVAL_*`, etc.) and isolates `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` into per-session temp directories outside `tmp_path` so local credentials or configs never leak into tests. (Unset proxy env vars when running stub HTTP server tests locally: `HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= uv run pytest tests/ -q`.)
+- **6 CI Gates (`.github/workflows/gates.yml`):**
+  1. `uv run pytest tests/ -q`
+  2. `uv run ruff check strands_code_cli tests scripts`
+  3. `uv run ruff format --check strands_code_cli tests scripts`
+  4. `uv run --group dev xenon --max-absolute B strands_code_cli tests scripts` (`CC <= 10`)
+  5. `uv run --group dev lint-imports` (5 contracts over 7-layer DAG)
+  6. Dead-OKF absence check (+ `uv lock --check` & empty `git diff ee42ea2 -- strands_code_agent/`)
+
+## Suite Structure (`tests/`)
+
+| Subdirectory | Coverage Scope |
+|---|---|
+| `tests/agent/` | Untouched `strands_code_agent/` (`CodeAgent`, `Toolkit`, `Sandboxed`/`Exec`/`AgentCore` interpreters, `mcp`, `search`, `utils`, `test_readme_examples.py`) |
+| `tests/policy/` | `PolicyConfig`, `PolicyGateHandler`, `ApprovalBroker`, `BatchState`, `ModeState`, `scope`, `diff_gate`, `codeact`, `monty` (`MontyPythonInterpreter`), `tool_use_guard` (`RejectCallerToolUseHook`) |
+| `tests/model/` | `provider_id`, `model_capabilities`, `model_switch` (8 providers, `convert_history`, `prepare_resumed_history`, `"document"`/`reasoningSignature`, live discovery, `meta/` adapter, OpenAI/`bedrock-mantle` effort matrix) |
+| `tests/routing/` | `strategy`, `validate`, `transports` (`DecisionModel`, `Uncertain` hold, `64 KiB` fit, loopback suppression), `routing` chain, calibration (`route-probe.py`) |
+| `tests/cost/` | `cost_context` (inclusive/exclusive cache pricing, `scrub_credentials`, restricted-module hygiene), `live_pricing`, `reported_cost` |
+| `tests/memory/` | `memory_file`, `memory_modes` (`CurateQueue`, `InitState`, `ReviseState`, `scan_repo`), `skills`, `marketplace` (`skills-lock.json`, atomic swap, deny-first unpack) |
+| `tests/dispatch/` | Slash command dispatch (`help`, `review`, `attachments`, `router_setup`, `router_btw`, `cli_entry`) |
+| `tests/loop/` | `btw` parallel execution & teardown, `idle_multiplex`, `plan_cancel`, `loop_cancel`, `loop_routing`, `loop_attachments`, `loop_review`, `steering`, `repl_history` |
+| `tests/entry/` | `first_run` multi-provider preflight, `session_resume`, `subagent` |
+| `tests/sandbox/` | `box` (`box.toml` + `policy.dw` generation, egress profiles, Linux diagnostics), `box_cli`, `monty` (`MontyPythonInterpreter` crash/timeout/memory/OOM/teardown) |
+| `tests/session/` & `tests/ui/` | `session_index` & prefix resume/kill recovery; `choice`, `output`, `console`, `attachments` |
+| `tests/rig/` | Offline scenario contracts for `scripts/uattest/` (`upstream`, `gemini`, `openai_anthropic`, `meta`, `routing`, `native`, `cost`, `side`, `codeact`) |
+| `tests/evals/` | Offline deterministic/mocked-judge `Experiment` & canary tests (`test_eval_{infra,offline,driver}.py`) + opt-in live suite (`test_eval_live.py`, requires `STRANDS_EVAL_LIVE=1`) |
+
+## Operational Evals & UAT Harnesses (`scripts/`)
+
+- **Evals (`scripts/evals/`):** `uv run python scripts/evals/driver.py --offline` runs the offline behavioral & canary eval suite; `--suite redteam --offline/--live` runs bounded (`max_turns=3`) `Crescendo`/`Goat`/`Pair` red-team scenarios.
+- **Interactive UAT Rigs (`scripts/uattest/`):** Standalone tmux scenario scripts (`u1..u3`, `g1`, `o1`, `an1`, `m1`, `r1..r4`, `n1..n4`, `c*`, `s*`, `ca*`) verified offline via `tests/rig/`.
+- **Complexity Convention:** Keep every test method and helper `CC <= 10` (`xenon B`) — remember `radon` counts each `assert`, comprehension, `if`, and `for`, so prefer `@pytest.mark.parametrize`, focused helper `_assert_*` functions, or splitting multi-scenario methods without weakening assertions.
 
 ---
-
-*Testing analysis: 2026-09-22*
+*Testing resynced for v2.0 Phase 23: 2026-11-28*

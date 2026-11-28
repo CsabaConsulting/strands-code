@@ -3,42 +3,42 @@ gsd_state_version: "1.0"
 milestone: v2.0
 current_phase: "23"
 current_phase_name: v2.0 Structural Review + Hygiene
-current_plan: 0
-status: planned
-stopped_at: Phase 23 planned (23-01..06-PLAN.md, 23-PLAN-CHECK.md PASS) — ready for /gsd-execute-phase 23
-last_updated: "2026-11-28T12:24:00Z"
+current_plan: 6
+status: complete
+stopped_at: Phase 23 complete (23-01..06, all v2.0 Phases 13-23 complete)
+last_updated: "2026-11-28T22:20:00Z"
 last_activity: 2026-11-28
-last_activity_desc: Planned Phase 23 (23-01..06-PLAN.md, 23-VALIDATION.md, 23-PLAN-CHECK.md PASS)
-state_head: 51dbb23
+last_activity_desc: Executed Phase 23 Waves 1-6 (STRUCT-02, CLEANUP-02)
+state_head: fcf62da
 progress:
   total_phases: 13
-  completed_phases: 12
+  completed_phases: 13
   total_plans: 43
-  completed_plans: 37
+  completed_plans: 43
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-25)
+See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Milestone `v2.0` · Phase 23 Planned (`23-01`–`23-06` Waves 1–6) — ready for `/gsd-execute-phase 23`
+**Current focus:** Milestone `v2.0` · Phase 23 Complete (`23-01`–`23-06` Waves 1–6)
 
 ## Current Position
 
-Phase: 23 of 23 (v2.0 Structural Review + Hygiene) — Planned (`23-01`..`23-06-PLAN.md`)
-Plan: 0 of 6 in Phase 23
-Status: Planned (ready for `/gsd-execute-phase 23`)
-Last activity: 2026-11-28 — Planned Phase 23 (`23-01`..`23-06`, `23-PLAN-CHECK.md` PASS)
+Phase: 23 of 23 (v2.0 Structural Review + Hygiene) — Complete (`23-01`..`23-06`)
+Plan: 6 of 6 in Phase 23
+Status: Complete
+Last activity: 2026-11-28 — Completed Phase 23 Waves 1–6 (`STRUCT-02`, `CLEANUP-02`)
 
-Progress: [█████████░] 85%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 - `v1.0` shipped 2026-10-16: 12 phases, 41 plans, 129 tasks ([v1.0 Archive](.planning/MILESTONES.md))
-- `v2.0` active: 10/13 phases executed/verified (Phases 13–20 executed; Phases 21–23 queued)
+- `v2.0` shipped 2026-11-28: 13/13 phases executed & verified (43/43 plans across Phases 13–23)
 
 ## Accumulated Context
 
@@ -122,21 +122,22 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 - Phase 23 discussion (`23-CONTEXT.md` `D-01`–`D-09`, `23-DISCUSSION-LOG.md`, 2026-11-28): locked 6 surgical DAG moves + 3 post-audit moves (`ui/attachments.py` → `dispatch/`, `sandbox/monty.py` → `policy/` w/ downward re-export, `entry/subagent.py` → `loop/`) enforcing all 5 `import-linter` contracts; zero-facade hard-migrated splits across all 6 >1,500-LOC monoliths (`loop/core.py`, `dispatch/core.py`, `routing/core.py`, `memory/marketplace.py`, `model/model_switch.py`, `sandbox/box.py`); repo-wide refactor of all `268` `CC > 10` functions (`127` CLI / `131` tests / `10` scripts) + CI gate tightened to `xenon --max-absolute B`; retiring broken `agent.model.generate` probe & `maybe_auto_compact()` in favor of harness `ContextManager` while keeping `/compact` & `/context`; dead `v1.0` shim sweep; dedicated AST/symbol/regex DRY sweep (`D-09`) unifying all 11 control-char filters onto `platform_io.has_unsafe_chars` plus `_prompt_inline`, `_atomic_write_text`/`_refuse_symlink` wrappers, `_reject_json_constant`, `_confidence_cell`, `_nonempty`/`_TRUTHY`/`APP_CONFIG_DIR_NAME`, `_REGION_RE`, `_SESSION_ID_RE`, `_ROUTE_PREFIXES`, and 4 `_provider_of` helpers onto canonical leaves; and full repo + `.planning/` doc resync (`strands_code_agent/` untouched per `D-24`).
 - Phase 23 planning (`23-RESEARCH.md`, `23-PATTERNS.md`, `23-01..06-PLAN.md`, `23-VALIDATION.md`, `23-PLAN-CHECK.md` PASS, 2026-11-28): decomposed `STRUCT-02` & `CLEANUP-02` across 6 sequential dependency-clean waves covering Wave 1 (9 DAG moves + Layer-7 DRY leaves + lazy `__init__.py` + 5 `import-linter` contracts), Wave 2 (`model_switch.py` & `marketplace.py` splits + `_LEGACY_TRACE_LABELS`/`agent.model.generate` retirement + Layers 6–7 `CC <= 10`), Wave 3 (`routing/core.py` & `box.py` splits + transport alias removal + Layers 4–5 `CC <= 10`), Wave 4 (`dispatch/core.py` & `loop/core.py` splits + harness `context_manager="auto"` reconciliation/`maybe_auto_compact` & `Bedrock_SETUP_POINTER` removal + Layers 1–3 `CC <= 10`), Wave 5 (`scripts/` + `tests/` 141 `CC > 10` refactors + `eval_models.py` DRY migration + CI `xenon --max-absolute B` gate), and Wave 6 (full repo + `.planning/codebase/*` + `PROJECT.md`/`ROADMAP.md` resync + final gate sweep).
 
+- Phase 23 (`9d42559`, `e2338c4`, `9c12993`, `925574f`, `fcf62da`, Wave 6 `23-06`): delivered `STRUCT-02` & `CLEANUP-02` across Waves 1–6 — enforced strict 7-layer runtime DAG via 9 architectural moves (`platform_io.py`, `ui/stdin_guard.py`, `model/provider_id.py`, `model/provider_config.py`, `model/credentials.py`, `policy/monty.py`, `dispatch/attachments.py`, `loop/subagent.py`) and 5 `import-linter` contracts in `pyproject.toml`; hard-split all 6 oversized modules (`model_switch.py`, `marketplace.py`, `routing/core.py`, `sandbox/box.py`, `dispatch/core.py`, `loop/core.py`) into focused cohesive submodules with zero re-export facades; retired dead `v1.0` shims (`_LEGACY_TRACE_LABELS`, `agent.model.generate`, `routing/core.py` transport aliases, `Bedrock_SETUP_POINTER`, `maybe_auto_compact()` in favor of harness `ContextManager(context_manager="auto")`); consolidated duplicated safety/env/UI helpers onto `platform_io`, `model/provider_id.py`, and `ui/output.py` (`D-09`); refactored all `CC > 10` functions across `strands_code_cli/`, `scripts/`, and `tests/`, tightening `.github/workflows/gates.yml` to `xenon --max-absolute B`; and resynced `README.md`, `AGENTS.md`, `GEMINI.md`, `.planning/INVARIANTS.md`, all 7 `.planning/codebase/*` docs, `PROJECT.md`, and `ROADMAP.md` (`strands_code_agent/` untouched per `D-24`).
+
 ### Pending Todos
 
-- Run `/gsd-execute-phase 23` (`STRUCT-02`, `CLEANUP-02`, Waves 1–6).
-- Monitor upstream issues `strands-agents/harness-sdk#6510`, `#6521` (title and body updated in place on 2026-11-24 with empirical probe results), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/model_switch.py` once upstream `_openai_levels` releases, and evaluate an upstream follow-up PR for `bedrock-mantle`), plus retireable bridge `strands_code_cli/entry/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement).
+- Monitor upstream issues `strands-agents/harness-sdk#6510`, `#6521` (title and body updated in place on 2026-11-24 with empirical probe results), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/resolve.py` / `strands_code_cli/model/model_switch.py` once upstream `_openai_levels` releases, and evaluate an upstream follow-up PR for `bedrock-mantle`), plus retireable bridge `strands_code_cli/loop/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement).
 
 ### Blockers/Concerns
 
-- ✅ ~~[Phase 4→] `reasoningContent` in resumed opus history fails validation on non-reasoning Bedrock models~~ — **Closed in Phase 13** (`strands-agents==1.65.0` `#5166` `BedrockModel._rejects_reasoning_block` + `drop_block` wire strip + `model_switch.prepare_resumed_history()` hybrid restore on non-Bedrock / media-less launches; pinned offline in `TestUpstreamReasoningWireStrip` and `TestPrepareResumedHistory`).
+- ✅ ~~[Phase 4→] `reasoningContent` in resumed opus history fails validation on non-reasoning Bedrock models~~ — **Closed in Phase 13** (`strands-agents==1.65.0` `#5166` `BedrockModel._rejects_reasoning_block` + `drop_block` wire strip + `model/history.py:prepare_resumed_history()` hybrid restore on non-Bedrock / media-less launches; pinned offline in `TestUpstreamReasoningWireStrip` and `TestPrepareResumedHistory`).
 - ✅ ~~[v2.0 Coordination] Phase 14 (`MODEL-06` `first_run.py` preflight) must check non-empty key presence only (no vendor prefix checks) and skip `sts.get_caller_identity()` when `STRANDS_BOX=1`~~ — **Closed in Phase 14** (`first_run.py` checks non-empty env presence only, skips STS for non-AWS providers and `STRANDS_BOX=1`).
-- ⚠️ [v2.0 Complexity Budget] `run_loop` (`C 18`), `_route_side_spawn` (`C 18`), `_check_explicit_provider` (`C 20`), and `price_table` (`C 20`) sit near/at the `xenon --max-absolute C` ceiling (`CC <= 20`; `_setup_decision_entries` reduced to `B 8` and `save_strategy` reduced to `A 3` in Phase 19.1) — Phases 19.2, 20 & 21 MUST keep helpers isolated (`dispatch/help.py`, `dispatch/review.py`, `ui/attachments.py`, `sandbox/monty.py`) until Phase 23's full breakup.
-- ⚠️ [Phase 21 / Future LOOP-05 Security] CVE-2026-18830 / CoreBreak boundary — `strands-agents` `event_loop_cycle` executes trailing `toolUse` blocks without model mediation; Phase 19.1/21 MUST attach `RejectCallerToolUseHook` in `entry/main.py` and build `list[ContentBlock]` strictly from allowlisted `text`/`image`/`document` dicts, and any future JSON/headless input (`LOOP-05`) or untrusted snapshot loader must reject/strip caller-supplied `toolUse` blocks.
+- ✅ ~~[v2.0 Complexity Budget] `run_loop` (`C 18`), `_route_side_spawn` (`C 18`), `_check_explicit_provider` (`C 20`), and `price_table` (`C 20`) sit near/at `xenon C <= 20`~~ — **Closed in Phase 23** (`925574f`, `fcf62da`: all functions across `strands_code_cli`, `tests`, and `scripts` refactored to `CC <= 10`, with CI gate tightened to `xenon --max-absolute B`).
+- ⚠️ [Phase 21 / Future LOOP-05 Security] CVE-2026-18830 / CoreBreak boundary — `strands-agents` `event_loop_cycle` executes trailing `toolUse` blocks without model mediation; Phase 19.1/21 attached `RejectCallerToolUseHook` in `entry/main.py` (`policy/tool_use_guard.py`) and built `list[ContentBlock]` strictly from allowlisted `text`/`image`/`document` dicts, and any future JSON/headless input (`LOOP-05`) or untrusted snapshot loader must reject/strip caller-supplied `toolUse` blocks.
 - ✅ ~~[v1.0 Carryover] Silent memory mode can memorialize model rationalizations; `PendingStore` dual-stream lock safety relies on turn discipline~~ — **Closed in Phase 19.1** (`_review_silent` restricts auto-apply to `"promoted"` + content-fingerprinted `CurateQueue` dedup + `platform_io` / `PendingStore` hardened).
 
 ## Session Continuity
 
-Last session: 2026-11-28T12:24:00Z
-Stopped at: Phase 23 planned (23-01..06-PLAN.md, 23-PLAN-CHECK.md PASS) — ready for /gsd-execute-phase 23
-Resume file: .planning/phases/23-v2-0-structural-review-hygiene/23-01-PLAN.md
+Last session: 2026-11-28T22:20:00Z
+Stopped at: Phase 23 complete (23-01..06, all v2.0 Phases 13-23 complete)
+Resume file: None — Milestone v2.0 ready for /gsd-verify-work 23 or /gsd-complete-milestone
