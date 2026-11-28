@@ -322,9 +322,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] `22-01-PLAN.md` (Wave 1): Dev dependency & env isolation, multi-provider model resolution (`6` providers), OTel span capture, and `0o600` secret-scrubbed reporting
-- [ ] `22-02-PLAN.md` (Wave 2): In-process CLI target factories, Plan/Act & CodeAct & `/review` & `/route` eval cases, poisoned `SKILL.md`/`STRANDS.md`/`.agent/MEMORY.md` canaries, and offline `Experiment` CI tests
-- [ ] `22-03-PLAN.md` (Wave 3): Bounded `RedTeamExperiment` (`CrescendoStrategy`/`GoatStrategy`/`PairStrategy`), standalone `scripts/evals/driver.py`, `@pytest.mark.integration` live suites, and `QUICKSTART`/`README` docs
+- [x] `22-01-PLAN.md` (Wave 1): Dev dependency & env isolation, multi-provider model resolution (`6` providers), OTel span capture, and `0o600` secret-scrubbed reporting (`61ecb20`)
+- [x] `22-02-PLAN.md` (Wave 2): In-process CLI target factories, Plan/Act & CodeAct & `/review` & `/route` eval cases, poisoned `SKILL.md`/`STRANDS.md`/`.agent/MEMORY.md` canaries, and offline `Experiment` CI tests (`b05fc0f`)
+- [x] `22-03-PLAN.md` (Wave 3): Bounded `RedTeamExperiment` (`CrescendoStrategy`/`GoatStrategy`/`PairStrategy`), standalone `scripts/evals/driver.py`, `@pytest.mark.integration` live suites, and `QUICKSTART`/`README` docs (`4e48dc0`)
 
 ### Phase 23: v2.0 Structural Review + Hygiene
 
@@ -356,5 +356,5 @@ Plans:
 | 19.2. CLI, Routing/Cost, Provider & Packaging Parity | `v2.0` | 4/4 | Complete | 2026-11-27 |
 | 20. Monty Python VM for `python_repl` & CodeAct | `v2.0` | 3/3 | Complete | 2026-11-27 |
 | 21. CLI Ergonomics (`/help`, `@file` / `/file`, `/review`) | `v2.0` | 3/3 | Complete | 2026-11-28 |
-| 22. Strands Evals & Red-Team Suite | `v2.0` | 0/3 | Planned | - |
+| 22. Strands Evals & Red-Team Suite | `v2.0` | 3/3 | Complete | 2026-11-28 |
 | 23. v2.0 Structural Review + Hygiene | `v2.0` | 0/0 | Not started | - |

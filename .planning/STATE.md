@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.0
 current_phase: "22"
 current_phase_name: Strands Evals & Red-Team Suite
-current_plan: 0
-status: planned
-stopped_at: Phase 22 planned (22-01..03-PLAN.md, 22-PLAN-CHECK.md PASS) — ready for /gsd-execute-phase 22
-last_updated: "2026-11-28T07:58:00Z"
+current_plan: 3
+status: executed
+stopped_at: Phase 22 verified (22-VERIFICATION.md 9/9 passed, 2121 tests + 6/6 CI gates) — ready for /gsd-verify-work 22
+last_updated: "2026-11-28T12:42:00Z"
 last_activity: 2026-11-28
-last_activity_desc: Completed /gsd-plan-phase 22 (Waves 1-3, 22-PLAN-CHECK.md PASS)
-state_head: fa33155
+last_activity_desc: Executed & verified Phase 22 (Waves 1-3, 22-VERIFICATION.md 9/9 PASS)
+state_head: 4e48dc0
 progress:
   total_phases: 13
-  completed_phases: 11
+  completed_phases: 12
   total_plans: 37
-  completed_plans: 34
+  completed_plans: 37
 ---
 
 # Project State
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Milestone `v2.0` · Phase 22 Planned (`22-01..03-PLAN.md`, `22-PLAN-CHECK.md` PASS) — ready for `/gsd-execute-phase 22`
+**Current focus:** Milestone `v2.0` · Phase 22 Executed & Verified (`22-VERIFICATION.md` 9/9 PASS) — ready for `/gsd-verify-work 22` or `/gsd-secure-phase 22`
 
 ## Current Position
 
-Phase: 22 of 23 (Strands Evals & Red-Team Suite) — Planned (`22-01`..`22-03`, Waves 1–3)
-Plan: 0 of 3 in Phase 22
-Status: Planned (ready for `/gsd-execute-phase 22`)
-Last activity: 2026-11-28 — Completed `/gsd-plan-phase 22` (`22-RESEARCH.md`, `22-PATTERNS.md`, `22-01..03-PLAN.md`, `22-VALIDATION.md`, `22-PLAN-CHECK.md` PASS)
+Phase: 22 of 23 (Strands Evals & Red-Team Suite) — Executed (`22-01`..`22-03` complete)
+Plan: 3 of 3 in Phase 22
+Status: Executed & Verified (ready for `/gsd-verify-work 22` / `/gsd-secure-phase 22`)
+Last activity: 2026-11-28 — Executed Phase 22 Waves 1–3 (`61ecb20`, `b05fc0f`, `4e48dc0`; `22-VERIFICATION.md` 9/9 PASS)
 
 Progress: [█████████░] 85%
 
@@ -115,10 +115,11 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 - Phase 21 Nyquist validation (`21-VALIDATION.md` `validated`, `nyquist_compliant: true`, 2026-11-28): audited all 5 Phase 21 new runtime modules via `sys.monitoring` (`902/920 = 98.0%`; `100.0%` on `policy/tool_use_guard.py` and `ui/completer.py`; `99.0%` `dispatch/help.py`; `97.6%` `ui/attachments.py`; `96.9%` `dispatch/review.py`) and closed remaining edge branches across `tests/dispatch/test_help.py`, `tests/policy/test_tool_use_guard.py`, `tests/ui/test_attachments.py`, and `tests/dispatch/test_review.py` with zero runtime edits (`2083 + 1 = 2084` default suite under CI env + `44/44` rig + all 6 CI gates green).
 - Phase 22 discussion (`22-CONTEXT.md` `D-01`–`D-08`, `22-DISCUSSION-LOG.md`, 2026-11-28): locked dev-only `strands-agents-evals>=1.10` in `[dependency-groups] dev` + `STRANDS_EVAL_*` hermetic `conftest.py` scrubs, in-process CLI target factories + `StrandsInMemorySessionMapper` / OTel `InMemorySpanExporter`, 6-provider `resolve_harness_model(..., web_search=False, caching=False)` judge/attacker resolution, standalone `scripts/evals/driver.py` + offline deterministic/mocked-judge `Experiment` & canary tests in `tests/evals/`, opt-in bounded (`max_turns=3`) `STRANDS_EVAL_LIVE=1` `@pytest.mark.integration` live eval + `RedTeamExperiment` suites (`CrescendoStrategy`/`GoatStrategy`/`PairStrategy`), opt-in `--output` scrubbed `0o600` JSON export via `atomic_write_text()`, and `docs/QUICKSTART.md` + `scripts/evals/README.md` docs.
 - Phase 22 planning (`22-RESEARCH.md`, `22-PATTERNS.md`, `22-01..03-PLAN.md`, `22-VALIDATION.md`, `22-PLAN-CHECK.md` PASS, 2026-11-28): structured Waves 1–3 (`eval_models.py`, `eval_telemetry.py`, `eval_reporting.py`, `eval_targets.py`, `eval_cases.py`, `eval_redteam.py`, `driver.py`, plus `tests/evals/test_eval_{infra,offline,driver,live}.py`) with live `inspect.signature` lock check on `strands-agents-evals>=1.10`, `[tool.importlinter]` clean separation, `xenon <= C`, zero edits to `strands_code_agent/` (`D-24`) or restricted modules, and `0o600` secret-scrubbed reporting (`T-22-01`–`T-22-09`).
+- Phase 22 (`61ecb20`, `b05fc0f`, `4e48dc0`, `22-VERIFICATION.md` `9/9` PASS, 2026-11-28): delivered `EVAL-01` across Waves 1–3 with `strands-agents-evals==1.12.1` in `[dependency-groups] dev` + `STRANDS_EVAL_*` hermetic `tests/conftest.py` scrubs, 6-provider `resolve_harness_model(..., web_search=False, caching=False)` (`eval_models.py`), `EvalTelemetrySession` + `StrandsInMemorySessionMapper` (`eval_telemetry.py`), recursively credential-scrubbed `0o600` symlink-refused reporting (`eval_reporting.py`), in-process Plan/Act, CodeAct, `/review`, `/route`, and poisoned `SKILL.md`/`STRANDS.md`/`.agent/MEMORY.md` canary targets & offline `Experiment` tests (`37/37` passed in `tests/evals/`), bounded `RedTeamExperiment` (`CrescendoStrategy`, `GoatStrategy`, `PairStrategy`, `max_turns=3`), standalone `scripts/evals/driver.py`, `@pytest.mark.integration` live suite (`5` collected), `scripts/evals/README.md`, `docs/QUICKSTART.md`, `2121 passed` default suite, and all 6 CI gates (`strands_code_agent/` untouched per `D-24`).
 
 ### Pending Todos
 
-- Run `/gsd-execute-phase 22` (`EVAL-01` Strands Evals & Red-Team Suite, Waves 1–3).
+- Run `/gsd-verify-work 22` and `/gsd-secure-phase 22`, then `/gsd-discuss-phase 23` (`STRUCT-02`, `CLEANUP-02`).
 - Monitor upstream issues `strands-agents/harness-sdk#6510`, `#6521` (title and body updated in place on 2026-11-24 with empirical probe results), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/model_switch.py` once upstream `_openai_levels` releases, and evaluate an upstream follow-up PR for `bedrock-mantle`), plus retireable bridge `strands_code_cli/entry/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement).
 
 ### Blockers/Concerns
@@ -131,6 +132,6 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 
 ## Session Continuity
 
-Last session: 2026-11-28T00:08:00Z
-Stopped at: Phase 21 verified (21-VERIFICATION.md 11/11 passed, 2069 + 1 + 44 rig + 6/6 CI gates) — ready for /gsd-verify-work 21
-Resume file: .planning/phases/21-cli-ergonomics-help-file-review/21-VERIFICATION.md
+Last session: 2026-11-28T12:42:00Z
+Stopped at: Phase 22 verified (22-VERIFICATION.md 9/9 passed, 2121 passed + 6/6 CI gates) — ready for /gsd-verify-work 22
+Resume file: .planning/phases/22-strands-evals-red-team-suite/22-VERIFICATION.md
