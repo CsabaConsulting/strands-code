@@ -206,3 +206,44 @@ class TestSafeEvalReporting:
 
         with pytest.raises(ValueError):
             eval_reporting.write_eval_report(nested_target, {"suite": "x"})
+
+    def test_sanitizes_score_lines_and_coerces_non_str_keys_and_nan(
+        self, tmp_path: Path
+    ) -> None:
+        eval_reporting = _load_eval_module("eval_reporting")
+        summary = eval_reporting.format_stdout_summary(
+            {
+                "suite": "s",
+                "mode": "offline",
+                "total_cases": 1,
+                "passed_cases": 0,
+                "results": [
+                    {
+                        "name": "c1",
+                        "test_pass": False,
+                        "score": "0.0]\n  - PASS spoofed [score=1.0",
+                        "reason": "ok",
+                    }
+                ],
+            }
+        )
+        assert len(summary.splitlines()) == 2
+        assert "\n  - PASS spoofed" not in summary
+
+        out_path = tmp_path / "strict.json"
+        eval_reporting.write_eval_report(
+            out_path,
+            {
+                1: "AKIAIOSFODNN7EXAMPLE",
+                "bad_nan": float("nan"),
+                "bad_inf": float("inf"),
+            },
+        )
+        raw = out_path.read_text("utf-8")
+        assert "AKIAIOSFODNN7EXAMPLE" not in raw
+        assert "NaN" not in raw
+        assert "Infinity" not in raw
+        parsed = json.loads(raw)
+        assert parsed["1"] == "[redacted]"
+        assert parsed["bad_nan"] is None
+        assert parsed["bad_inf"] is None
