@@ -479,3 +479,19 @@ strands-code box run -- --codeact --model anthropic/claude-sonnet-5-5
   staged, or branch diffs inside a bounded (`256 KiB`) `<untrusted_git_diff>`
   frame and runs a turn-scoped read-only review on the tool interface without
   altering sticky `/mode` or `/codeact` settings.
+
+## Running Evals & Red-Team Suites
+
+`strands-agents-evals` lives strictly in `[dependency-groups] dev` so runtime users
+incur zero overhead.
+
+- **Offline CI / local suites (no credentials required):**
+  - `uv run pytest tests/evals/ -q`
+  - `uv run python scripts/evals/driver.py --offline --suite offline`
+- **Opt-in live evals & bounded red-team runs (`max_turns=3` default, max `10`):**
+  - Supports `bedrock/`, `google/`, `openai/`, `anthropic/`, `meta/`, and
+    `litellm/` across `--target-model`, `--judge-model`, and `--attacker-model`.
+  - Requires `STRANDS_EVAL_LIVE=1` plus provider credentials; `--output` writes a
+    recursively credential-scrubbed `0o600` JSON file (symlinks refused).
+  - See [scripts/evals/README.md](../scripts/evals/README.md) for full flags and
+    live integration commands.
