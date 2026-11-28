@@ -671,7 +671,7 @@ class TestSetupCatalogSanitization:
         self, monkeypatch, tmp_path
     ):
         import strands_code_cli.dispatch.core as dispatch_mod
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
         from strands_code_cli.session.session_index import SessionIndex
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)

@@ -325,7 +325,7 @@ class TestMemoryModes:
     def test_mode_switch_stays_in_memory_without_persisting_config(
         self, tmp_path, monkeypatch
     ):
-        import strands_code_cli.entry.provider_config as provider_config_module
+        import strands_code_cli.model.provider_config as provider_config_module
 
         config_path = tmp_path / "config.yaml"
         monkeypatch.setattr(
@@ -343,7 +343,7 @@ class TestMemoryModes:
         assert not config_path.exists()
 
     def test_provider_config_memory_mode_persists_and_validates(self, tmp_path):
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         config_path = tmp_path / "config.yaml"
         ProviderConfig(memory_mode="silent").save(config_path)

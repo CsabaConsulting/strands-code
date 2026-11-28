@@ -11,6 +11,7 @@ only through a deferred import (see :func:`_invoke_agent`).
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -22,19 +23,185 @@ from strands_code_cli.loop.btw import (
     BtwContext,
     append_btw_turn,
     register_btw_cancel,
+    render_btw_cancelled,
     render_btw_error,
     unregister_btw_cancel,
 )
-from strands_code_cli.loop.core import (
-    CANCEL_FIRST_PRESS,
-    _cancel_agent_background_tasks,
-    _choose_cancel_targets,
-    _finish_btw_turn,
-    _poll_live,
-    console,
+from strands_code_cli.policy.monty import close_agent_repls
+from strands_code_cli.policy.policy_gate import (
+    TurnCancelled,
+    gate_for,
+    worker_cancelled,
 )
-from strands_code_cli.policy.policy_gate import TurnCancelled, worker_cancelled
+from strands_code_cli.ui.choice import radio_choice
+from strands_code_cli.ui.console import console
 from strands_code_cli.ui.output import print_plain
+from strands_code_cli.ui.stdin_guard import stdin_guard as gate_open
+
+logger = logging.getLogger(__name__)
+
+CANCEL_WINDOW_S = 5.0
+"""Second-press window for two-press cancel (LOOP-04, D-13)."""
+
+CANCEL_FIRST_PRESS = "Cancelling after the current step… press Ctrl-C again to confirm."
+CANCEL_CONFIRMED = "Cancel confirmed — partial work kept."
+CANCEL_STILL = "Still cancelling — graceful stop already requested; the current step finishes first."
+
+
+def resolve_cancel_targets(choice: str | None) -> tuple[str, ...]:
+    """Map a cancel-chooser answer to the cancel events to set (D-08)."""
+    if choice == "main":
+        return ("main",)
+    if choice == "btw":
+        return ("btw",)
+    if choice == "both":
+        return ("main", "btw")
+    return ()
+
+
+def ask_cancel_target() -> str | None:
+    """Ask which worker to cancel; None fails closed (cancel nothing)."""
+    try:
+        with gate_open.hold():
+            return radio_choice(
+                "Cancel which?",
+                (("main", "Main task"), ("btw", "Side answer"), ("both", "Both")),
+            )
+    except RuntimeError:
+        return None  # no tty: fail closed, the turn continues
+
+
+def _choose_cancel_targets() -> tuple[str, ...]:
+    """Run the chooser; Ctrl-C inside escalates to both."""
+    try:
+        return resolve_cancel_targets(ask_cancel_target())
+    except KeyboardInterrupt:
+        return ("main", "btw")
+
+
+def _poll_live(broker: Any) -> Any:
+    """Next live approval request, skipping dead workers' (D-08, G-7-2 F-1)."""
+    while True:
+        req = broker.poll()
+        if req is None:
+            return None
+        cancel = getattr(req, "cancel", None)
+        if cancel is not None and cancel.is_set():
+            req.abort()
+            continue
+        return req
+
+
+def _drain_reported_cost(model: Any) -> float | None:
+    """Reported turn spend from a cost-aware model, else None (fail soft)."""
+    take = getattr(model, "take_reported_costs", None)
+    if not callable(take):
+        take = getattr(getattr(model, "model", None), "take_reported_costs", None)
+        if not callable(take):
+            return None
+    try:
+        from strands_code_cli.cost.reported_cost import sum_reported_costs
+
+        return sum_reported_costs(take())
+    except Exception:
+        return None
+
+
+def _cancel_agent_background_tasks(agent: Any) -> None:
+    """Cancel outstanding background tasks on ``agent`` when supported."""
+    cancel = getattr(agent, "cancel", None)
+    if not callable(cancel):
+        return
+    try:
+        cancel(cancel_background_tasks=True)
+    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+        logger.warning("Agent background cancel failed: %s", exc)
+
+
+def _shutdown_agent(agent: Any) -> None:
+    """Run ``agent.shutdown()`` at session exit when supported."""
+    shutdown = getattr(agent, "shutdown", None)
+    if not callable(shutdown):
+        return
+    try:
+        shutdown()
+    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+        logger.warning("Agent shutdown failed: %s", exc)
+
+
+def _teardown_btw_agent(btw_agent: Any) -> None:
+    """Cancel background tasks, close REPLs, shut down, and unregister a side agent."""
+    if btw_agent is None:
+        return
+    _cancel_agent_background_tasks(btw_agent)
+    close_agent_repls(btw_agent)
+    _shutdown_agent(btw_agent)
+    gate = gate_for(btw_agent) or getattr(btw_agent, "_policy_gate", None)
+    unregister = getattr(gate, "unregister_agent", None)
+    if callable(unregister):
+        try:
+            unregister(btw_agent)
+        except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+            logger.warning("Btw gate unregister failed: %s", exc)
+
+
+def _message_text(message: Any) -> str:
+    """Join the text blocks of one Strands message dict ("" when none)."""
+    if not isinstance(message, dict):
+        return ""
+    parts = [
+        block["text"]
+        for block in message.get("content", []) or []
+        if isinstance(block, dict) and isinstance(block.get("text"), str)
+    ]
+    return "\n".join(p for p in parts if p)
+
+
+def _result_text(agent: Any, result: Any) -> str:
+    """Best-effort text of one agent-turn result (revise/init consumers)."""
+    if isinstance(result, str):
+        return result
+    text = getattr(result, "text", None)
+    if isinstance(text, str) and text:
+        return text
+    found = _message_text(getattr(result, "message", None))
+    if found:
+        return found
+    history = getattr(agent, "messages", None)
+    if isinstance(history, list):
+        for entry in reversed(history):
+            if isinstance(entry, dict) and entry.get("role") == "assistant":
+                found = _message_text(entry)
+                if found:
+                    return found
+    return ""
+
+
+def _finish_btw_turn(
+    btw: BtwContext, btw_agent: Any, future: Any, question: str
+) -> None:
+    """Reap one side turn: hold its Q&A for the boundary flush."""
+    from strands_code_cli.model.model_switch import model_id_of
+
+    try:
+        try:
+            result = future.result()
+        except Exception as exc:  # noqa: BLE001 — side failure must never fail the main turn
+            if worker_cancelled(exc):
+                render_btw_cancelled(question)
+                return
+            render_btw_error(question, exc)
+            return
+        side_model = getattr(btw_agent, "model", None)
+        reported = _drain_reported_cost(side_model)
+        side_model_id = model_id_of(side_model, "")
+        btw.pending.append(
+            (question, _result_text(btw_agent, result), result, reported, side_model_id)
+        )
+        btw.done = True
+    finally:
+        _teardown_btw_agent(btw_agent)
+
 
 _PUMP_RESUME = "resume"
 """Pump interrupt verdict: continue pumping (no unwinding cancel)."""

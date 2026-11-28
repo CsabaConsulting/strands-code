@@ -30,6 +30,10 @@ from strands_code_cli.cost.cost_context import (
     usage_line,
     window_for,
 )
+from strands_code_cli.dispatch.attachments import (
+    discover_workspace_files,
+    prepare_turn_prompt,
+)
 from strands_code_cli.dispatch.core import (
     apply_approved_proposal,
     apply_memory_section,
@@ -37,17 +41,27 @@ from strands_code_cli.dispatch.core import (
     read_memory_section,
 )
 from strands_code_cli.dispatch.review import ReviewTurnPayload
-from strands_code_cli.entry.provider_config import ProviderConfig
 from strands_code_cli.loop.btw import (
     BTW_IDLE_APPROVAL,
     BtwContext,
     BtwQueue,
     append_btw_turn,
     build_btw_agent,
-    render_btw_cancelled,
     render_btw_dropped,
-    render_btw_error,
     unregister_btw_cancel,
+)
+from strands_code_cli.loop.pump import (
+    CANCEL_CONFIRMED,
+    CANCEL_FIRST_PRESS,
+    CANCEL_STILL,
+    CANCEL_WINDOW_S,
+    _cancel_agent_background_tasks,
+    _drain_reported_cost,
+    _finish_btw_turn,
+    _poll_live,
+    _result_text,
+    _shutdown_agent,
+    _teardown_btw_agent,
 )
 from strands_code_cli.loop.steering import (
     SteeringSlot,
@@ -94,6 +108,7 @@ from strands_code_cli.model.model_switch import (
     supports_streaming_tools,
     to_stash_json,
 )
+from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.platform_io import (
     atomic_write_text,
     ensure_private_dir,
@@ -113,6 +128,7 @@ from strands_code_cli.policy.codeact import (
 from strands_code_cli.policy.diff_gate import DEFAULT_MODE as DEFAULT_DIFF_MODE
 from strands_code_cli.policy.diff_gate import DiffModeState
 from strands_code_cli.policy.mode import PLAN_PREFIX, ModeState
+from strands_code_cli.policy.monty import close_agent_repls
 from strands_code_cli.policy.policy_gate import (
     TurnCancelled,
     broker_for,
@@ -121,23 +137,10 @@ from strands_code_cli.policy.policy_gate import (
     worker_cancelled,
 )
 from strands_code_cli.session.session_index import SessionIndex, rich_stash_path
-from strands_code_cli.ui.attachments import (
-    discover_workspace_files,
-    prepare_turn_prompt,
-)
-from strands_code_cli.ui.choice import radio_choice
 from strands_code_cli.ui.console import console, sanitize_display, sanitize_line
-from strands_code_cli.ui.output import output_context, print_plain
+from strands_code_cli.ui.output import output_context, print_plain, prompt_inline
 
 logger = logging.getLogger(__name__)
-
-
-def _prompt_inline(text: str) -> None:
-    """Write an inline no-markup prompt without newline and flush before input()."""
-    console.print(text, end="", markup=False, highlight=False)
-    if hasattr(console.file, "flush"):
-        console.file.flush()
-
 
 _emitted_chain_skip_notes: set[str] = set()
 """D-03 skip notes already printed this session (tests reset by attribute)."""
@@ -238,97 +241,6 @@ def _maybe_auto_title(
         index.update_title(session_id, title)
     except (KeyError, ValueError) as exc:
         logger.warning("Auto-title skipped for session %s: %s", session_id, exc)
-
-
-CANCEL_WINDOW_S = 5.0
-"""Second-press window for two-press cancel (LOOP-04, D-13)."""
-
-CANCEL_FIRST_PRESS = "Cancelling after the current step… press Ctrl-C again to confirm."
-CANCEL_CONFIRMED = "Cancel confirmed — partial work kept."
-CANCEL_STILL = "Still cancelling — graceful stop already requested; the current step finishes first."
-
-
-def resolve_cancel_targets(choice: str | None) -> tuple[str, ...]:
-    """Map a cancel-chooser answer to the cancel events to set (D-08).
-
-    Unknown answers (None/ESC, anything unexpected) map to the empty
-    tuple: fail closed, cancel nothing, the turn continues.
-    """
-    if choice == "main":
-        return ("main",)
-    if choice == "btw":
-        return ("btw",)
-    if choice == "both":
-        return ("main", "btw")
-    return ()
-
-
-def ask_cancel_target() -> str | None:
-    """Ask which worker to cancel; None fails closed (cancel nothing).
-
-    Holds the stdin guard for the dialog, mirroring ``ask()`` — the
-    steering reader never steals chooser keys. No tty (tests, pipes)
-    denies the prompt with None instead of crashing the turn. Ctrl-C
-    inside the chooser propagates as KeyboardInterrupt — the caller
-    escalates that to cancelling both.
-    """
-    try:
-        with gate_open.hold():
-            return radio_choice(
-                "Cancel which?",
-                (("main", "Main task"), ("btw", "Side answer"), ("both", "Both")),
-            )
-    except RuntimeError:
-        return None  # no tty: fail closed, the turn continues
-
-
-def _choose_cancel_targets() -> tuple[str, ...]:
-    """Run the chooser; Ctrl-C inside escalates to both.
-
-    The executor shutdown below the pump waits for both workers, so an
-    interrupt that carries no answer must still name targets —
-    returning empty there would park shutdown on uncancelled workers.
-    """
-    try:
-        return resolve_cancel_targets(ask_cancel_target())
-    except KeyboardInterrupt:
-        return ("main", "btw")
-
-
-def _poll_live(broker: Any) -> Any:
-    """Next live approval request, skipping dead workers' (D-08, G-7-2 F-1).
-
-    The pump is the only choke point that sees both workers: a request
-    whose waiter's cancel event is already set belongs to a dead worker
-    (cancel landed after queueing, or the pump won the poll race), so
-    it is aborted — never served as a phantom dialog — and polling
-    continues. ``cancel=None`` (legacy/tests) always serves.
-    """
-    while True:
-        req = broker.poll()
-        if req is None:
-            return None
-        cancel = getattr(req, "cancel", None)
-        if cancel is not None and cancel.is_set():
-            req.abort()
-            continue
-        return req
-
-
-def _drain_reported_cost(model: Any) -> float | None:
-    """Reported turn spend from a cost-aware model, else None (fail soft)."""
-    take = getattr(model, "take_reported_costs", None)
-    if not callable(take):
-        # Agent-shaped callers carry the capture on the serving model.
-        take = getattr(getattr(model, "model", None), "take_reported_costs", None)
-        if not callable(take):
-            return None
-    try:
-        from strands_code_cli.cost.reported_cost import sum_reported_costs
-
-        return sum_reported_costs(take())
-    except Exception:
-        return None
 
 
 _UNSET: Any = object()
@@ -455,35 +367,6 @@ def maybe_auto_compact(agent: Any, current_model: str) -> str | None:
         return None
     kept = compact_messages(agent, summarize=lambda old: model_summarize(agent, old))
     return f"Context at {pct:.0f}% — auto-compacted, {kept} recent messages kept."
-
-
-def _finish_btw_turn(
-    btw: BtwContext, btw_agent: Any, future: Any, question: str
-) -> None:
-    """Reap one side turn: hold its Q&A for the boundary flush.
-
-    Main-thread only. A side failure renders fenced and never raises
-    into the main turn; ``agent.messages`` is untouched here — the
-    boundary flush owns history.
-    """
-    try:
-        try:
-            result = future.result()
-        except Exception as exc:  # noqa: BLE001 — side failure must never fail the main turn
-            if worker_cancelled(exc):
-                render_btw_cancelled(question)
-                return
-            render_btw_error(question, exc)
-            return
-        side_model = getattr(btw_agent, "model", None)
-        reported = _drain_reported_cost(side_model)
-        side_model_id = model_id_of(side_model, "")
-        btw.pending.append(
-            (question, _result_text(btw_agent, result), result, reported, side_model_id)
-        )
-        btw.done = True
-    finally:
-        _teardown_btw_agent(btw_agent)
 
 
 def _route_side_spawn(
@@ -970,46 +853,6 @@ def _note_dropped_side(btw: BtwContext, broker: Any) -> None:
         return
     waiting = broker is not None and broker.has_pending
     render_btw_dropped(btw.live_question or "", waiting)
-
-
-def _cancel_agent_background_tasks(agent: Any) -> None:
-    """Cancel outstanding background tasks on ``agent`` when supported."""
-    cancel = getattr(agent, "cancel", None)
-    if not callable(cancel):
-        return
-    try:
-        cancel(cancel_background_tasks=True)
-    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
-        logger.warning("Agent background cancel failed: %s", exc)
-
-
-def _shutdown_agent(agent: Any) -> None:
-    """Run ``agent.shutdown()`` at session exit when supported."""
-    shutdown = getattr(agent, "shutdown", None)
-    if not callable(shutdown):
-        return
-    try:
-        shutdown()
-    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
-        logger.warning("Agent shutdown failed: %s", exc)
-
-
-def _teardown_btw_agent(btw_agent: Any) -> None:
-    """Cancel background tasks, close REPLs, shut down, and unregister a side agent."""
-    if btw_agent is None:
-        return
-    from strands_code_cli.sandbox.monty import close_agent_repls
-
-    _cancel_agent_background_tasks(btw_agent)
-    close_agent_repls(btw_agent)
-    _shutdown_agent(btw_agent)
-    gate = gate_for(btw_agent) or getattr(btw_agent, "_policy_gate", None)
-    unregister = getattr(gate, "unregister_agent", None)
-    if callable(unregister):
-        try:
-            unregister(btw_agent)
-        except Exception as exc:  # noqa: BLE001 — best-effort cleanup
-            logger.warning("Btw gate unregister failed: %s", exc)
 
 
 def _handle_turn_cancel(
@@ -1724,7 +1567,7 @@ def _review_answer() -> str:
         return picked if picked in ("approve", "deny", "revise") else "deny"
     # Same stream discipline as the gate: print the prompt, then bare
     # input() so echo stays on the prompt line.
-    _prompt_inline("approve / deny / revise [deny]: ")
+    prompt_inline(console, "approve / deny / revise [deny]: ")
     typed = input().strip().lower()
     if typed in ("approve", "a", "y", "yes"):
         return "approve"
@@ -1780,7 +1623,7 @@ def review_memory_queue(
                 answer = _review_answer()
                 instruction = ""
                 if answer == "revise":
-                    _prompt_inline("Describe the change in words: ")
+                    prompt_inline(console, "Describe the change in words: ")
                     instruction = input().strip()
         except KeyboardInterrupt:
             break
@@ -1828,42 +1671,6 @@ def _first_fence(text: str) -> tuple[str | None, str]:
     return block, summary
 
 
-def _message_text(message: Any) -> str:
-    """Join the text blocks of one Strands message dict ("" when none)."""
-    if not isinstance(message, dict):
-        return ""
-    parts = [
-        block["text"]
-        for block in message.get("content", []) or []
-        if isinstance(block, dict) and isinstance(block.get("text"), str)
-    ]
-    return "\n".join(p for p in parts if p)
-
-
-def _result_text(agent: Any, result: Any) -> str:
-    """Best-effort text of one agent-turn result (revise/init consumers).
-
-    Prefers the result's own text/message payload, then the last
-    assistant text in history; empty string when nothing is found.
-    """
-    if isinstance(result, str):
-        return result
-    text = getattr(result, "text", None)
-    if isinstance(text, str) and text:
-        return text
-    found = _message_text(getattr(result, "message", None))
-    if found:
-        return found
-    history = getattr(agent, "messages", None)
-    if isinstance(history, list):
-        for entry in reversed(history):
-            if isinstance(entry, dict) and entry.get("role") == "assistant":
-                found = _message_text(entry)
-                if found:
-                    return found
-    return ""
-
-
 def _revise_answer() -> str:
     """One accept/revert/iterate answer; anything unclear fails closed to revert."""
     if sys.stdin.isatty():
@@ -1882,7 +1689,7 @@ def _revise_answer() -> str:
         except RuntimeError:
             return "revert"
         return picked if picked in ("accept", "revert", "iterate") else "revert"
-    _prompt_inline("accept / revert / iterate [revert]: ")
+    prompt_inline(console, "accept / revert / iterate [revert]: ")
     typed = input().strip().lower()
     if typed in ("accept", "a", "y", "yes"):
         return "accept"
@@ -1925,7 +1732,7 @@ def consume_revise_turn(
             answer = _revise_answer()
             instruction = ""
             if answer == "iterate":
-                _prompt_inline("Describe the change in words: ")
+                prompt_inline(console, "Describe the change in words: ")
                 instruction = input().strip()
     except KeyboardInterrupt:
         revise_state.disarm()
@@ -2817,8 +2624,6 @@ def _close_loop_session(
     the session is over, so D-11's never-cut rule yields to a clean
     exit — and the pool join waits for the abort, never for full work.
     """
-    from strands_code_cli.sandbox.monty import close_agent_repls
-
     _drain_idle_btw(agent, btw, broker, current_model, session_turns, from_exit=True)
     _note_dropped_side(btw, broker)
     live_btw_agent = btw.live_agent if btw.has_live else None

@@ -25,8 +25,8 @@ import shutil
 import sys
 from typing import Any, Sequence
 
-from strands_code_cli.loop.steering import stdin_guard
 from strands_code_cli.ui.console import sanitize_display
+from strands_code_cli.ui.stdin_guard import stdin_guard
 
 CANCELLED = object()
 """Sentinel: the user pressed Ctrl-C inside the dialog (must re-raise)."""

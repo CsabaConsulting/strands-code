@@ -51,13 +51,9 @@ _OPENROUTER_DECISION_MODELS_URL = (
 )
 """Public endpoint: decision-capable models only, no key needed (D-06)."""
 
-_ROUTE_PREFIXES = ("global.", "us.", "eu.", "apac.", "au.", "jp.")
-"""Cross-region routing prefixes (mirrors model_switch; routed ids skip live).
-
-A routed id (``us.anthropic...``) pays cross-region pricing, not the base
-on-demand records below, so it must NOT match them — it falls through to
-LiteLLM (which prices routed forms) or the static table.
-"""
+ROUTE_PREFIXES = ("global.", "us.", "eu.", "apac.", "au.", "jp.")
+"""Cross-region routing prefixes (reused across cost and model; routed ids skip live)."""
+_ROUTE_PREFIXES = ROUTE_PREFIXES
 
 _REGION_PREFIX_RE = re.compile(r"^[A-Z]{2,4}[0-9]?-")
 _USAGE_RE = re.compile(r"^(?P<core>.+)-(?P<direction>input|output)-tokens(?P<tier>.*)$")

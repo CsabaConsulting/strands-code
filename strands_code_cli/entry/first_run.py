@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Mapping
-from typing import Any
+from collections.abc import Callable
 
 import typer
 
+from strands_code_cli.model.credentials import (
+    AMBIENT_DEFAULT_MODELS,
+    LITELLM_ANY_KEYS,
+    META_DEFAULT_BASE_URL,
+    PROVIDER_ENV_KEYS,
+    has_google_credentials,
+    is_google_vertex_enabled,
+    meta_base_url,
+)
+from strands_code_cli.model.provider_config import _validate_base_url
 from strands_code_cli.model.provider_id import provider_of
+from strands_code_cli.platform_io import TRUTHY, nonempty_env
 
 logger = logging.getLogger(__name__)
 
@@ -22,42 +32,9 @@ BEDROCK_SETUP_POINTER = (
     "then relaunch."
 )
 
-META_DEFAULT_BASE_URL = "https://api.meta.ai/v1"
-
-_TRUTHY = frozenset({"1", "true", "yes"})
-
-_PROVIDER_ENV_KEYS: dict[str, tuple[str, ...]] = {
-    "anthropic": ("ANTHROPIC_API_KEY",),
-    "openai": ("OPENAI_API_KEY",),
-    "meta": ("MODEL_API_KEY", "META_API_KEY"),
-    "openrouter": ("OPENROUTER_API_KEY", "LITELLM_API_KEY"),
-}
-
-_AMBIENT_DEFAULT_MODELS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("anthropic/claude-sonnet-5-5", ("ANTHROPIC_API_KEY",)),
-    ("openai/gpt-6.2-sol", ("OPENAI_API_KEY",)),
-    ("meta/muse-spark-1.3-contributor", ("MODEL_API_KEY", "META_API_KEY")),
-)
-
-_LITELLM_ANY_KEYS = (
-    "OPENROUTER_API_KEY",
-    "LITELLM_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY",
-    "MODEL_API_KEY",
-    "META_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-)
-
-
-def _nonempty(name: str, env: Mapping[str, str] | None = None) -> bool:
-    source = os.environ if env is None else env
-    return bool((source.get(name) or "").strip())
-
 
 def _is_truthy(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in _TRUTHY
+    return os.environ.get(name, "").strip().lower() in TRUTHY
 
 
 def _fail_preflight(message: str) -> None:
@@ -65,147 +42,20 @@ def _fail_preflight(message: str) -> None:
     raise typer.Exit(code=2)
 
 
-def _is_google_vertex_enabled(env: Mapping[str, str] | None = None) -> bool:
-    """Match google.genai BaseApiClient Vertex AI env precedence and truthiness."""
-    source = os.environ if env is None else env
-    ent = source.get("GOOGLE_GENAI_USE_ENTERPRISE")
-    if ent is not None:
-        return ent.lower() in ("true", "1")
-    vtx = source.get("GOOGLE_GENAI_USE_VERTEXAI")
-    if vtx is not None:
-        return vtx.lower() in ("true", "1")
-    return False
-
-
 def _validate_google_env() -> None:
     """Reject mutually exclusive or incomplete Google Vertex configuration."""
-    if not _is_google_vertex_enabled():
+    if not is_google_vertex_enabled():
         return
-    if _nonempty("GOOGLE_API_KEY") or _nonempty("GEMINI_API_KEY"):
+    if nonempty_env("GOOGLE_API_KEY") or nonempty_env("GEMINI_API_KEY"):
         _fail_preflight(
             "GOOGLE_GENAI_USE_VERTEXAI and GOOGLE_API_KEY / GEMINI_API_KEY are "
             "mutually exclusive; unset one before launching."
         )
-    if not _nonempty("GOOGLE_CLOUD_PROJECT"):
+    if not nonempty_env("GOOGLE_CLOUD_PROJECT"):
         _fail_preflight(
             "GOOGLE_CLOUD_PROJECT is required when GOOGLE_GENAI_USE_VERTEXAI is set "
             "(also set GOOGLE_CLOUD_LOCATION=global for Gemini 2.5/3.x models)."
         )
-
-
-def has_google_credentials() -> bool:
-    """Return True when valid Gemini API key or Vertex ADC configuration is set."""
-    has_key = _nonempty("GOOGLE_API_KEY") or _nonempty("GEMINI_API_KEY")
-    if _is_google_vertex_enabled():
-        return not has_key and _nonempty("GOOGLE_CLOUD_PROJECT")
-    return has_key
-
-
-def has_openai_credentials(env: Mapping[str, str] | None = None) -> bool:
-    """Return True when non-empty OpenAI API key presence is configured."""
-    return _nonempty("OPENAI_API_KEY", env)
-
-
-def has_anthropic_credentials(env: Mapping[str, str] | None = None) -> bool:
-    """Return True when non-empty Anthropic API key presence is configured."""
-    return _nonempty("ANTHROPIC_API_KEY", env)
-
-
-def has_meta_credentials(env: Mapping[str, str] | None = None) -> bool:
-    """Return True when non-empty Meta Model API key presence is configured."""
-    return _nonempty("MODEL_API_KEY", env) or _nonempty("META_API_KEY", env)
-
-
-def has_litellm_credentials(env: Mapping[str, str] | None = None) -> bool:
-    """Return True when any recognized LiteLLM/OpenRouter backend key is set."""
-    return any(_nonempty(key, env) for key in _LITELLM_ANY_KEYS)
-
-
-def meta_api_key(env: Mapping[str, str] | None = None) -> str | None:
-    """Return configured Meta API key (MODEL_API_KEY primary, META_API_KEY fallback)."""
-    source = os.environ if env is None else env
-    for name in ("MODEL_API_KEY", "META_API_KEY"):
-        val = (source.get(name) or "").strip()
-        if val:
-            return val
-    return None
-
-
-def openai_base_url(env: Mapping[str, str] | None = None) -> str | None:
-    """Return validated OpenAI base URL override from ``OPENAI_BASE_URL``, else None."""
-    from strands_code_cli.entry.provider_config import _validate_base_url
-
-    source = os.environ if env is None else env
-    raw = (source.get("OPENAI_BASE_URL") or "").strip()
-    if not raw:
-        return None
-    _validate_base_url(raw)
-    return raw.rstrip("/")
-
-
-def meta_base_url(env: Mapping[str, str] | None = None) -> str:
-    """Return validated Meta Model API base URL (defaulting to api.meta.ai/v1)."""
-    from strands_code_cli.entry.provider_config import _validate_base_url
-
-    source = os.environ if env is None else env
-    raw = (source.get("META_BASE_URL") or "").strip()
-    if not raw:
-        return META_DEFAULT_BASE_URL
-    _validate_base_url(raw)
-    return raw.rstrip("/")
-
-
-def disable_cwd_dotenv() -> None:
-    """Block implicit CWD .env auto-loading in third-party dependencies (T-14-02).
-
-    ``smolagents.remote_executors`` and ``litellm._process_defaults`` invoke
-    ``dotenv.load_dotenv()`` on import, letting an untrusted repository ``.env``
-    populate credential and endpoint env vars silently into ``os.environ``.
-    Explicit ``dotenv_path`` or ``stream`` loads still delegate normally.
-    """
-    try:
-        import dotenv
-        import dotenv.main as dotenv_main
-    except ImportError:
-        return
-
-    original = dotenv_main.load_dotenv
-    if not getattr(original, "_strands_code_cwd_guarded", False):
-
-        def _guarded_load_dotenv(
-            dotenv_path: Any = None,
-            stream: Any = None,
-            *args: Any,
-            **kwargs: Any,
-        ) -> bool:
-            if dotenv_path is None and stream is None:
-                return False
-            return bool(original(dotenv_path, stream, *args, **kwargs))
-
-        _guarded_load_dotenv._strands_code_cwd_guarded = True  # type: ignore[attr-defined]
-        dotenv.load_dotenv = _guarded_load_dotenv
-        dotenv_main.load_dotenv = _guarded_load_dotenv
-
-    original_values = dotenv_main.dotenv_values
-    if not getattr(original_values, "_strands_code_cwd_guarded", False):
-
-        def _guarded_dotenv_values(
-            dotenv_path: Any = None,
-            stream: Any = None,
-            *args: Any,
-            **kwargs: Any,
-        ) -> dict[str, Any]:
-            if dotenv_path is None and stream is None:
-                return {}
-            return dict(original_values(dotenv_path, stream, *args, **kwargs))
-
-        _guarded_dotenv_values._strands_code_cwd_guarded = True  # type: ignore[attr-defined]
-        dotenv.dotenv_values = _guarded_dotenv_values
-        dotenv_main.dotenv_values = _guarded_dotenv_values
-
-
-def _provider_of(model: str) -> str:
-    return provider_of(model, unwrap_litellm=True)
 
 
 def _default_probe() -> None:
@@ -221,7 +71,7 @@ def _default_probe() -> None:
 
 
 def _run_bedrock_probe(probe: Callable[[], None] | None) -> None:
-    if _is_truthy("STRANDS_BOX") or _nonempty("AWS_BEARER_TOKEN_BEDROCK"):
+    if _is_truthy("STRANDS_BOX") or nonempty_env("AWS_BEARER_TOKEN_BEDROCK"):
         return
     check = probe if probe is not None else _default_probe
     try:
@@ -258,8 +108,6 @@ _ENV_BASE_URL_VARS: dict[str, str] = {
 
 def _env_custom_base_url(provider: str) -> str | None:
     """Return validated custom env base_url for ``provider`` (excluding default Meta URL)."""
-    from strands_code_cli.entry.provider_config import _validate_base_url
-
     env_name = _ENV_BASE_URL_VARS.get(provider)
     if not env_name:
         return None
@@ -286,7 +134,7 @@ def _validate_meta_env() -> None:
 
 def _probe_bedrock_or_openrouter_pointer(probe: Callable[[], None] | None) -> None:
     """Allow Bedrock/Box launches when an OpenRouter/LiteLLM key is only for routing."""
-    if _is_truthy("STRANDS_BOX") or _nonempty("AWS_BEARER_TOKEN_BEDROCK"):
+    if _is_truthy("STRANDS_BOX") or nonempty_env("AWS_BEARER_TOKEN_BEDROCK"):
         return
     check = probe if probe is not None else _default_probe
     try:
@@ -320,14 +168,14 @@ def _check_explicit_provider(
                 "GOOGLE_CLOUD_PROJECT."
             )
         return
-    if provider in _PROVIDER_ENV_KEYS:
+    if provider in PROVIDER_ENV_KEYS:
         effective_url = base_url or _env_custom_base_url(provider)
         if provider in ("openai", "anthropic", "meta", "openrouter") and effective_url:
             return
         if provider == "openrouter" and _is_truthy("STRANDS_BOX"):
             return
-        keys = _PROVIDER_ENV_KEYS[provider]
-        if not any(_nonempty(name) for name in keys):
+        keys = PROVIDER_ENV_KEYS[provider]
+        if not any(nonempty_env(name) for name in keys):
             joined = " or ".join(keys)
             _fail_preflight(f"Missing credentials for {provider}. Set {joined}.")
         return
@@ -336,7 +184,7 @@ def _check_explicit_provider(
             base_url
             or _env_custom_base_url("litellm")
             or _is_truthy("STRANDS_BOX")
-            or any(_nonempty(key) for key in _LITELLM_ANY_KEYS)
+            or any(nonempty_env(key) for key in LITELLM_ANY_KEYS)
         ):
             return
         _fail_preflight(
@@ -360,34 +208,21 @@ def preflight_credentials(
     model: str | None = None,
     base_url: str | None = None,
 ) -> str | None:
-    """Validate credentials for the target provider or auto-pick from env.
-
-    Checks non-empty env presence only (never key prefixes) so Strands Box
-    ``strands_box_...`` phantom tokens pass. Skips ``sts.get_caller_identity()``
-    for non-AWS providers and whenever ``STRANDS_BOX=1``.
-
-    Args:
-        probe: Injectable credential check for offline tests; the ambient
-            STS probe is used when omitted.
-        model: Explicit session/configured model reference, if any.
-        base_url: Optional custom endpoint host from ProviderConfig.
-
-    Returns:
-        An auto-selected ``provider/model`` string inferred from ambient
-        credentials when ``model`` is ``None``, else ``None``.
-    """
+    """Validate credentials for the target provider or auto-pick from env."""
     if model is not None:
-        _check_explicit_provider(_provider_of(model), base_url, probe)
+        _check_explicit_provider(
+            provider_of(model, unwrap_litellm=True), base_url, probe
+        )
         return None
     _validate_google_env()
     if has_google_credentials():
         return "google/gemini-3.8-flash"
-    for candidate, keys in _AMBIENT_DEFAULT_MODELS:
-        if any(_nonempty(name) for name in keys):
+    for candidate, keys in AMBIENT_DEFAULT_MODELS:
+        if any(nonempty_env(name) for name in keys):
             if candidate.startswith("meta/"):
                 _validate_meta_env()
             return candidate
-    if _nonempty("OPENROUTER_API_KEY") or _nonempty("LITELLM_API_KEY"):
+    if nonempty_env("OPENROUTER_API_KEY") or nonempty_env("LITELLM_API_KEY"):
         _probe_bedrock_or_openrouter_pointer(probe)
         return None
     _run_bedrock_probe(probe)

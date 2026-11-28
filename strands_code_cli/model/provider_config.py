@@ -1,9 +1,8 @@
-"""Persisted provider choice for the CLI entry path (D-06)."""
+"""Persisted provider choice and session-start toggle defaults (D-06)."""
 
 from __future__ import annotations
 
 import logging
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,12 +12,15 @@ import platformdirs
 import yaml
 
 from strands_code_cli.model.provider_id import provider_of
-from strands_code_cli.platform_io import atomic_write_text, refuse_symlink
-from strands_code_cli.policy.codeact import CodeactState
+from strands_code_cli.platform_io import (
+    APP_CONFIG_DIR_NAME,
+    atomic_write_text,
+    has_unsafe_chars,
+    refuse_symlink,
+)
 
 logger = logging.getLogger(__name__)
 
-_CONFIG_DIR_NAME = "strands-code"
 _CONFIG_FILE_NAME = "config.yaml"
 
 _KNOWN_KEYS = {
@@ -30,13 +32,14 @@ _KNOWN_KEYS = {
     "memory_mode",
 }
 VALID_API_MODES = ("responses", "chat")
+VALID_CODEACT_MODES = ("tool", "code", "both")
 VALID_DIFF_MODES = ("on-demand", "auto")
 VALID_MEMORY_MODES = ("curate", "silent")
 
 
 def default_config_path() -> Path:
     """User config file path (platformdirs home, never a repo-relative path)."""
-    return Path(platformdirs.user_config_dir(_CONFIG_DIR_NAME)) / _CONFIG_FILE_NAME
+    return Path(platformdirs.user_config_dir(APP_CONFIG_DIR_NAME)) / _CONFIG_FILE_NAME
 
 
 def _provider_of_model(model: str) -> str:
@@ -44,20 +47,9 @@ def _provider_of_model(model: str) -> str:
     return provider_of(model, unwrap_litellm=True)
 
 
-def _has_unsafe_str_chars(value: str) -> bool:
-    """True when ``value`` contains whitespace or ASCII/C1/Bidi control chars."""
-    return any(
-        ch.isspace()
-        or ord(ch) < 32
-        or ord(ch) == 127
-        or unicodedata.category(ch) in ("Cc", "Cf")
-        for ch in value
-    )
-
-
 def _validate_base_url(base_url: str) -> None:
     """Validate persisted custom endpoint host: http(s) URL without embedded creds/query."""
-    if not base_url or _has_unsafe_str_chars(base_url):
+    if not base_url or has_unsafe_chars(base_url):
         raise ValueError(
             "Provider config 'base_url' must be a non-empty URL without whitespace or control characters"
         )
@@ -91,7 +83,7 @@ def _validate_provider_fields(
 ) -> None:
     """Validate persisted provider configuration field types and enums."""
     if model is not None:
-        if not isinstance(model, str) or not model or _has_unsafe_str_chars(model):
+        if not isinstance(model, str) or not model or has_unsafe_chars(model):
             raise ValueError(
                 "Provider config 'model' must be a non-empty model id without whitespace or control characters"
             )
@@ -101,7 +93,7 @@ def _validate_provider_fields(
         _validate_base_url(base_url)
     enum_checks: tuple[tuple[str, Any, tuple[str, ...]], ...] = (
         ("api_mode", api_mode, VALID_API_MODES),
-        ("codeact", codeact, CodeactState.VALID),
+        ("codeact", codeact, VALID_CODEACT_MODES),
         ("diff_mode", diff_mode, VALID_DIFF_MODES),
         ("memory_mode", memory_mode, VALID_MEMORY_MODES),
     )
@@ -114,13 +106,7 @@ def _validate_provider_fields(
 
 @dataclass
 class ProviderConfig:
-    """Persisted provider choice and session-start toggle defaults.
-
-    The loaded ``model`` string feeds ``create_harness`` as a constructor
-    kwarg; the file holds only non-secret provider settings and optional
-    startup defaults (``codeact``, ``diff_mode``, ``memory_mode``) for
-    session-sticky toggles — never credentials.
-    """
+    """Persisted provider choice and session-start toggle defaults."""
 
     model: str | None = None
     base_url: str | None = None
@@ -131,11 +117,7 @@ class ProviderConfig:
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> ProviderConfig:
-        """Load config fail-soft: missing or corrupt files yield defaults.
-
-        Raises:
-            ValueError: On unknown keys, invalid field types, or invalid enum values.
-        """
+        """Load config fail-soft: missing or corrupt files yield defaults."""
         resolved = Path(path) if path is not None else default_config_path()
         refuse_symlink(resolved, "provider config", max_ancestors=1)
         if not resolved.exists():
@@ -177,11 +159,7 @@ class ProviderConfig:
         )
 
     def save_model_choice(self, model: str, path: str | Path | None = None) -> Path:
-        """Persist a /model switch keeping other keys (never credentials).
-
-        Clears ``base_url`` and ``api_mode`` when switching across providers so
-        one vendor's API key never routes to another vendor's custom proxy host.
-        """
+        """Persist a /model switch keeping other keys (never credentials)."""
         if not isinstance(model, str):
             raise ValueError("Provider config 'model' must be a string")
         if self.model is not None and _provider_of_model(
@@ -193,14 +171,7 @@ class ProviderConfig:
         return self.save(path)
 
     def save(self, path: str | Path | None = None) -> Path:
-        """Persist the provider choice; creates the config home when needed.
-
-        Args:
-            path: Override for tests; defaults to the platformdirs home.
-
-        Returns:
-            The config file path written.
-        """
+        """Persist the provider choice; creates the config home when needed."""
         _validate_provider_fields(
             model=self.model,
             base_url=self.base_url,

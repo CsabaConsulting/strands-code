@@ -137,11 +137,24 @@ class TestMerge:
 
         import strands_code_cli.model.model_capabilities as caps
         from strands_code_cli.cost.cost_context import context_report
+        from strands_code_cli.dispatch.core import _context_message
 
         monkeypatch.setattr(caps, "active_overrides", lambda: [CapabilityOverride()])
-        report = context_report(SimpleNamespace(messages=[]), "bedrock/x")
+        report = context_report(
+            SimpleNamespace(messages=[]),
+            "bedrock/x",
+            override_count=len(caps.active_overrides()),
+        )
         assert "capability overrides: 1 active" in report
+        assert "capability overrides: 1 active" in _context_message(
+            SimpleNamespace(messages=[]), "bedrock/x", []
+        )
         monkeypatch.setattr(caps, "active_overrides", lambda: [])
         assert "capability overrides" not in context_report(
-            SimpleNamespace(messages=[]), "bedrock/x"
+            SimpleNamespace(messages=[]),
+            "bedrock/x",
+            override_count=len(caps.active_overrides()),
+        )
+        assert "capability overrides" not in _context_message(
+            SimpleNamespace(messages=[]), "bedrock/x", []
         )

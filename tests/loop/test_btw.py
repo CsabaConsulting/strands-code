@@ -34,10 +34,10 @@ from strands_code_cli.loop.btw import (
 )
 from strands_code_cli.loop.core import (
     _drain_idle_btw,
-    _finish_btw_turn,
     _invoke_agent,
     _note_dropped_side,
 )
+from strands_code_cli.loop.pump import _finish_btw_turn
 from strands_code_cli.loop.steering import (
     StdinGuard,
     SteeringState,
@@ -1555,9 +1555,9 @@ class TestBtwLiveModelBillingAndReplIsolation:
         self, monkeypatch
     ):
         from strands_code_cli.loop.btw import fresh_tools_for_delegate
-        from strands_code_cli.loop.core import _teardown_btw_agent
+        from strands_code_cli.loop.pump import _teardown_btw_agent
+        from strands_code_cli.policy.monty import MontyPythonInterpreter
         from strands_code_cli.policy.policy_gate import PolicyGateHandler
-        from strands_code_cli.sandbox.monty import MontyPythonInterpreter
 
         non_repl = [object()]
         assert fresh_tools_for_delegate(non_repl) is non_repl
@@ -1795,8 +1795,8 @@ class TestBtwTest5Hardening:
     ):
         from strands_harness.tools.subagent import AgentSpec
 
-        import strands_code_cli.entry.subagent as sub_mod
         import strands_code_cli.loop.btw as btw_mod
+        import strands_code_cli.loop.subagent as sub_mod
 
         sub_captured: dict = {}
         monkeypatch.setattr(

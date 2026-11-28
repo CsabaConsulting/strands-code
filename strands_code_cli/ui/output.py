@@ -40,3 +40,10 @@ def print_plain(console: Console, text: str, *, style: str | None = None) -> Non
     transcript prints of non-constant strings route through here.
     """
     console.print(text, style=style, markup=False)
+
+
+def prompt_inline(console: Console, text: str) -> None:
+    """Write an inline no-markup prompt without newline and flush before input()."""
+    console.print(text, end="", markup=False, highlight=False)
+    if hasattr(console.file, "flush"):
+        console.file.flush()

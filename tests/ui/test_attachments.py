@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from strands_code_cli.dispatch import attachments
 from strands_code_cli.policy.tool_use_guard import validate_content_blocks
-from strands_code_cli.ui import attachments
 
 
 def _git(cwd: Path, *args: str) -> None:

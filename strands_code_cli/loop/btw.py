@@ -509,7 +509,7 @@ def _rebind_btw_tools(
     ):
         kwargs["tools"] = delegated_tools
         return
-    from strands_code_cli.entry.subagent import build_cli_subagent
+    from strands_code_cli.loop.subagent import build_cli_subagent
 
     kwargs["tools"] = [
         build_cli_subagent(btw_holder, subagent_parent_config)

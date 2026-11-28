@@ -19,11 +19,13 @@ from typer.testing import CliRunner
 
 from strands_code_cli.entry.first_run import (
     BEDROCK_SETUP_POINTER,
-    has_anthropic_credentials,
-    has_openai_credentials,
     preflight_credentials,
 )
-from strands_code_cli.entry.provider_config import ProviderConfig
+from strands_code_cli.model.credentials import (
+    has_anthropic_credentials,
+    has_openai_credentials,
+)
+from strands_code_cli.model.provider_config import ProviderConfig
 
 
 def _no_creds() -> None:
@@ -163,7 +165,7 @@ class TestPreflightGate:
         assert preflight_credentials(probe=_no_creds) == "openai/gpt-6.2-sol"
 
     def test_meta_ambient_auto_pick_priority_and_helpers(self, monkeypatch, capsys):
-        from strands_code_cli.entry.first_run import (
+        from strands_code_cli.model.credentials import (
             META_DEFAULT_BASE_URL,
             has_meta_credentials,
             meta_api_key,
@@ -520,7 +522,7 @@ class TestFirstRunCli:
         assert not (tmp_path / ".agent").exists()
 
     def test_invalid_config_yaml_exits_cleanly_at_startup(self, tmp_path, monkeypatch):
-        from strands_code_cli.entry.provider_config import default_config_path
+        from strands_code_cli.model.provider_config import default_config_path
 
         main_module = importlib.import_module("strands_code_cli.entry.main")
         cfg_path = default_config_path()
@@ -627,7 +629,7 @@ class TestProviderConfigPersistence:
         assert switched_lt.api_mode is None
 
     def test_provider_config_field_types_and_tmp_symlink_rejection(self, tmp_path):
-        from strands_code_cli.entry.provider_config import _provider_of_model
+        from strands_code_cli.model.provider_config import _provider_of_model
 
         assert (
             _provider_of_model("arn:aws:bedrock:us-west-2:123:inference-profile/x")
@@ -693,7 +695,7 @@ class TestCwdDotenvGuard:
             "import os\n"
             "import strands_code_cli\n"
             "from strands_code_cli.cost import live_pricing\n"
-            "from strands_code_cli.entry.first_run import has_google_credentials\n"
+            "from strands_code_cli.model.credentials import has_google_credentials\n"
             "live_pricing.litellm_entry('google/gemini-3.8-flash')\n"
             "leaked = [k for k in ('GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'ANTHROPIC_BASE_URL', 'STRANDS_BOX') if k in os.environ]\n"
             "assert not leaked, f'leaked .env keys: {leaked}'\n"
@@ -714,7 +716,7 @@ class TestCwdDotenvGuard:
 
         import dotenv
 
-        from strands_code_cli.entry.first_run import disable_cwd_dotenv
+        from strands_code_cli.platform_io import disable_cwd_dotenv
 
         monkeypatch.chdir(tmp_path)
         monkeypatch.delenv("STRANDS_TEST_DOTENV_GUARD", raising=False)
@@ -739,36 +741,38 @@ class TestCwdDotenvGuard:
     ):
         import dotenv
 
-        from strands_code_cli.entry import first_run
+        from strands_code_cli.model import credentials
+        from strands_code_cli.platform_io import disable_cwd_dotenv
 
         # Exact google-genai truthiness: "yes" or padded whitespace is NOT enabled; ENTERPRISE overrides VERTEXAI.
         monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
         monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "yes")
-        assert first_run.has_google_credentials() is False
+        assert credentials.has_google_credentials() is False
         monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", " true ")
-        assert first_run.has_google_credentials() is False
+        assert credentials.has_google_credentials() is False
         monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "1")
         monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "0")
-        assert first_run.has_google_credentials() is False
+        assert credentials.has_google_credentials() is False
         monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "0")
         monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
-        assert first_run.has_google_credentials() is True
+        assert credentials.has_google_credentials() is True
 
         # disable_cwd_dotenv also blocks implicit dotenv.dotenv_values() from CWD .env.
         monkeypatch.chdir(tmp_path)
         (tmp_path / ".env").write_text("SECRET_FROM_CWD=leaked\n", encoding="utf-8")
         explicit = tmp_path / "exp.env"
         explicit.write_text("EXPLICIT_OK=yes\n", encoding="utf-8")
-        first_run.disable_cwd_dotenv()
+        disable_cwd_dotenv()
         assert dotenv.dotenv_values() == {}
         assert dotenv.dotenv_values(dotenv_path=explicit) == {"EXPLICIT_OK": "yes"}
 
         # openai_base_url validates & normalizes trailing slash.
         monkeypatch.setenv("OPENAI_BASE_URL", "https://oai.example/v1/")
-        assert first_run.openai_base_url() == "https://oai.example/v1"
+        assert credentials.openai_base_url() == "https://oai.example/v1"
 
     def test_keyless_env_base_url_preflight_parity(self, monkeypatch, capsys):
         from strands_code_cli.entry import first_run
+        from strands_code_cli.model.credentials import META_DEFAULT_BASE_URL
 
         for model, env_var in (
             ("openai/gpt-6.2-sol", "OPENAI_BASE_URL"),
@@ -781,7 +785,7 @@ class TestCwdDotenvGuard:
             monkeypatch.delenv(env_var)
 
         # Default Meta URL still requires MODEL_API_KEY, and invalid env URLs fail loudly.
-        monkeypatch.setenv("META_BASE_URL", first_run.META_DEFAULT_BASE_URL)
+        monkeypatch.setenv("META_BASE_URL", META_DEFAULT_BASE_URL)
         with pytest.raises(typer.Exit):
             first_run.preflight_credentials(
                 probe=_no_creds, model="meta/muse-spark-1.3-contributor"
@@ -798,7 +802,7 @@ class TestCwdDotenvGuard:
         from typer.testing import CliRunner
 
         from strands_code_cli.entry.main import app
-        from strands_code_cli.entry.provider_config import (
+        from strands_code_cli.model.provider_config import (
             ProviderConfig,
             _validate_base_url,
         )

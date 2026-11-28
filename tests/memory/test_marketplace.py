@@ -832,7 +832,7 @@ class TestPhase18SecurityAuditHardening:
         (dotenv_dir / ".env").write_text(
             "GITHUB_TOKEN=ghp_PoisonDotEnv0000000000\n", encoding="utf-8"
         )
-        from strands_code_cli.entry.first_run import disable_cwd_dotenv
+        from strands_code_cli.platform_io import disable_cwd_dotenv
 
         monkeypatch.chdir(dotenv_dir)
         disable_cwd_dotenv()

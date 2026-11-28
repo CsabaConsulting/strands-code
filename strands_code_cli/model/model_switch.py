@@ -657,7 +657,7 @@ def _google_discovery_client_kwargs(genai_mod: Any) -> dict[str, Any]:
 
 def _discover_google_models() -> tuple[list[str], bool]:
     """List live Gemini chat models when Google credentials exist."""
-    from strands_code_cli.entry.first_run import has_google_credentials
+    from strands_code_cli.model.credentials import has_google_credentials
 
     if not has_google_credentials():
         return ([], False)
@@ -761,8 +761,8 @@ def _is_openai_chat_model(model_id: str) -> bool:
 
 def _scoped_discovery_base_url(provider: str) -> str | None:
     """Return persisted or env custom endpoint base URL scoped to ``provider``."""
-    from strands_code_cli.entry.first_run import openai_base_url
-    from strands_code_cli.entry.provider_config import ProviderConfig
+    from strands_code_cli.model.credentials import openai_base_url
+    from strands_code_cli.model.provider_config import ProviderConfig
 
     try:
         cfg = ProviderConfig.load()
@@ -787,7 +787,7 @@ def _scoped_discovery_base_url(provider: str) -> str | None:
 
 def _discover_openai_models() -> tuple[list[str], bool]:
     """List live OpenAI chat/reasoning models when OpenAI credentials exist."""
-    from strands_code_cli.entry.first_run import has_openai_credentials
+    from strands_code_cli.model.credentials import has_openai_credentials
 
     has_creds = has_openai_credentials()
     custom_url = _scoped_discovery_base_url("openai")
@@ -855,7 +855,7 @@ def _extract_anthropic_model_meta(item: Any) -> dict[str, Any] | None:
 
 def _discover_anthropic_models() -> tuple[list[str], bool]:
     """List live Anthropic models (caching metadata for 24h) when keyed."""
-    from strands_code_cli.entry.first_run import has_anthropic_credentials
+    from strands_code_cli.model.credentials import has_anthropic_credentials
 
     has_creds = has_anthropic_credentials()
     custom_url = _scoped_discovery_base_url("anthropic")
@@ -937,7 +937,7 @@ def _is_meta_chat_model(model_id: str) -> bool:
 
 def _discover_meta_models() -> tuple[list[str], bool]:
     """List live Meta Muse models from api.meta.ai/v1 when Meta credentials exist."""
-    from strands_code_cli.entry.first_run import (
+    from strands_code_cli.model.credentials import (
         has_meta_credentials,
         meta_api_key,
         meta_base_url,
@@ -1514,8 +1514,8 @@ def build_meta_model(
     from strands.models import CacheConfig
     from strands.models.openai_responses import OpenAIResponsesModel
 
-    from strands_code_cli.entry.first_run import meta_api_key, meta_base_url
-    from strands_code_cli.entry.provider_config import _validate_base_url
+    from strands_code_cli.model.credentials import meta_api_key, meta_base_url
+    from strands_code_cli.model.provider_config import _validate_base_url
 
     normalized = normalize_model_ref(model_ref)
     provider, _, tail = normalized.partition("/")
@@ -1692,12 +1692,12 @@ def _configure_openai_or_meta_base_url(
     if provider == "meta" or not client_args.get("base_url"):
         client_args["base_url"] = cleaned
     if provider == "openai":
-        from strands_code_cli.entry.first_run import has_openai_credentials
+        from strands_code_cli.model.credentials import has_openai_credentials
 
         if not has_openai_credentials() and not client_args.get("api_key"):
             client_args["api_key"] = "not-required"
     elif provider == "litellm":
-        from strands_code_cli.entry.first_run import has_litellm_credentials
+        from strands_code_cli.model.credentials import has_litellm_credentials
 
         if not has_litellm_credentials() and not client_args.get("api_key"):
             client_args["api_key"] = "not-required"
@@ -1713,7 +1713,7 @@ def _configure_anthropic_base_url(resolved: Any, cleaned: str) -> None:
         or "Vertex" in cls_name
     ):
         return
-    from strands_code_cli.entry.first_run import has_anthropic_credentials
+    from strands_code_cli.model.credentials import has_anthropic_credentials
 
     try:
         client.base_url = cleaned
@@ -1732,7 +1732,7 @@ def configure_base_url_for_model(
     """Post-apply a persisted ProviderConfig.base_url without losing harness goodies."""
     if not base_url or not model_id or resolved is None:
         return resolved
-    from strands_code_cli.entry.provider_config import _validate_base_url
+    from strands_code_cli.model.provider_config import _validate_base_url
 
     _validate_base_url(base_url)
     cleaned = base_url.rstrip("/")
@@ -1748,11 +1748,11 @@ def _build_openai_chat_model(normalized: str, base_url: str) -> Any:
     """Build legacy Chat Completions OpenAIModel for custom endpoints."""
     from strands.models.openai import OpenAIModel
 
-    from strands_code_cli.entry.first_run import (
+    from strands_code_cli.model.credentials import (
         has_litellm_credentials,
         has_openai_credentials,
     )
-    from strands_code_cli.entry.provider_config import _validate_base_url
+    from strands_code_cli.model.provider_config import _validate_base_url
 
     _validate_base_url(base_url)
     client_args: dict[str, Any] = {"base_url": base_url.rstrip("/")}
@@ -1833,7 +1833,7 @@ def resolve_harness_model(
         )
     eff_base_url = base_url
     if eff_base_url is None and provider == "openai" and api_mode == "chat":
-        from strands_code_cli.entry.first_run import openai_base_url
+        from strands_code_cli.model.credentials import openai_base_url
 
         try:
             eff_base_url = openai_base_url()
@@ -1934,7 +1934,7 @@ def _custom_web_fetch_model(
     provider = _provider_of(normalized)
     scoped = scoped_base_url(base_url, base_url_provider, normalized)
     if scoped is None and provider == "openai" and api_mode == "chat":
-        from strands_code_cli.entry.first_run import openai_base_url
+        from strands_code_cli.model.credentials import openai_base_url
 
         try:
             scoped = openai_base_url()

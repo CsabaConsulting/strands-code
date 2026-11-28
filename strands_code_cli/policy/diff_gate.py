@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import difflib
 import json
-import re
 import threading
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -41,6 +40,7 @@ from strands_code_cli.policy.core import (
     _is_sensitive_search_input,
 )
 from strands_code_cli.policy.scope import confine, resolve
+from strands_code_cli.session.session_index import SESSION_ID_RE as _SESSION_ID_RE
 from strands_code_cli.ui.console import sanitize_display
 
 DIFF_MODES: tuple[str, ...] = ("on-demand", "auto")
@@ -48,7 +48,6 @@ MODES = DIFF_MODES
 DEFAULT_MODE = "on-demand"
 DIFF_USAGE = "Usage: /diff [on-demand|auto|show [path]|apply [path]|discard [path]]"
 _PENDING_NAME = "pending.json"
-_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 class DiffModeState:

@@ -2315,7 +2315,7 @@ class TestIdleOnlySwap:
 
 class TestModelPersistence:
     def test_save_model_choice_round_trip_no_secrets(self, tmp_path):
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         path = tmp_path / "config.yaml"
         config = ProviderConfig(model="bedrock/old", base_url="https://proxy.local")
@@ -5155,7 +5155,7 @@ class TestMetaModelAdapter:
         from typer.testing import CliRunner
 
         import strands_code_cli.entry.main as entry_main
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         # Unowned config.base_url (owner_provider is None) never leaks via CLI --model override.
         cli_captured: dict = {}
@@ -5383,9 +5383,9 @@ class TestMetaModelAdapter:
         from types import SimpleNamespace
 
         import strands_code_cli.entry.main as entry_main
-        from strands_code_cli.entry.provider_config import _validate_base_url
         from strands_code_cli.loop.core import RichHistory
         from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model.provider_config import _validate_base_url
 
         # 1. Same-model Anthropic/Gemini resume with prior_model preserves signed thinking quietly.
         anth_hist = [
@@ -5612,8 +5612,8 @@ class TestMetaModelAdapter:
         import sys
         import types
 
-        from strands_code_cli.entry.provider_config import ProviderConfig
         from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         fake_boto3 = types.ModuleType("boto3")
         fake_boto3.client = lambda svc, **kw: types.SimpleNamespace(

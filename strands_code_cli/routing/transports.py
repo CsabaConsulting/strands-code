@@ -1025,11 +1025,11 @@ def _estimate_llm_cost(llm_model: str, in_tok: int, out_tok: int) -> float | Non
 
 def _llm_scoped_endpoint(target_model: str) -> tuple[str | None, str | None]:
     """Return scoped ``(base_url, api_mode)`` from ProviderConfig for ``target_model``."""
-    from strands_code_cli.entry.provider_config import ProviderConfig
     from strands_code_cli.model.model_switch import (
         normalize_model_ref,
         scoped_base_url,
     )
+    from strands_code_cli.model.provider_config import ProviderConfig
     from strands_code_cli.model.provider_id import provider_of
 
     try:

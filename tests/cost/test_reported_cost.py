@@ -336,7 +336,8 @@ class TestSideDrainCarrier:
     def test_finished_side_turns_carry_cost_to_rows(self, _litellm_stub):
         from concurrent.futures import Future
 
-        from strands_code_cli.loop.core import _finish_btw_turn, record_turn_metrics
+        from strands_code_cli.loop.core import record_turn_metrics
+        from strands_code_cli.loop.pump import _finish_btw_turn
 
         def _side_agent(cost):
             model = _wrapped(

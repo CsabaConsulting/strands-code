@@ -1221,8 +1221,8 @@ class TestPhase17NyquistBranches:
         from strands.decisions.types import DecisionMetadata
         from strands.types.exceptions import ModelThrottledException
 
-        import strands_code_cli.entry.provider_config as provider_cfg
         import strands_code_cli.model.model_switch as switch_mod
+        import strands_code_cli.model.provider_config as provider_cfg
         import strands_code_cli.routing.core as rc
 
         # 1. Unlisted probability keys rejected by BOTH core and custom wire parser (no StopIteration).

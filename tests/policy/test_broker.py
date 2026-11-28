@@ -21,7 +21,8 @@ from strands.interventions.actions import Proceed
 from strands.types.exceptions import EventLoopException
 
 import strands_code_cli.policy.policy_gate as pg
-from strands_code_cli.loop.core import _invoke_agent, _poll_live
+from strands_code_cli.loop.core import _invoke_agent
+from strands_code_cli.loop.pump import _poll_live
 from strands_code_cli.policy.core import PolicyConfig
 from strands_code_cli.policy.policy_gate import (
     ApprovalBroker,

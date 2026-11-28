@@ -28,8 +28,8 @@ from unittest.mock import patch
 import pytest
 
 from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
-from strands_code_cli.entry.provider_config import ProviderConfig
 from strands_code_cli.memory.skills import BUILTIN_SLASH_HEADS, SkillIndex
+from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.policy.codeact import (
     CODEACT_BOTH_REPLY,
     CODEACT_CODE_REPLY,
@@ -573,7 +573,7 @@ class TestCodeactSessionSticky:
     def test_switch_stays_in_memory_without_persisting_config(
         self, tmp_path, monkeypatch
     ):
-        import strands_code_cli.entry.provider_config as provider_config_module
+        import strands_code_cli.model.provider_config as provider_config_module
 
         path = tmp_path / "config.yaml"
         monkeypatch.setattr(provider_config_module, "default_config_path", lambda: path)
@@ -680,7 +680,7 @@ class TestCodeactStintLifecycle:
             CODEACT_AUTHORIZED_IMPORTS,
             CodeactStint,
         )
-        from strands_code_cli.sandbox.monty import MontyPythonInterpreter
+        from strands_code_cli.policy.monty import MontyPythonInterpreter
 
         assert CODEACT_AUTHORIZED_IMPORTS == frozenset({"math", "json", "re"})
         stint = CodeactStint(cwd=tmp_path)

@@ -31,7 +31,6 @@ from strands_code_cli.cost.reported_cost import fresh_side_model
 from strands_code_cli.loop.btw import fresh_tools_for_delegate
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
 from strands_code_cli.model.model_switch import (
-    _provider_of,
     configure_base_url_for_model,
     configure_gemini_for_model,
     configure_openai_for_model,
@@ -45,8 +44,9 @@ from strands_code_cli.model.model_switch import (
     scoped_base_url,
     supports_reasoning,
 )
+from strands_code_cli.model.provider_id import provider_of
+from strands_code_cli.policy.monty import close_agent_repls
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
-from strands_code_cli.sandbox.monty import close_agent_repls
 
 
 def _select_child_tools(
@@ -118,9 +118,9 @@ def _resolve_child_model(
             scoped = scoped_base_url(base_url, base_url_provider, spec.model)
             eff_mode = api_mode if scoped is not None else None
             normalized_spec = normalize_model_ref(spec.model)
-            if _provider_of(normalized_spec) == "meta" or (
+            if provider_of(normalized_spec) == "meta" or (
                 scoped
-                and _provider_of(normalized_spec) == "openai"
+                and provider_of(normalized_spec) == "openai"
                 and eff_mode == "chat"
             ):
                 try:

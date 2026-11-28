@@ -26,10 +26,11 @@ from typing import Any
 from strands_code_agent.python_environments.base import STDERR_LABEL, STDOUT_LABEL
 from strands_code_cli.platform_io import (
     atomic_write_text,
+    is_in_strands_box,
     refuse_symlink_under_roots,
 )
+from strands_code_cli.policy.monty import MontyPythonInterpreter
 from strands_code_cli.policy.scope import confine, resolve
-from strands_code_cli.sandbox.monty import MontyPythonInterpreter
 
 CODEACT_PREFIX = """You are in CodeAct mode: solve this turn by generating Python first.
 
@@ -354,8 +355,6 @@ def codeact_edit(cwd: str | Path, path: str, old: str, new: str) -> str:
 
 def _codeact_shell_cmd(argv: list[str] | tuple[str, ...]) -> list[str]:
     """Build subprocess argv, wrapping via ``sh -c`` inside Strands Box for Dogwood."""
-    from strands_code_cli.sandbox.box import is_in_strands_box
-
     cmd = [str(part) for part in argv]
     if is_in_strands_box():
         return ["sh", "-c", shlex.join(cmd)]

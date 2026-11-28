@@ -10,7 +10,7 @@ from rich.console import Console
 import strands_code_cli.policy.diff_gate as diff_gate
 from strands_code_agent.callback_handler import CodeAgentCallbackHandler
 from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
-from strands_code_cli.entry.provider_config import ProviderConfig
+from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.policy.diff_gate import (
     DEFAULT_MODE,
     DiffModeState,
@@ -122,7 +122,7 @@ class TestDiffRouter:
     def test_diff_set_mode_session_sticky_and_config_yaml_persists(
         self, tmp_path, monkeypatch
     ):
-        import strands_code_cli.entry.provider_config as provider_config_module
+        import strands_code_cli.model.provider_config as provider_config_module
 
         cfg = tmp_path / "config.yaml"
         monkeypatch.setattr(provider_config_module, "default_config_path", lambda: cfg)

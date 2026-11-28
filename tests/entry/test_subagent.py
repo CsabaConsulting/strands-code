@@ -12,7 +12,7 @@ from strands.models.model import Model
 from strands.tools.tools import AgentTool
 from strands_harness.tools.subagent import AgentSpec
 
-from strands_code_cli.entry.subagent import build_cli_subagent
+from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.memory.memory_file import load_memory
 from strands_code_cli.policy.policy_gate import PolicyGateHandler
 
@@ -136,8 +136,8 @@ class TestCliSubagentWiring:
     def test_child_inherits_live_model_isolated_repl_hooks_and_read_only(
         self, monkeypatch
     ):
-        import strands_code_cli.entry.subagent as sub_mod
-        from strands_code_cli.sandbox.monty import MontyPythonInterpreter
+        import strands_code_cli.loop.subagent as sub_mod
+        from strands_code_cli.policy.monty import MontyPythonInterpreter
 
         initial_model = _ReplayModel("openai/gpt-5")
         switched_model = _ReplayModel("anthropic/claude-haiku-4-5")
@@ -210,7 +210,7 @@ class TestCliSubagentWiring:
     def test_child_explicit_spec_tools_and_cross_provider_base_url_scoping(
         self, monkeypatch
     ):
-        import strands_code_cli.entry.subagent as sub_mod
+        import strands_code_cli.loop.subagent as sub_mod
 
         parent = SimpleNamespace(
             model=_ReplayModel("openai/gpt-5"),
@@ -291,7 +291,7 @@ class TestCliSubagentWiring:
     def test_wave5_subagent_meta_chat_and_cross_provider_signature_hook(
         self, monkeypatch
     ):
-        import strands_code_cli.entry.subagent as sub_mod
+        import strands_code_cli.loop.subagent as sub_mod
 
         parent = SimpleNamespace(model=_ReplayModel("google/gemini-3.8-flash"))
         captured: dict[str, Any] = {}
@@ -358,7 +358,7 @@ class TestCliSubagentWiring:
     def test_subagent_reconciles_stale_web_fetch_after_switch_and_string_spec_model(
         self, monkeypatch
     ):
-        import strands_code_cli.entry.subagent as sub_mod
+        import strands_code_cli.loop.subagent as sub_mod
 
         stale_wf = _ReplayModel("meta/muse-spark-1.3-contributor")
         parent = SimpleNamespace(model=_ReplayModel("meta/muse-spark-1.3-contributor"))
@@ -450,7 +450,7 @@ class TestCliSubagentWiring:
     def test_nyquist_import_error_fallback_same_vendor_signatures_and_instructions(
         self, monkeypatch
     ):
-        import strands_code_cli.entry.subagent as sub_mod
+        import strands_code_cli.loop.subagent as sub_mod
 
         parent = SimpleNamespace(model=_ReplayModel("anthropic/claude-opus-4-6"))
         captured: dict[str, Any] = {}
@@ -527,8 +527,8 @@ class TestCliSubagentWiring:
     def test_subagent_stream_cleanup_closes_completed_child_repls(self, monkeypatch):
         import asyncio
 
-        import strands_code_cli.entry.subagent as sub_mod
-        from strands_code_cli.sandbox.monty import MontyPythonInterpreter
+        import strands_code_cli.loop.subagent as sub_mod
+        from strands_code_cli.policy.monty import MontyPythonInterpreter
 
         interp_pending = MontyPythonInterpreter()
         interp_done = MontyPythonInterpreter()
@@ -562,7 +562,7 @@ class TestCliSubagentWiring:
         assert children == []
 
     def test_configure_child_agent_ignores_readonly_delegate_attr(self, monkeypatch):
-        import strands_code_cli.entry.subagent as sub_mod
+        import strands_code_cli.loop.subagent as sub_mod
 
         class _SlottedChild:
             __slots__ = ("model",)

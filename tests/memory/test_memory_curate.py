@@ -1200,7 +1200,7 @@ class TestMemoryGapRound:
     def test_nyquist_memory_mode_config_errors_and_unreadable_fact(
         self, tmp_path, monkeypatch
     ):
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         empty_cfg = tmp_path / "empty.yaml"
         empty_cfg.write_text("", encoding="utf-8")

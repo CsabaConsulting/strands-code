@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 from typing import Any
 
 import typer
-from strands._identifier import Identifier
-from strands.session.snapshot_session_manager import validate_identifier
 from strands.vended_plugins.skills import AgentSkills
 from strands_harness import create_harness
 from strands_harness.defaults import DEFAULT_SESSION_DIR, DEFAULT_SKILLS_DIR
@@ -21,18 +18,19 @@ from strands_code_agent.code_agent import (
 from strands_code_cli.dispatch.core import show_picker
 from strands_code_cli.entry.first_run import (
     BEDROCK_SETUP_POINTER,
-    has_litellm_credentials,
-    has_openai_credentials,
-    openai_base_url,
     preflight_credentials,
 )
-from strands_code_cli.entry.provider_config import ProviderConfig
-from strands_code_cli.entry.subagent import build_cli_subagent
 from strands_code_cli.loop.btw import LockedHandler
 from strands_code_cli.loop.core import run_loop
 from strands_code_cli.loop.steering import register_steering_hook
+from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
 from strands_code_cli.memory.skills import discover_plugin_sources
+from strands_code_cli.model.credentials import (
+    has_litellm_credentials,
+    has_openai_credentials,
+    openai_base_url,
+)
 from strands_code_cli.model.model_switch import (
     _custom_web_fetch_model,
     _has_unsafe_model_chars,
@@ -47,6 +45,7 @@ from strands_code_cli.model.model_switch import (
     scoped_base_url,
     upstream_supports_meta,
 )
+from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.model.provider_id import provider_of
 from strands_code_cli.platform_io import ensure_private_dir
 from strands_code_cli.policy.diff_gate import (
@@ -58,11 +57,17 @@ from strands_code_cli.policy.diff_gate import (
     make_gated_write,
     make_safe_search_tool,
 )
+from strands_code_cli.policy.monty import MontyPythonInterpreter
 from strands_code_cli.policy.policy_gate import build_interventions
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
 from strands_code_cli.sandbox.box import box_app
-from strands_code_cli.sandbox.monty import MontyPythonInterpreter
-from strands_code_cli.session.session_index import SessionIndex, resolve_session_prefix
+from strands_code_cli.session.session_index import (
+    SessionIndex,
+    resolve_session_prefix,
+)
+from strands_code_cli.session.session_index import (
+    validate_session_id as _validate_session_id,
+)
 
 app = typer.Typer(
     add_completion=False,
@@ -76,27 +81,6 @@ app.add_typer(
 )
 
 Bedrock_SETUP_POINTER = BEDROCK_SETUP_POINTER
-
-_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_MAX_SESSION_ID_LEN = 128
-
-
-def _validate_session_id(value: str) -> str:
-    """Run a CLI-supplied id through the SDK identifier validator.
-
-    Raises:
-        ValueError: When the id is malformed (separators, blank, dot-segments,
-            excessive length, or characters outside ``[A-Za-z0-9._-]``).
-    """
-    checked = validate_identifier(value, Identifier.SESSION)
-    if (
-        not checked.strip()
-        or checked in (".", "..")
-        or len(checked) > _MAX_SESSION_ID_LEN
-        or not _SESSION_ID_RE.fullmatch(checked)
-    ):
-        raise ValueError(f"session_id is not a valid session identifier: {value!r}")
-    return checked
 
 
 def _preflight_credentials(

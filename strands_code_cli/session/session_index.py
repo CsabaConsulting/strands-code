@@ -14,6 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from strands._identifier import Identifier
+from strands.session.snapshot_session_manager import validate_identifier
+
 from strands_code_cli.platform_io import (
     atomic_write_text,
     ensure_private_dir,
@@ -23,6 +26,26 @@ from strands_code_cli.platform_io import (
 _INDEX_NAME = "index.json"
 _TITLE_MAX_CHARS = 120
 _RICH_STASH_DIRNAME = "rich_history"
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+MAX_SESSION_ID_LEN = 128
+
+
+def validate_session_id(value: str) -> str:
+    """Run a CLI-supplied id through the SDK identifier validator.
+
+    Raises:
+        ValueError: When the id is malformed (separators, blank, dot-segments,
+            excessive length, or characters outside ``[A-Za-z0-9._-]``).
+    """
+    checked = validate_identifier(value, Identifier.SESSION)
+    if (
+        not checked.strip()
+        or checked in (".", "..")
+        or len(checked) > MAX_SESSION_ID_LEN
+        or not SESSION_ID_RE.fullmatch(checked)
+    ):
+        raise ValueError(f"session_id is not a valid session identifier: {value!r}")
+    return checked
 
 
 def _utcnow() -> str:

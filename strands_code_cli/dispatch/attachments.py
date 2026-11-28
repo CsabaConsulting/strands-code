@@ -6,12 +6,11 @@ import os
 import re
 import stat
 import subprocess
-import unicodedata
 from pathlib import Path
 from typing import Any
 
 from strands_code_cli.model.model_switch import supports_media
-from strands_code_cli.platform_io import refuse_symlink_under_roots
+from strands_code_cli.platform_io import has_unsafe_chars, refuse_symlink_under_roots
 from strands_code_cli.policy.core import (
     Deny,
     PolicyConfig,
@@ -58,7 +57,9 @@ _TRAILING_PUNCT = ",.;:!?)]}"
 
 def _has_unsafe_filename_chars(name: str) -> bool:
     """True when filename contains quotes or control/format chars (Cc/Cf)."""
-    return '"' in name or any(unicodedata.category(ch) in ("Cc", "Cf") for ch in name)
+    return has_unsafe_chars(
+        name, allow_whitespace=True, allow_newlines=False, forbid_chars='"'
+    )
 
 
 def _load_read_policy(real_base: Path) -> tuple[PolicyConfig | None, str | None]:
@@ -174,7 +175,7 @@ def discover_workspace_files(
         return []
     roots = effective_roots(real_base, policy, tool_name="read")
     real_tmp = Path(os.path.realpath("/tmp"))
-    extra_roots = tuple(r for r in roots if r not in (real_base, real_tmp))
+    extra_roots = tuple(r for r in roots if r != real_base and r != real_tmp)
 
     candidates = _git_ls_files(real_base, limit)
     if candidates is None:
@@ -342,11 +343,7 @@ def _resolve_attachment_target(
     extra_roots: tuple[Path, ...],
     policy: PolicyConfig,
 ) -> tuple[Path | None, str | None]:
-    """Resolve one `@token` to `(target_path, None)` or `(None, error)`.
-
-    Returns `(None, None)` when the token is clearly a non-file code/mention token
-    (e.g. `@dataclass`, `@pytest.mark`) that does not exist anywhere on disk.
-    """
+    """Resolve one `@token` to `(target_path, None)` or `(None, error)`."""
     if "\x00" in raw_token:
         return (None, "Refused @file attachment: invalid NUL byte in path.")
     token = _trim_sentence_punct(raw_token, real_base)

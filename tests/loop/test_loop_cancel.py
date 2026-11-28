@@ -16,7 +16,8 @@ import pytest
 
 import strands_code_cli.loop.pump as pump_mod
 from strands_code_cli.loop.btw import BtwContext, BtwQueue
-from strands_code_cli.loop.core import CANCEL_FIRST_PRESS, _invoke_agent
+from strands_code_cli.loop.core import _invoke_agent
+from strands_code_cli.loop.pump import CANCEL_FIRST_PRESS
 from strands_code_cli.policy.policy_gate import ApprovalBroker
 
 
@@ -452,7 +453,7 @@ class TestBackgroundCancelAndShutdown:
 
         import strands_code_cli.loop.core as loop_mod
         from strands_code_cli.policy.codeact import CodeactStint
-        from strands_code_cli.sandbox.monty import MontyPythonInterpreter
+        from strands_code_cli.policy.monty import MontyPythonInterpreter
         from strands_code_cli.session.session_index import SessionIndex
 
         interp = MontyPythonInterpreter()

@@ -59,7 +59,7 @@ from strands_code_cli.session.session_index import (
     rich_stash_path,
 )
 from strands_code_cli.ui.console import console, sanitize_display, sanitize_multiline
-from strands_code_cli.ui.output import print_plain
+from strands_code_cli.ui.output import print_plain, prompt_inline
 
 if TYPE_CHECKING:
     from strands_code_cli.memory.skills import SkillIndex
@@ -227,7 +227,7 @@ def _review_action(rest: str, cwd: str | Path | None) -> tuple[str, Any]:
 
 def _file_action(rest: str, cwd: str | Path | None) -> tuple[str, str | None]:
     """Handle /file picker returning prompt pre-fill or informational reply."""
-    from strands_code_cli.ui.attachments import pick_file_for_prompt
+    from strands_code_cli.dispatch.attachments import pick_file_for_prompt
 
     prefill, reply = pick_file_for_prompt(rest, cwd=cwd)
     if prefill is not None:
@@ -460,9 +460,15 @@ def _context_message(
     """Render /context: the exact item-3 field list, read-only."""
     if agent is None:
         return "No active session."
+    import strands_code_cli.model.model_capabilities as model_capabilities
     from strands_code_cli.cost.cost_context import context_report
 
-    return context_report(agent, current_model or "unknown-model", session_turns)
+    return context_report(
+        agent,
+        current_model or "unknown-model",
+        session_turns,
+        override_count=len(model_capabilities.active_overrides()),
+    )
 
 
 def _model_count_label(name: str, count: int) -> str:
@@ -687,7 +693,6 @@ def _model_message(rest: str, current_model: str | None) -> tuple:
     from strands_harness.defaults import DEFAULT_MODEL
     from strands_harness.models import resolve_model
 
-    from strands_code_cli.entry.provider_config import ProviderConfig
     from strands_code_cli.model.model_switch import (
         _provider_of,
         build_meta_model,
@@ -697,6 +702,7 @@ def _model_message(rest: str, current_model: str | None) -> tuple:
         scoped_base_url,
         upstream_supports_meta,
     )
+    from strands_code_cli.model.provider_config import ProviderConfig
     from strands_code_cli.model.provider_id import provider_of
 
     if not rest:
@@ -746,13 +752,6 @@ def _routing_warns(routing: RoutingState | None) -> bool:
     return warn_applies(routing)
 
 
-def _prompt_inline(text: str) -> None:
-    """Write an inline no-markup prompt without newline and flush before input()."""
-    console.print(text, end="", markup=False, highlight=False)
-    if hasattr(console.file, "flush"):
-        console.file.flush()
-
-
 def _model_warn_action(selection: str) -> tuple:
     """Warn-and-cancel around a /model selection while routing is on.
 
@@ -788,9 +787,10 @@ def _model_warn_action(selection: str) -> tuple:
         return ("model", selection) if picked == "proceed" else _keep()
     # Same stream discipline as the gate: print the prompt, then bare
     # input() so echo stays on the prompt line.
-    _prompt_inline(
+    prompt_inline(
+        console,
         f"Switch to {safe_selection}? This turns routing off. "
-        "[yes to switch, anything else keeps routing]: "
+        "[yes to switch, anything else keeps routing]: ",
     )
     try:
         typed = input().strip().lower()
@@ -978,7 +978,7 @@ def _setup_ask(
     print_plain(console, f"{safe_title}:")
     for pos, (_, label) in enumerate(safe_options, start=1):
         print_plain(console, f"  {pos}. {label}")
-    _prompt_inline("Enter a number (empty aborts): ")
+    prompt_inline(console, "Enter a number (empty aborts): ")
     try:
         typed = input().strip()
     except (KeyboardInterrupt, EOFError):
@@ -1007,7 +1007,7 @@ def _setup_confirm(prompt: str, *, default: bool) -> bool | None:
     default_word = "yes" if default else "no"
     safe_prompt = sanitize_display(prompt)
     for attempt in range(2):
-        _prompt_inline(f"{safe_prompt} [{hint}] (empty takes {default_word}): ")
+        prompt_inline(console, f"{safe_prompt} [{hint}] (empty takes {default_word}): ")
         try:
             typed = input().strip().lower()
         except (KeyboardInterrupt, EOFError):
@@ -1067,7 +1067,7 @@ def _setup_pick_candidates_typed(entries: list[dict[str, Any]]) -> list[str] | N
     for entry in entries:
         print_plain(console, f"  {sanitize_display(entry['label'])}")
     for attempt in range(2):
-        _prompt_inline("Enter candidate ids, comma-separated (empty aborts): ")
+        prompt_inline(console, "Enter candidate ids, comma-separated (empty aborts): ")
         try:
             typed = input().strip()
         except (KeyboardInterrupt, EOFError):
@@ -1100,7 +1100,7 @@ def _setup_prompt_model_id(prompt: str, *, default: str | None = None) -> str | 
     from strands_code_cli.routing.core import valid_model_id
 
     for attempt in range(2):
-        _prompt_inline(prompt)
+        prompt_inline(console, prompt)
         try:
             typed = input().strip()
         except (KeyboardInterrupt, EOFError):
@@ -1130,7 +1130,7 @@ def _setup_typed_id_list(prompt: str) -> list[str] | None:
     from strands_code_cli.routing.core import valid_model_id
 
     for attempt in range(2):
-        _prompt_inline(f"{sanitize_display(prompt)} (empty aborts): ")
+        prompt_inline(console, f"{sanitize_display(prompt)} (empty aborts): ")
         try:
             typed = input().strip()
         except (KeyboardInterrupt, EOFError):
@@ -1190,7 +1190,7 @@ def _setup_pick_decision(
     for entry in entries:
         print_plain(console, f"  {sanitize_display(entry['label'])}")
     for attempt in range(2):
-        _prompt_inline("Enter the decision model id (empty aborts): ")
+        prompt_inline(console, "Enter the decision model id (empty aborts): ")
         try:
             typed = input().strip()
         except (KeyboardInterrupt, EOFError):
@@ -1259,7 +1259,9 @@ def _setup_pick_order_typed(available: list[str]) -> list[str] | None:
     for name in available:
         print_plain(console, f"  {name} — {_ENGINE_LABELS[name]}")
     for attempt in range(2):
-        _prompt_inline("Enter engines in try order, comma-separated (empty aborts): ")
+        prompt_inline(
+            console, "Enter engines in try order, comma-separated (empty aborts): "
+        )
         try:
             typed = input().strip()
         except (KeyboardInterrupt, EOFError):
@@ -1357,7 +1359,9 @@ def _setup_directives() -> str | None:
             break
         lines.append(line)
     if not lines:
-        _prompt_inline("No directives — write the strategy anyway? [yes to confirm]: ")
+        prompt_inline(
+            console, "No directives — write the strategy anyway? [yes to confirm]: "
+        )
         try:
             confirm = input().strip().lower()
         except (KeyboardInterrupt, EOFError):
@@ -2548,7 +2552,7 @@ def _policy_message(rest: str, *, agent: Any = None) -> str:
             lines.append(f"  deny {rule.describe()}")
         if config.options.trust_delegated:
             lines.append("  options: trust_delegated = true")
-        from strands_code_cli.sandbox.box import is_in_strands_box
+        from strands_code_cli.platform_io import is_in_strands_box
 
         if is_in_strands_box():
             lines.append("Sandbox: Strands Box active (STRANDS_BOX=1)")

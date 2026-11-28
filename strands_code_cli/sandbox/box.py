@@ -21,10 +21,12 @@ from typing import Any
 import platformdirs
 import typer
 
-from strands_code_cli.entry.provider_config import ProviderConfig
+from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.model.provider_id import provider_of
 from strands_code_cli.platform_io import (
     _REFUSED_ROOTS,
+    TRUTHY,
+    nonempty_env,
 )
 from strands_code_cli.platform_io import (
     atomic_write_text as _platform_atomic_write_text,
@@ -42,7 +44,7 @@ from strands_code_cli.ui.output import print_plain
 _BOX_APP_NAME = "strands-box"
 _CODE_APP_NAME = "strands-code"
 _REPOS_DIR = "repos"
-_TRUTHY = frozenset({"1", "true", "yes"})
+_TRUTHY = TRUTHY
 
 CORE_PROVIDERS: tuple[str, ...] = (
     "bedrock",
@@ -119,16 +121,7 @@ class BoxDoctorReport:
 
 
 def _nonempty(name: str, env: Mapping[str, str] | None = None) -> bool:
-    source = os.environ if env is None else env
-    val = source.get(name)
-    return isinstance(val, str) and bool(val.strip())
-
-
-def is_in_strands_box(env: Mapping[str, str] | None = None) -> bool:
-    """Return True when running inside Strands Box (``STRANDS_BOX`` truthy)."""
-    source = os.environ if env is None else env
-    raw = source.get("STRANDS_BOX", "")
-    return isinstance(raw, str) and raw.strip().lower() in _TRUTHY
+    return nonempty_env(name, env)
 
 
 def _reject_control_chars(value: str, label: str) -> str:

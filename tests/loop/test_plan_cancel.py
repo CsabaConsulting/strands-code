@@ -27,16 +27,19 @@ from typing import Any
 from prompt_toolkit.history import InMemoryHistory
 
 import strands_code_cli.loop.core as loop_module
+import strands_code_cli.loop.pump as pump_module
 from strands_code_cli.loop.core import (
+    _handle_turn_cancel,
+    _make_turn_sigint_handler,
+    run_loop,
+)
+from strands_code_cli.loop.pump import (
     CANCEL_CONFIRMED,
     CANCEL_FIRST_PRESS,
     CANCEL_STILL,
     _choose_cancel_targets,
-    _handle_turn_cancel,
-    _make_turn_sigint_handler,
     ask_cancel_target,
     resolve_cancel_targets,
-    run_loop,
 )
 from strands_code_cli.policy.mode import APPROVE_EMPTY, MODE_PLAN_REPLY, PLAN_PREFIX
 from strands_code_cli.session.session_index import SessionIndex
@@ -313,25 +316,25 @@ class TestAskCancelTarget:
     """Chooser dialog contract: picked value or None, never a crash."""
 
     def test_returns_picked_value(self, monkeypatch):
-        monkeypatch.setattr(loop_module, "radio_choice", lambda *a, **k: "btw")
+        monkeypatch.setattr(pump_module, "radio_choice", lambda *a, **k: "btw")
         assert ask_cancel_target() == "btw"
 
     def test_esc_returns_none(self, monkeypatch):
-        monkeypatch.setattr(loop_module, "radio_choice", lambda *a, **k: None)
+        monkeypatch.setattr(pump_module, "radio_choice", lambda *a, **k: None)
         assert ask_cancel_target() is None
 
     def test_no_tty_fails_closed(self, monkeypatch):
         def _raise(*args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("radio_choice needs a tty")
 
-        monkeypatch.setattr(loop_module, "radio_choice", _raise)
+        monkeypatch.setattr(pump_module, "radio_choice", _raise)
         assert ask_cancel_target() is None
 
     def test_ctrl_c_propagates(self, monkeypatch):
         def _raise(*args: Any, **kwargs: Any) -> Any:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(loop_module, "radio_choice", _raise)
+        monkeypatch.setattr(pump_module, "radio_choice", _raise)
         try:
             ask_cancel_target()
         except KeyboardInterrupt:
@@ -347,7 +350,7 @@ class TestAskCancelTarget:
             seen["options"] = tuple(options)
             return "main"
 
-        monkeypatch.setattr(loop_module, "radio_choice", _fake)
+        monkeypatch.setattr(pump_module, "radio_choice", _fake)
         assert ask_cancel_target() == "main"
         assert seen["title"] == "Cancel which?"
         assert seen["options"] == (
@@ -360,28 +363,28 @@ class TestAskCancelTarget:
         seen: dict[str, Any] = {}
 
         def _fake(title: str, options: Any, **kwargs: Any) -> Any:
-            seen["held"] = loop_module.gate_open.held()
+            seen["held"] = pump_module.gate_open.held()
             return "btw"
 
-        monkeypatch.setattr(loop_module, "radio_choice", _fake)
-        assert loop_module.gate_open.held() is False  # headless: no holder
+        monkeypatch.setattr(pump_module, "radio_choice", _fake)
+        assert pump_module.gate_open.held() is False  # headless: no holder
         assert ask_cancel_target() == "btw"
         assert seen["held"] is True  # held for the whole dialog call
-        assert loop_module.gate_open.held() is False  # released after
+        assert pump_module.gate_open.held() is False  # released after
 
 
 class TestChooseCancelTargets:
     """Pump-level choice: empty passes through, in-chooser Ctrl-C names both."""
 
     def test_empty_answer_passes_through(self, monkeypatch):
-        monkeypatch.setattr(loop_module, "ask_cancel_target", lambda: None)
+        monkeypatch.setattr(pump_module, "ask_cancel_target", lambda: None)
         assert _choose_cancel_targets() == ()
 
     def test_ctrl_c_inside_escalates_to_both(self, monkeypatch):
         def _raise() -> Any:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(loop_module, "ask_cancel_target", _raise)
+        monkeypatch.setattr(pump_module, "ask_cancel_target", _raise)
         assert _choose_cancel_targets() == ("main", "btw")
 
 

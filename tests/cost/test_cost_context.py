@@ -1088,7 +1088,7 @@ class TestLoopUsageWiring:
                 ), (path, line.strip())
 
     def test_no_credential_persistence_sinks(self, tmp_path):
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         path = tmp_path / "config.yaml"
         ProviderConfig(model="bedrock/x", base_url="https://proxy.local").save(path)

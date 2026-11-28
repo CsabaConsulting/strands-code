@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from strands_code_cli.entry.provider_config import ProviderConfig
+from strands_code_cli.model.provider_config import ProviderConfig
+from strands_code_cli.platform_io import is_in_strands_box
 from strands_code_cli.routing.core import (
     RoutingCandidate,
     RoutingEngine,
@@ -25,7 +26,6 @@ from strands_code_cli.sandbox.box import (
     discover_box_binaries,
     format_doctor_report,
     init_box_config,
-    is_in_strands_box,
     launch_box_run,
     repo_config_id,
     resolve_runtime_paths,
@@ -1345,7 +1345,7 @@ def _assert_box_run_monty(
     site_dir = sysconfig.get_paths()["purelib"]
     monty_snippet = (
         f"import site; site.addsitedir({site_dir!r}); "
-        "from strands_code_cli.sandbox.monty import MontyPythonInterpreter; "
+        "from strands_code_cli.policy.monty import MontyPythonInterpreter; "
         "interp = MontyPythonInterpreter(); "
         "out, err = interp.execute_code('import math, json; print(json.dumps({\"r\": math.isqrt(144)}))'); "
         "interp.close(); "

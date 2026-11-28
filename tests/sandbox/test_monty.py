@@ -8,7 +8,7 @@ import types
 import pydantic_monty as pm
 import pytest
 
-from strands_code_cli.sandbox.monty import (
+from strands_code_cli.policy.monty import (
     MONTY_DEFAULT_TIMEOUT_SECONDS,
     MONTY_MAX_MEMORY_BYTES,
     MONTY_MAX_RECURSION_DEPTH,
@@ -113,7 +113,7 @@ class TestMontyPythonInterpreter:
     ):
         import sys
 
-        import strands_code_cli.sandbox.monty as monty_mod
+        import strands_code_cli.policy.monty as monty_mod
 
         healthy = MontyPythonInterpreter()
         assert healthy.execute_code("keep_alive = 123") == ("", "")
@@ -153,7 +153,7 @@ class TestMontyPythonInterpreter:
         assert "Monty Python VM unavailable" in err2
 
     def test_stdout_cap_and_resource_limits(self):
-        from strands_code_cli.sandbox.monty import _StdoutCollector
+        from strands_code_cli.policy.monty import _StdoutCollector
 
         default_collector = _StdoutCollector()
         default_collector("stdout", "a" * (MONTY_MAX_STDOUT_BYTES + 16))
@@ -187,7 +187,7 @@ class TestMontyPythonInterpreter:
         assert "RecursionError" in err_r
 
     def test_real_monty_crashed_error_salvages_stdout_and_recovers(self, monkeypatch):
-        import strands_code_cli.sandbox.monty as monty_mod
+        import strands_code_cli.policy.monty as monty_mod
 
         short_pool = pm.Monty(min_processes=1, request_timeout=0.05)
         short_pool.__enter__()
@@ -244,7 +244,7 @@ class TestMontyPythonInterpreter:
 
     def test_nyquist_monty_edge_branches(self, monkeypatch):
         from strands_code_agent.python_environments.base import PythonInterpreter
-        from strands_code_cli.sandbox.monty import (
+        from strands_code_cli.policy.monty import (
             _check_denied_imports,
             _close_pool_instance,
             _close_tool_children,

@@ -41,7 +41,6 @@ from strands.interventions import InterventionHandler
 from strands.interventions import Proceed as InterventionProceed
 from strands.types.exceptions import EventLoopException
 
-from strands_code_cli.loop.steering import stdin_guard as gate_open
 from strands_code_cli.policy.core import (
     TOOL_ONLY_TOOLS,
     Allow,
@@ -63,6 +62,7 @@ from strands_code_cli.ui.console import (
     sanitize_multiline,
 )
 from strands_code_cli.ui.output import print_plain
+from strands_code_cli.ui.stdin_guard import stdin_guard as gate_open
 
 logger = logging.getLogger(__name__)
 

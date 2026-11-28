@@ -254,7 +254,7 @@ class TestEntryRouting:
         import importlib
         from unittest.mock import patch
 
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         main_module = importlib.import_module("strands_code_cli.entry.main")
         monkeypatch.chdir(tmp_path)
@@ -300,7 +300,7 @@ class TestEntryRouting:
         import importlib
         from unittest.mock import patch
 
-        from strands_code_cli.entry.provider_config import ProviderConfig
+        from strands_code_cli.model.provider_config import ProviderConfig
 
         main_module = importlib.import_module("strands_code_cli.entry.main")
         monkeypatch.chdir(tmp_path)

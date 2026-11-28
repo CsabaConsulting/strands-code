@@ -8,8 +8,8 @@ import pytest
 from strands import Agent, tool
 
 from strands_code_cli.entry.main import build_agent
-from strands_code_cli.entry.subagent import build_cli_subagent
 from strands_code_cli.loop.btw import build_btw_agent
+from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.policy.tool_use_guard import (
     CALLER_TOOL_USE_ERROR,
     contains_caller_tool_use,
@@ -210,7 +210,7 @@ class TestThreeSiteHookRegistration:
         assert CALLER_TOOL_USE_ERROR in str(res_btw)
         assert btw_agent.model.called is False
 
-        from strands_code_cli.sandbox.monty import close_agent_repls
+        from strands_code_cli.policy.monty import close_agent_repls
 
         sub_kwargs = dict(main_agent._harness_kwargs)
         sub_kwargs["memory"] = False

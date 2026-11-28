@@ -22,8 +22,8 @@ from strands.models.model import Model
 import strands_code_cli.loop.core as loop_mod
 import strands_code_cli.routing.core as routing_mod
 from strands_code_cli.dispatch.core import USAGE_HINT, dispatch
-from strands_code_cli.entry.provider_config import ProviderConfig
 from strands_code_cli.memory.skills import SkillIndex
+from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.routing.core import (
     MODEL_ROUTING_KEEP_REPLY,
     ROUTE_USAGE,

@@ -429,11 +429,13 @@ class TestStdinGuard:
 
     def test_singleton_shared_by_gate_chooser_and_dialog(self):
         import strands_code_cli.loop.core as loop_module
+        import strands_code_cli.loop.pump as pump_module
         import strands_code_cli.ui.choice as choice_module
-        from strands_code_cli.loop.steering import stdin_guard
+        from strands_code_cli.ui.stdin_guard import stdin_guard
 
         assert gate_open is stdin_guard
         assert loop_module.gate_open is stdin_guard
+        assert pump_module.gate_open is stdin_guard
         assert choice_module.stdin_guard is stdin_guard
 
 
