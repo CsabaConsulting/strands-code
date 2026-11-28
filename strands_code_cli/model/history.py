@@ -1,0 +1,363 @@
+"""Cross-model history conversion, canonical hashing & resume normalization."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import json
+import re
+import warnings
+from pathlib import Path
+from typing import Any
+
+from strands_code_cli.model.model_switch import (
+    SUMMARY_LABEL,
+    TRACE_LABEL,
+    _provider_of,
+    normalize_model_ref,
+    same_provider,
+    same_vendor,
+    supports_media,
+    supports_reasoning,
+)
+
+_MEDIA_PLACEHOLDER_RE = re.compile(r"\[(?:image|video|document): [^,\]]*, \d+ bytes\]")
+"""Matches the media placeholders convert_history emits (kept in sync)."""
+
+_IGNORED_CANONICAL_KEYS = frozenset(
+    {"reasoningContent", "injected", "image", "video", "document", "summary"}
+)
+
+
+def to_stash_json(obj: Any) -> str:
+    """Serialize stash payloads; image/video bytes survive as base64."""
+
+    def _default(value: Any) -> Any:
+        if isinstance(value, bytes):
+            return {"__bytes_b64__": base64.b64encode(value).decode("ascii")}
+        raise TypeError(
+            f"Object of type {type(value).__name__} is not JSON serializable"
+        )
+
+    return json.dumps(obj, sort_keys=True, default=_default)
+
+
+def from_stash_json(raw: str) -> Any:
+    """Inverse of :func:`to_stash_json`; raises ValueError on bad input."""
+
+    def _hook(value: Any) -> Any:
+        if isinstance(value, dict) and set(value) == {"__bytes_b64__"}:
+            return base64.b64decode(value["__bytes_b64__"])
+        return value
+
+    try:
+        return json.loads(raw, object_hook=_hook)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise ValueError(f"Invalid stash JSON: {exc}") from exc
+
+
+def _is_ignored_canonical_text(block: dict[str, Any]) -> bool:
+    """True when ``block`` is a synthetic trace, summary, or media placeholder text."""
+    text = block.get("text")
+    return isinstance(text, str) and (
+        text.startswith((TRACE_LABEL, SUMMARY_LABEL))
+        or _MEDIA_PLACEHOLDER_RE.fullmatch(text) is not None
+    )
+
+
+def _canonical_block(block: Any) -> dict[str, Any] | None:
+    """Normalize one ContentBlock for prefix hashing, or None to drop."""
+    if not isinstance(block, dict):
+        return None
+    if block.keys() & _IGNORED_CANONICAL_KEYS or _is_ignored_canonical_text(block):
+        return None
+    tool_use = block.get("toolUse")
+    if isinstance(tool_use, dict) and "reasoningSignature" in tool_use:
+        cleaned = {k: v for k, v in tool_use.items() if k != "reasoningSignature"}
+        return {**block, "toolUse": cleaned}
+    return block
+
+
+def canonical_prefix_hash(messages: list[dict[str, Any]]) -> str:
+    """Stable fingerprint of a history prefix across thinking conversions.
+
+    Canonical form drops reasoningContent blocks, InjectedBlocks, labeled
+    trace texts, media blocks/placeholders, and toolUse thought signatures
+    (every direction of the block conversions), so a stash taken before a
+    switch still matches after text-ification round-trips or memory reloads
+    — while a compaction summary, /clear, or any real edit breaks the
+    match. The restore path uses this instead of trusting message count
+    alone.
+    """
+    canonical = []
+    for message in messages:
+        blocks = []
+        for block in message.get("content", []):
+            normalized = _canonical_block(block)
+            if normalized is not None:
+                blocks.append(normalized)
+        canonical.append({"role": message.get("role"), "content": blocks})
+    return hashlib.sha256(to_stash_json(canonical).encode("utf-8")).hexdigest()
+
+
+def _convert_tool_use_block(
+    block: dict[str, Any], reasoning_ok: bool
+) -> dict[str, Any]:
+    """Deep-copy one toolUse block, stripping foreign thought signatures."""
+    copied = copy.deepcopy(block)
+    if not reasoning_ok and isinstance(copied.get("toolUse"), dict):
+        copied["toolUse"].pop("reasoningSignature", None)
+    return copied
+
+
+def _warn_dropped_reasoning(
+    new_id: str, text: str, reasoning_ok: bool, signed: bool
+) -> None:
+    """Warn when stripping reasoningContent unless target cleanly accepts unsigned traces."""
+    target_provider = _provider_of(normalize_model_ref(new_id))
+    if reasoning_ok and not signed and target_provider in ("openai", "meta"):
+        return
+    outcome = "trace kept as text." if text.strip() else "trace dropped."
+    warnings.warn(
+        f"Dropping reasoningContent for {new_id!r}; {outcome}",
+        stacklevel=4,
+    )
+
+
+def _convert_reasoning_block(
+    block: dict[str, Any], new_id: str, reasoning_ok: bool
+) -> dict[str, Any] | None:
+    """Convert one reasoningContent block: round-trip, trace text, or drop.
+
+    Only signed/redacted thinking round-trips; unsigned or foreign
+    thinking becomes labeled trace text (warn), empty traces drop
+    (blank text blocks are rejected downstream). Returns None when
+    the block drops.
+    """
+    # LiteLLM precedent (BerriAI/litellm#9063, same crash class):
+    # only signed/redacted thinking round-trips; unsigned or
+    # foreign thinking becomes text, empty traces are dropped
+    # (blank text blocks are themselves rejected downstream).
+    payload = block["reasoningContent"] or {}
+    reasoning_text = payload.get("reasoningText") or {}
+    text = reasoning_text.get("text", "")
+    signed = "signature" in reasoning_text
+    if reasoning_ok and (signed or "redactedContent" in payload):
+        return copy.deepcopy(block)
+    _warn_dropped_reasoning(new_id, text, reasoning_ok, signed)
+    if text.strip():
+        return {"text": f"{TRACE_LABEL}\n{text}"}
+    return None
+
+
+def _safe_placeholder_token(raw: Any, default: str) -> str:
+    text = str(raw if raw is not None else default)
+    return text.replace(",", " ").replace("]", "").strip() or default
+
+
+def _media_placeholder_block(block: dict[str, Any]) -> dict[str, Any]:
+    """Placeholder text for an image/video/document block on a media-less target."""
+    kind = (
+        "document"
+        if "document" in block
+        else ("image" if "image" in block else "video")
+    )
+    raw_payload = block.get(kind)
+    payload = raw_payload if isinstance(raw_payload, dict) else {}
+    raw_source = payload.get("source")
+    source = raw_source if isinstance(raw_source, dict) else {}
+    data = source.get("bytes")
+    size = len(data) if isinstance(data, (bytes, bytearray)) else 0
+    fmt = _safe_placeholder_token(payload.get("format"), "unknown")
+    if kind == "document":
+        name = _safe_placeholder_token(payload.get("name"), "document")
+        return {"text": f"[document: {name}/{fmt}, {size} bytes]"}
+    return {"text": f"[{kind}: {fmt}, {size} bytes]"}
+
+
+def _convert_summary_block(block: dict[str, Any], new_id: str) -> dict[str, Any] | None:
+    """Keep Anthropic SummaryBlock verbatim only on Anthropic targets."""
+    payload = block.get("summary")
+    if not isinstance(payload, dict):
+        return None
+    target_provider = _provider_of(normalize_model_ref(new_id))
+    source_provider = payload.get("provider")
+    if target_provider == "anthropic" and source_provider in (None, "anthropic"):
+        return copy.deepcopy(block)
+    text = payload.get("text")
+    if isinstance(text, str) and text.strip():
+        return {"text": f"{SUMMARY_LABEL}\n{text}"}
+    return None
+
+
+def _convert_block(
+    block: dict[str, Any], new_id: str, reasoning_ok: bool, media_ok: bool
+) -> dict[str, Any] | None:
+    """Convert one ContentBlock across providers, returning None to drop."""
+    if "reasoningContent" in block:
+        return _convert_reasoning_block(block, new_id, reasoning_ok)
+    if "summary" in block:
+        return _convert_summary_block(block, new_id)
+    if "toolUse" in block:
+        return _convert_tool_use_block(block, reasoning_ok)
+    if ("image" in block or "video" in block or "document" in block) and not media_ok:
+        return _media_placeholder_block(block)
+    return copy.deepcopy(block)
+
+
+def convert_history(
+    messages: list[dict[str, Any]], old_id: str, new_id: str
+) -> list[dict[str, Any]]:
+    """Convert SDK ContentBlocks from the old model id to the new one.
+
+    - reasoningContent round-trips only for harness-verified thinking
+      targets sharing BOTH source vendor and provider AND carrying a
+      signature (or redactedContent); everything else becomes labeled
+      trace text (``TRACE_LABEL`` + original; warn), with empty traces
+      dropped.
+    - Anthropic ``SummaryBlock`` keeps verbatim on Anthropic targets and
+      becomes ``SUMMARY_LABEL`` text elsewhere.
+    - toolUse/toolResult blocks stay byte-identical (adapter layer owns them).
+    - Image/video blocks -> placeholder text on media-less targets.
+    """
+    reasoning_ok = (
+        supports_reasoning(new_id)
+        and same_vendor(old_id, new_id)
+        and same_provider(old_id, new_id)
+    )
+    media_ok = supports_media(new_id)
+    converted: list[dict[str, Any]] = []
+    for message in messages:
+        new_message = {"role": message.get("role"), "content": []}
+        for key, value in message.items():
+            if key not in ("role", "content"):
+                new_message[key] = copy.deepcopy(value)
+        for block in message.get("content", []):
+            converted_block = _convert_block(block, new_id, reasoning_ok, media_ok)
+            if converted_block is not None:
+                new_message["content"].append(converted_block)
+        converted.append(new_message)
+    return converted
+
+
+def _has_reasoning(messages: list[dict[str, Any]]) -> bool:
+    """True when any block carries reasoningContent, SummaryBlock, or signature."""
+    return any(
+        "reasoningContent" in block
+        or "summary" in block
+        or (
+            isinstance(block.get("toolUse"), dict)
+            and "reasoningSignature" in block["toolUse"]
+        )
+        for msg in messages
+        for block in msg.get("content", [])
+    )
+
+
+def _resolve_resume_source(
+    messages: list[dict[str, Any]], rich: Any, prior_model: str | None
+) -> tuple[str, bool]:
+    """Return ``(source_model_id, stale_rich)`` for resumed history checks."""
+    if (
+        isinstance(prior_model, str)
+        and prior_model.strip()
+        and prior_model != "__resumed__"
+    ):
+        return (normalize_model_ref(prior_model.strip()), False)
+    rich_id = getattr(rich, "model_id", None)
+    if isinstance(rich_id, str) and rich_id.strip() and rich_id != "__resumed__":
+        if getattr(rich, "messages", None) is not None:
+            if getattr(rich, "length", None) == len(messages) and getattr(
+                rich, "prefix_hash", None
+            ) == canonical_prefix_hash(messages):
+                return (normalize_model_ref(rich_id.strip()), False)
+            return ("__resumed__", True)
+        return (normalize_model_ref(rich_id.strip()), False)
+    return ("__resumed__", False)
+
+
+def _needs_bedrock_resume_conversion(
+    messages: list[dict[str, Any]], source_id: str, stale_rich: bool
+) -> bool:
+    """True when Bedrock resume must convert SummaryBlocks or foreign thinking."""
+    if stale_rich:
+        return True
+    has_non_bedrock_source = (
+        source_id != "__resumed__" and _provider_of(source_id) != "bedrock"
+    )
+    for msg in messages:
+        for block in msg.get("content", []):
+            if "summary" in block:
+                return True
+            if (
+                isinstance(block.get("toolUse"), dict)
+                and "reasoningSignature" in block["toolUse"]
+            ):
+                return True
+            if has_non_bedrock_source and "reasoningContent" in block:
+                return True
+    return False
+
+
+def _stash_resumed_history(
+    rich: Any, source: list[dict[str, Any]], old_id: str, stash_path: Path | None
+) -> None:
+    """Capture original reasoning-rich resumed history before in-place conversion."""
+    if (
+        rich is None
+        or getattr(rich, "messages", None) is not None
+        or not _has_reasoning(source)
+    ):
+        return
+    rich.messages = copy.deepcopy(source)
+    rich.model_id = (
+        old_id if old_id != "__resumed__" else (rich.model_id or "__resumed__")
+    )
+    rich.length = len(source)
+    rich.prefix_hash = canonical_prefix_hash(source)
+    if stash_path is not None:
+        rich.save(stash_path)
+
+
+def prepare_resumed_history(
+    agent: Any,
+    current_model: str,
+    rich: Any = None,
+    stash_path: Path | None = None,
+    *,
+    prior_model: str | None = None,
+) -> bool:
+    """Normalize persisted session history on launch for the opening model (D-04).
+
+    Media-capable Bedrock targets leave ``agent.messages`` untouched when
+    history originates on Bedrock so upstream ``#5166`` / ``drop_block``
+    strip ``reasoningContent`` dynamically on the wire without losing
+    snapshot traces. Non-Bedrock targets, media-less Bedrock targets,
+    and histories carrying Anthropic ``SummaryBlock``s, Gemini signatures,
+    or known non-Bedrock thinking convert in place and preserve raw
+    traces into ``rich``. Same-provider Anthropic/Gemini resumes with
+    known matching ``prior_model`` keep signed thinking intact.
+
+    Returns:
+        ``True`` if ``agent.messages`` was converted in place, else ``False``.
+    """
+    messages = getattr(agent, "messages", None)
+    if not messages:
+        return False
+    target = normalize_model_ref(current_model)
+    old_id, stale_rich = _resolve_resume_source(messages, rich, prior_model)
+    if (
+        _provider_of(target) == "bedrock"
+        and supports_media(target)
+        and not _needs_bedrock_resume_conversion(messages, old_id, stale_rich)
+    ):
+        return False
+    source = list(messages)
+    converted = convert_history(source, old_id, target)
+    if converted == source:
+        return False
+    _stash_resumed_history(rich, source, old_id, stash_path)
+    del agent.messages[:]
+    agent.messages.extend(converted)
+    return True

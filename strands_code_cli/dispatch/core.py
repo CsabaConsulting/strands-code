@@ -656,10 +656,8 @@ class _ModelCascade:
 
     def _stage_route(self) -> tuple | None:
         """Pick the route for the base (single route resolves directly)."""
-        from strands_code_cli.model.model_switch import (
-            normalize_model_ref,
-            route_label,
-        )
+        from strands_code_cli.model.discovery import route_label
+        from strands_code_cli.model.model_switch import normalize_model_ref
 
         families = next(f for v, f in self._tree if v == self._vendor)
         models = next(m for name, m in families if name == self._family)
@@ -693,17 +691,16 @@ def _model_message(rest: str, current_model: str | None) -> tuple:
     from strands_harness.defaults import DEFAULT_MODEL
     from strands_harness.models import resolve_model
 
+    from strands_code_cli.model.discovery import build_model_tree, discover_models
     from strands_code_cli.model.model_switch import (
         _provider_of,
-        build_meta_model,
-        build_model_tree,
-        discover_models,
         normalize_model_ref,
         scoped_base_url,
         upstream_supports_meta,
     )
     from strands_code_cli.model.provider_config import ProviderConfig
     from strands_code_cli.model.provider_id import provider_of
+    from strands_code_cli.model.resolve import build_meta_model
 
     if not rest:
         configured = [current_model] if current_model else []
@@ -2089,7 +2086,7 @@ def _empty_marketplaces_hint() -> str:
 
 
 def _marketplace_list_reply() -> str:
-    from strands_code_cli.memory.marketplace import list_marketplaces
+    from strands_code_cli.memory._catalog import list_marketplaces
 
     entries = list_marketplaces()
     if not entries:
@@ -2103,7 +2100,7 @@ def _marketplace_list_reply() -> str:
 
 
 def _marketplace_add_reply(rest: str) -> str:
-    from strands_code_cli.memory.marketplace import add_marketplace
+    from strands_code_cli.memory._catalog import add_marketplace
 
     pos, opts, _ = _parse_flag_args(
         rest, flags_with_values=frozenset({"--name", "--ref"})
@@ -2136,7 +2133,7 @@ def _parse_single_or_empty_arg(
 
 
 def _skills_marketplace_cmd(arg: str) -> str:
-    from strands_code_cli.memory.marketplace import (
+    from strands_code_cli.memory._catalog import (
         remove_marketplace,
         update_marketplace,
     )
@@ -2183,7 +2180,7 @@ def _skills_marketplace_cmd(arg: str) -> str:
 
 
 def _skills_browse_cmd(arg: str) -> str:
-    from strands_code_cli.memory.marketplace import (
+    from strands_code_cli.memory._catalog import (
         browse_marketplaces,
         list_marketplaces,
     )
@@ -2342,7 +2339,7 @@ def _skills_show_cmd(raw_name: str, skills: SkillIndex | None) -> str:
 def _skills_remove_cmd(
     raw_name: str, skills: SkillIndex | None, harness_refresh: Any
 ) -> str:
-    from strands_code_cli.memory.marketplace import valid_namespace, valid_skill_name
+    from strands_code_cli.memory._github import valid_namespace, valid_skill_name
 
     name, err = _parse_single_or_empty_arg(
         raw_name, "Usage: /skills remove <name>", required=True

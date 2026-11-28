@@ -152,20 +152,30 @@ def _is_bedrock_model(model_id: str) -> bool:
     )
 
 
-def _live_price(model_id: str, region: str | None) -> tuple[float, float, str] | None:
-    """Live-layer price hit with provenance, or None (fail soft)."""
-    if live_pricing.live_disabled():
-        return None
+def _cached_provider_live_price(
+    model_id: str, region: str | None
+) -> tuple[float, float, str] | None:
+    """Lookup live price from OpenRouter cache or Bedrock Pricing API cache."""
     if live_pricing.is_openrouter_id(model_id):
         entry = live_pricing.openrouter_entry(model_id)
         if entry is not None and "in" in entry and "out" in entry:
             return (entry["in"], entry["out"], "OpenRouter live")
-    elif _is_bedrock_model(model_id):
-        live = live_pricing.bedrock_live_price(
-            model_id, region if region is not None else live_pricing.resolve_region()
+        return None
+    if _is_bedrock_model(model_id):
+        resolved_region = (
+            region if region is not None else live_pricing.resolve_region()
         )
-        if live is not None:
-            return live
+        return live_pricing.bedrock_live_price(model_id, resolved_region)
+    return None
+
+
+def _live_price(model_id: str, region: str | None) -> tuple[float, float, str] | None:
+    """Live-layer price hit with provenance, or None (fail soft)."""
+    if live_pricing.live_disabled():
+        return None
+    direct = _cached_provider_live_price(model_id, region)
+    if direct is not None:
+        return direct
     entry = live_pricing.litellm_entry(model_id)
     if entry is not None and "in" in entry and "out" in entry:
         return (entry["in"], entry["out"], "LiteLLM bundled")
@@ -314,23 +324,24 @@ def price_provenance(model_id: str, region: str | None = None) -> str:
     return "unknown"
 
 
+_CACHE_READ_MULTIPLIER_RULES: tuple[tuple[tuple[str, ...], float], ...] = (
+    (("gpt-4o",), 0.50),
+    (("gpt-6.2-",), 0.05),
+    (("muse-", "-contributor"), 0.02),
+    (("muse-ember-",), 0.04),
+    (("muse-wonder-",), 0.05),
+    (("muse-spark-",), 0.12),
+)
+
+
 def _default_cache_rates(model_id: str, in_rate: float) -> tuple[float, float]:
     """Static fallback cache read/write per-1M multipliers derived from base input."""
     lowered = model_id.lower()
     if "claude" in lowered or lowered.startswith("anthropic/"):
         return (in_rate * 0.10, in_rate * 1.25)
-    if "gpt-4o" in lowered:
-        return (in_rate * 0.50, in_rate)
-    if "gpt-6.2-" in lowered:
-        return (in_rate * 0.05, in_rate)
-    if "muse-" in lowered and "-contributor" in lowered:
-        return (in_rate * 0.02, in_rate)
-    if "muse-ember-" in lowered:
-        return (in_rate * 0.04, in_rate)
-    if "muse-wonder-" in lowered:
-        return (in_rate * 0.05, in_rate)
-    if "muse-spark-" in lowered:
-        return (in_rate * 0.12, in_rate)
+    for tokens, multiplier in _CACHE_READ_MULTIPLIER_RULES:
+        if all(token in lowered for token in tokens):
+            return (in_rate * multiplier, in_rate)
     if any(key in lowered for key in ("o1", "o3", "o4-", "gpt-4.1")):
         return (in_rate * 0.25, in_rate)
     return (in_rate * 0.10, in_rate)
@@ -474,6 +485,22 @@ def _reported_spend(event: dict[str, Any]) -> float | None:
     return float(spend)
 
 
+def _routing_spend_suffix(
+    event: dict[str, Any], cost_engine: Any, in_tok: int, out_tok: int
+) -> str:
+    """Format reported spend suffix for one ``/cost`` routing line."""
+    spend = _reported_spend(event)
+    if spend is not None:
+        if cost_engine in ("llm", "native"):
+            return f"${spend:.4f}"
+        return f"${spend:.4f} actual"
+    if cost_engine == "decisions_api" or (
+        cost_engine != "local" and (in_tok > 0 or out_tok > 0)
+    ):
+        return "cost n/a"
+    return "$0.0000"
+
+
 def _routing_line(event: dict[str, Any]) -> str:
     """One ``/cost`` routing line for a decided ask (never raises).
 
@@ -494,28 +521,19 @@ def _routing_line(event: dict[str, Any]) -> str:
         out_tok = int(event.get("output_tokens", 0))
     except (TypeError, ValueError):
         return "  ask ?: unparseable routing event"
-    head = f"  ask {ask}{side}: {model}"
-    if effort:
-        head += f" ({effort})"
-    head += (
-        f" [model {_confidence_cell(event.get('model_confidence'))}, "
-        f"effort {_confidence_cell(event.get('effort_confidence'))}]"
+    effort_cell = f" ({effort})" if effort else ""
+    flags = "".join(
+        tag
+        for key, tag in (("tie_break", " [tie-break]"), ("held", " [held]"))
+        if event.get(key)
     )
-    head += f" via {engine}"
-    if event.get("tie_break"):
-        head += " [tie-break]"
-    if event.get("held"):
-        head += " [held]"
-    spend = _reported_spend(event)
-    if spend is not None:
-        if cost_engine in ("llm", "native"):
-            return f"{head} ${spend:.4f}"
-        return f"{head} ${spend:.4f} actual"
-    if cost_engine == "decisions_api" or (
-        cost_engine != "local" and (in_tok > 0 or out_tok > 0)
-    ):
-        return f"{head} cost n/a"
-    return f"{head} $0.0000"
+    head = (
+        f"  ask {ask}{side}: {model}{effort_cell} "
+        f"[model {_confidence_cell(event.get('model_confidence'))}, "
+        f"effort {_confidence_cell(event.get('effort_confidence'))}] "
+        f"via {engine}{flags}"
+    )
+    return f"{head} {_routing_spend_suffix(event, cost_engine, in_tok, out_tok)}"
 
 
 def _format_input_cell(row: dict[str, Any]) -> str:
@@ -566,6 +584,19 @@ def _format_turn_row(
     return (f"{cell}, ${turn_cost:.4f}", None, turn_cost)
 
 
+def _record_routing_provenance(
+    decision_model: Any, cost_engine: Any, provenances: list[str]
+) -> None:
+    """Track unique price provenance label for a routing decision model."""
+    if not decision_model:
+        return
+    provenance = price_provenance(decision_model)
+    if cost_engine == "native" and provenance == "unknown":
+        provenance = "native computed input rate"
+    if provenance not in provenances:
+        provenances.append(provenance)
+
+
 def _fold_routing_events(
     routing: list[dict[str, Any]],
     lines: list[str],
@@ -574,21 +605,17 @@ def _fold_routing_events(
     """Append Routing rows and return tokens plus actual/estimated USD totals."""
     lines.append("Routing:")
     total_in = total_out = 0
-    total_actual = 0.0
-    total_estimated = 0.0
-    has_actual = False
-    has_estimated = False
+    total_actual = total_estimated = 0.0
+    has_actual = has_estimated = False
     for event in routing:
         if not isinstance(event, dict):
             continue
         lines.append(_routing_line(event))
         try:
-            in_tok = int(event.get("input_tokens", 0))
-            out_tok = int(event.get("output_tokens", 0))
+            total_in += int(event.get("input_tokens", 0))
+            total_out += int(event.get("output_tokens", 0))
         except (TypeError, ValueError):
             continue
-        total_in += in_tok
-        total_out += out_tok
         spend = _reported_spend(event)
         if spend is None:
             continue
@@ -600,14 +627,9 @@ def _fold_routing_events(
             # System One reported/flat routing spend lands in the actuals lane.
             has_actual = True
             total_actual += spend
-        decision_model = event.get("decision_model")
-        if not decision_model:
-            continue
-        provenance = price_provenance(decision_model)
-        if cost_engine == "native" and provenance == "unknown":
-            provenance = "native computed input rate"
-        if provenance not in provenances:
-            provenances.append(provenance)
+        _record_routing_provenance(
+            event.get("decision_model"), cost_engine, provenances
+        )
     return (
         total_in,
         total_out,
@@ -616,6 +638,68 @@ def _fold_routing_events(
         total_estimated,
         has_estimated,
     )
+
+
+def _append_cost_totals(
+    lines: list[str],
+    *,
+    total_in: int,
+    total_out: int,
+    total_actual: float,
+    has_actual: bool,
+    total_estimated: float,
+    has_estimated: bool,
+) -> None:
+    """Append total token/USD summary and optional actual+estimated breakdown."""
+    total = f"Total: in {format_tokens(total_in)}, out {format_tokens(total_out)}"
+    if has_actual or has_estimated:
+        total += f", ${total_actual + total_estimated:.4f}"
+    lines.append(total)
+    if has_actual and has_estimated:
+        lines.append(
+            f"  (actual ${total_actual:.4f} + estimated ${total_estimated:.4f})"
+        )
+
+
+def _fold_turn_rows(
+    session_turns: list[dict[str, Any]],
+    model_id: str,
+    lines: list[str],
+    provenances: list[str],
+) -> tuple[int, int, float, bool, float, bool]:
+    """Append formatted turn rows and return tokens plus actual/estimated USD totals."""
+    total_in = total_out = 0
+    total_actual = total_estimated = 0.0
+    has_actual = has_estimated = False
+    for row in session_turns:
+        total_in += int(row.get("input_tokens", 0))
+        total_out += int(row.get("output_tokens", 0))
+        cell, actual, estimated = _format_turn_row(row, model_id, provenances)
+        lines.append(cell)
+        has_actual = has_actual or actual is not None
+        total_actual += actual or 0.0
+        has_estimated = has_estimated or estimated is not None
+        total_estimated += estimated or 0.0
+    return (
+        total_in,
+        total_out,
+        total_actual,
+        has_actual,
+        total_estimated,
+        has_estimated,
+    )
+
+
+def _append_provenance_line(
+    lines: list[str], provenances: list[str], model_id: str
+) -> None:
+    """Append the single-line price provenance footer."""
+    if len(provenances) > 1:
+        lines.append("Prices: mixed (per-turn model).")
+    elif provenances:
+        lines.append(f"Prices: {provenances[0]}.")
+    else:
+        lines.append(f"Prices: {price_provenance(model_id)}.")
 
 
 def cost_report(
@@ -642,47 +726,30 @@ def cost_report(
             the session totals.
     """
     lines = [f"Cost — {model_id}"]
-    total_in = total_out = 0
-    total_actual = 0.0
-    total_estimated = 0.0
-    has_actual = False
-    has_estimated = False
     provenances: list[str] = []
-    for row in session_turns:
-        total_in += int(row.get("input_tokens", 0))
-        total_out += int(row.get("output_tokens", 0))
-        cell, actual, estimated = _format_turn_row(row, model_id, provenances)
-        lines.append(cell)
-        if actual is not None:
-            has_actual = True
-            total_actual += actual
-        if estimated is not None:
-            has_estimated = True
-            total_estimated += estimated
+    t_in, t_out, t_act, has_act, t_est, has_est = _fold_turn_rows(
+        session_turns, model_id, lines, provenances
+    )
     if routing:
-        r_in, r_out, r_actual, r_has_act, r_est, r_has_est = _fold_routing_events(
+        r_in, r_out, r_act, r_has_act, r_est, r_has_est = _fold_routing_events(
             routing, lines, provenances
         )
-        total_in += r_in
-        total_out += r_out
-        total_actual += r_actual
-        has_actual = has_actual or r_has_act
-        total_estimated += r_est
-        has_estimated = has_estimated or r_has_est
-    total = f"Total: in {format_tokens(total_in)}, out {format_tokens(total_out)}"
-    if has_actual or has_estimated:
-        total += f", ${total_actual + total_estimated:.4f}"
-    lines.append(total)
-    if has_actual and has_estimated:
-        lines.append(
-            f"  (actual ${total_actual:.4f} + estimated ${total_estimated:.4f})"
-        )
-    if len(provenances) > 1:
-        lines.append("Prices: mixed (per-turn model).")
-    elif provenances:
-        lines.append(f"Prices: {provenances[0]}.")
-    else:
-        lines.append(f"Prices: {price_provenance(model_id)}.")
+        t_in += r_in
+        t_out += r_out
+        t_act += r_act
+        has_act = has_act or r_has_act
+        t_est += r_est
+        has_est = has_est or r_has_est
+    _append_cost_totals(
+        lines,
+        total_in=t_in,
+        total_out=t_out,
+        total_actual=t_act,
+        has_actual=has_act,
+        total_estimated=t_est,
+        has_estimated=has_est,
+    )
+    _append_provenance_line(lines, provenances, model_id)
     lines.append("Display only — no budgets or enforcement.")
     return "\n".join(lines)
 
@@ -729,6 +796,77 @@ def refresh_report(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _price_row(name: str, price_in: float, price_out: float) -> str:
+    """Render one table row with compact USD per-1M rates."""
+    return f"  {name}  in ${price_in:.4g}/1M, out ${price_out:.4g}/1M"
+
+
+def _append_price_section(
+    lines: list[str], rows: list[str], header: str, needle: str | None
+) -> None:
+    """Append a filtered, capped price-table section."""
+    lines.append(header)
+    filtered = (
+        [row for row in rows if needle in row.lower()] if needle is not None else rows
+    )
+    if not filtered:
+        lines.append("  (no rows)" if needle else "  (empty)")
+        return
+    lines.extend(filtered[:TABLE_ROW_CAP])
+    if len(filtered) > TABLE_ROW_CAP:
+        lines.append(
+            f"  …and {len(filtered) - TABLE_ROW_CAP} more "
+            "(narrow with /cost table <filter>)"
+        )
+
+
+def _append_bedrock_table_section(
+    lines: list[str], tables: dict[str, Any], needle: str | None
+) -> None:
+    """Append cached Bedrock pricing section to ``lines``."""
+    bedrock = tables.get("bedrock")
+    if bedrock is None:
+        lines.append("Bedrock: no cached data — /cost refresh to fetch.")
+        return
+    prices = bedrock.get("prices", {})
+    rows = [
+        _price_row(slot.get("name", key), slot["in"], slot["out"])
+        for key, slot in sorted(prices.items())
+        if isinstance(slot, dict) and "in" in slot and "out" in slot
+    ]
+    stale = (
+        " (stale)"
+        if time.time() - float(bedrock.get("fetched_at", 0) or 0)
+        > live_pricing.CACHE_TTL_SECONDS
+        else ""
+    )
+    header = (
+        f"Bedrock {tables.get('region')} "
+        f"(pub {bedrock.get('publication') or '?'}, "
+        f"fetched {_fetched_day(bedrock)}{stale}):"
+    )
+    _append_price_section(lines, rows, header, needle)
+
+
+def _append_openrouter_table_section(
+    lines: list[str], tables: dict[str, Any], needle: str | None
+) -> None:
+    """Append cached OpenRouter pricing section to ``lines``."""
+    providers = tables.get("openrouter")
+    if providers is None:
+        lines.append("OpenRouter: no cached data — /cost refresh to fetch.")
+        return
+    models = providers.get("models", {})
+    rows = [
+        _price_row(key, entry["in"], entry["out"])
+        for key, entry in sorted(models.items())
+        if isinstance(entry, dict) and "in" in entry and "out" in entry
+    ]
+    _append_price_section(
+        lines, rows, f"OpenRouter (fetched {_fetched_day(providers)}):", needle
+    )
+
+
 def price_table(word_filter: str | None = None, region: str | None = None) -> str:
     """Render cached live prices plus the static fallback (no network).
 
@@ -739,67 +877,33 @@ def price_table(word_filter: str | None = None, region: str | None = None) -> st
     tables = live_pricing.cached_tables(region)
     needle = word_filter.lower() if word_filter else None
     lines: list[str] = []
-
-    def _row(name: str, price_in: float, price_out: float) -> str:
-        return f"  {name}  in ${price_in:.4g}/1M, out ${price_out:.4g}/1M"
-
-    def _section(rows: list[str], header: str) -> None:
-        lines.append(header)
-        if needle is not None:
-            rows = [row for row in rows if needle in row.lower()]
-        if not rows:
-            lines.append("  (no rows)" if needle else "  (empty)")
-            return
-        lines.extend(rows[:TABLE_ROW_CAP])
-        if len(rows) > TABLE_ROW_CAP:
-            lines.append(
-                f"  …and {len(rows) - TABLE_ROW_CAP} more "
-                "(narrow with /cost table <filter>)"
-            )
-
-    bedrock = tables.get("bedrock")
-    if bedrock is None:
-        lines.append("Bedrock: no cached data — /cost refresh to fetch.")
-    else:
-        prices = bedrock.get("prices", {})
-        rows = [
-            _row(slot.get("name", key), slot["in"], slot["out"])
-            for key, slot in sorted(prices.items())
-            if isinstance(slot, dict) and "in" in slot and "out" in slot
-        ]
-        stale = (
-            " (stale)"
-            if time.time() - float(bedrock.get("fetched_at", 0) or 0)
-            > live_pricing.CACHE_TTL_SECONDS
-            else ""
-        )
-        _section(
-            rows,
-            f"Bedrock {tables.get('region')} "
-            f"(pub {bedrock.get('publication') or '?'}, "
-            f"fetched {_fetched_day(bedrock)}{stale}):",
-        )
-    providers = tables.get("openrouter")
-    if providers is None:
-        lines.append("OpenRouter: no cached data — /cost refresh to fetch.")
-    else:
-        models = providers.get("models", {})
-        rows = [
-            _row(key, entry["in"], entry["out"])
-            for key, entry in sorted(models.items())
-            if isinstance(entry, dict) and "in" in entry and "out" in entry
-        ]
-        _section(rows, f"OpenRouter (fetched {_fetched_day(providers)}):")
+    _append_bedrock_table_section(lines, tables, needle)
+    _append_openrouter_table_section(lines, tables, needle)
     lines.append("Static fallback:")
-    static = [_row(key, pair[0], pair[1]) for key, pair in MODEL_PRICING.items()]
+    static = [_price_row(key, pair[0], pair[1]) for key, pair in MODEL_PRICING.items()]
     if needle is not None:
         static = [row for row in static if needle in row.lower()]
     lines.extend(static if static else ["  (no rows)"])
     return "\n".join(lines)
 
 
-def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
+def _extra_block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
+    """Count characters inside injected and summary ContentBlock payloads."""
     chars = 0
+    if include_injected:
+        injected = block.get("injected")
+        text_val = injected.get("text") if isinstance(injected, dict) else None
+        if text_val is not None:
+            chars += len(str(text_val))
+    summary = block.get("summary")
+    summary_text = summary.get("text") if isinstance(summary, dict) else None
+    if isinstance(summary_text, str):
+        chars += len(summary_text)
+    return chars
+
+
+def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
+    chars = _extra_block_chars(block, include_injected=include_injected)
     text = block.get("text")
     if isinstance(text, str):
         chars += len(text)
@@ -814,19 +918,6 @@ def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
     reasoning = block.get("reasoningContent")
     if isinstance(reasoning, dict):
         chars += len(str(reasoning.get("reasoningText", {}).get("text", "")))
-    if include_injected:
-        injected = block.get("injected")
-        if isinstance(injected, dict):
-            text_val = injected.get("text")
-            if text_val is not None:
-                chars += len(str(text_val))
-    summary = block.get("summary")
-    if isinstance(summary, dict):
-        summary_text = summary.get("text")
-        if isinstance(summary_text, str):
-            chars += len(summary_text)
-    if "document" in block or "image" in block or "video" in block:
-        return chars
     return chars
 
 
@@ -916,33 +1007,8 @@ def extractive_summarize(old: list[dict[str, Any]]) -> str:
 
 
 def model_summarize(agent: Any, old: list[dict[str, Any]]) -> str:
-    """Summarize old messages via the session model, extractive fallback.
-
-    Summarizer input is credential-scrubbed best-effort; any failure falls
-    back to the offline extractive summary (compaction never crashes).
-    """
-    texts = [
-        block.get("text", "")
-        for message in old
-        if message.get("role") == "user"
-        for block in message.get("content", [])
-        if "text" in block
-    ]
-    prompt = (
-        "Summarize this earlier conversation for context compaction. "
-        "Keep decisions, file paths, and tool outcomes; drop chatter:\n"
-        + scrub_credentials("\n".join(texts))[:6000]
-    )
-    try:
-        generate = getattr(getattr(agent, "model", None), "generate", None)
-        if generate is None:
-            raise AttributeError("agent exposes no direct model call")
-        raw = generate(prompt)
-        candidate = raw if isinstance(raw, str) else getattr(raw, "text", "") or ""
-        if candidate.strip():
-            return candidate.strip()
-    except Exception:
-        pass
+    """Summarize earlier messages offline for ``/compact`` without private SDK probes."""
+    del agent
     return extractive_summarize(old)
 
 
@@ -972,6 +1038,34 @@ def _pair_safe_start(messages: list[dict[str, Any]], keep_from: int) -> int:
                 break
         start -= 1
     return start
+
+
+def _last_real_user_text(messages: list[dict[str, Any]]) -> str | None:
+    """Return the final non-summary user text block across ``messages``."""
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        for block in message.get("content", []):
+            text = block.get("text")
+            if isinstance(text, str) and SUMMARY_MARKER not in text:
+                return text
+    return None
+
+
+def _ensure_trailing_user_text(
+    new_messages: list[dict[str, Any]], last_user_text: str | None
+) -> None:
+    """Append ``last_user_text`` when compaction trimmed it from the retained tail."""
+    if last_user_text is None:
+        return
+    already_present = any(
+        last_user_text == block.get("text")
+        for message in new_messages
+        for block in message.get("content", [])
+        if "text" in block
+    )
+    if not already_present:
+        new_messages.append({"role": "user", "content": [{"text": last_user_text}]})
 
 
 def compact_messages(
@@ -1010,22 +1104,7 @@ def compact_messages(
         "content": [{"text": f"{SUMMARY_MARKER}\n{summary}"}],
     }
     new_messages = [summary_message] + [dict(m) for m in recent]
-    last_user_text: str | None = None
-    for message in reversed(messages):
-        if message.get("role") == "user":
-            for block in message.get("content", []):
-                if "text" in block and SUMMARY_MARKER not in block["text"]:
-                    last_user_text = block["text"]
-                    break
-            if last_user_text is not None:
-                break
-    if last_user_text is not None and not any(
-        last_user_text == block.get("text")
-        for message in new_messages
-        for block in message.get("content", [])
-        if "text" in block
-    ):
-        new_messages.append({"role": "user", "content": [{"text": last_user_text}]})
+    _ensure_trailing_user_text(new_messages, _last_real_user_text(messages))
     del messages[:]
     messages.extend(new_messages)
     return len(recent)

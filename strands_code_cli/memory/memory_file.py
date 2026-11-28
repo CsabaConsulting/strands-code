@@ -438,6 +438,27 @@ class _ScanReader:
         return text
 
 
+def _dir_layout_children(entry: Path) -> list[str]:
+    """Format sorted second-level entries for one directory in ``_layout_lines``."""
+    lines = [f"{entry.name}/"]
+    try:
+        kids = sorted(entry.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return lines
+    for kid in kids:
+        if kid.name in _SCAN_PRUNE_DIRS:
+            continue
+        if (entry.name, kid.name) == (".agent", "sessions"):
+            lines.append("  .agent/sessions/ (contents skipped)")
+            continue
+        if kid.is_symlink():
+            lines.append(f"  {entry.name}/{kid.name} (symlink, not followed)")
+            continue
+        mark = "/" if kid.is_dir() else ""
+        lines.append(f"  {entry.name}/{kid.name}{mark}")
+    return lines
+
+
 def _layout_lines(base: Path) -> list[str]:
     """Top-2-level layout: root entries plus one level inside each dir."""
     try:
@@ -450,56 +471,55 @@ def _layout_lines(base: Path) -> list[str]:
             continue
         if entry.is_symlink():
             lines.append(f"{entry.name} (symlink, not followed)")
-            continue
-        if not entry.is_dir():
+        elif not entry.is_dir():
             lines.append(entry.name)
-            continue
-        lines.append(f"{entry.name}/")
-        try:
-            kids = sorted(entry.iterdir(), key=lambda p: p.name)
-        except OSError:
-            continue
-        for kid in kids:
-            if kid.name in _SCAN_PRUNE_DIRS:
-                continue
-            if (entry.name, kid.name) == (".agent", "sessions"):
-                lines.append("  .agent/sessions/ (contents skipped)")
-                continue
-            if kid.is_symlink():
-                lines.append(f"  {entry.name}/{kid.name} (symlink, not followed)")
-                continue
-            mark = "/" if kid.is_dir() else ""
-            lines.append(f"  {entry.name}/{kid.name}{mark}")
+        else:
+            lines.extend(_dir_layout_children(entry))
     return lines
+
+
+def _summarize_unparsed_source(text: str, max_lines: int) -> str:
+    """Fallback import-only summary when AST parsing fails."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("import ", "from ")):
+            lines.append(stripped[:120])
+        if len(lines) >= max_lines:
+            break
+    return "\n".join(lines) or "(no imports found)"
+
+
+def _format_top_level_ast_node(node: ast.stmt) -> str | None:
+    """Render one top-level AST statement as an import or signature summary line."""
+    if isinstance(node, ast.Import):
+        return "import " + ", ".join(a.name for a in node.names)[:120]
+    if isinstance(node, ast.ImportFrom):
+        dotted = "." * node.level + (node.module or "")
+        return f"from {dotted} import …"
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        kind = "class" if isinstance(node, ast.ClassDef) else "def"
+        doc = ast.get_docstring(node)
+        first = doc.splitlines()[0][:120] if doc else "(no docstring)"
+        return f"{kind} {node.name}: {first}"
+    return None
 
 
 def _summarize_source(text: str, max_lines: int = 40) -> str:
     """Imports plus docstrings only — never full bodies."""
-    lines: list[str] = []
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith(("import ", "from ")):
-                lines.append(stripped[:120])
-            if len(lines) >= max_lines:
-                break
-        return "\n".join(lines) or "(no imports found)"
+        return _summarize_unparsed_source(text, max_lines)
+    lines: list[str] = []
     module_doc = ast.get_docstring(tree)
     if module_doc:
         lines.append(f'"""{module_doc.splitlines()[0][:120]}"""')
     for node in tree.body:
-        if isinstance(node, ast.Import):
-            lines.append("import " + ", ".join(a.name for a in node.names)[:120])
-        elif isinstance(node, ast.ImportFrom):
-            dotted = "." * node.level + (node.module or "")
-            lines.append(f"from {dotted} import …")
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            kind = "class" if isinstance(node, ast.ClassDef) else "def"
-            doc = ast.get_docstring(node)
-            first = doc.splitlines()[0][:120] if doc else "(no docstring)"
-            lines.append(f"{kind} {node.name}: {first}")
+        summary = _format_top_level_ast_node(node)
+        if summary is None:
+            continue
+        lines.append(summary)
         if len(lines) >= max_lines:
             break
     return "\n".join(lines) or "(empty module)"
@@ -660,17 +680,23 @@ def _scan_deep_tests(base: Path) -> str:
     return "Tests:\n" + "\n".join(_truncate(test_files))
 
 
-def _scan_runner_config(
-    base: Path, reader: _ScanReader, manifests: dict[str, str]
-) -> str:
-    """Deep runner-config section: ini files plus manifest test stanzas."""
-    runner_parts = []
+def _read_ini_runner_configs(base: Path, reader: _ScanReader) -> list[str]:
+    """Read readable pytest/tox/setup ini files from repo root."""
+    parts: list[str] = []
     for name in ("pytest.ini", "tox.ini", "setup.cfg"):
         path = base / name
         if path.is_file() and not path.is_symlink():
             text = reader.read(path)
             if text is not None:
-                runner_parts.append(f"### {name}\n{_slice(text)}")
+                parts.append(f"### {name}\n{_slice(text)}")
+    return parts
+
+
+def _scan_runner_config(
+    base: Path, reader: _ScanReader, manifests: dict[str, str]
+) -> str:
+    """Deep runner-config section: ini files plus manifest test stanzas."""
+    runner_parts = _read_ini_runner_configs(base, reader)
     if "pyproject.toml" in manifests:
         match = re.search(
             r"(\[tool\.pytest\.ini_options\].*?)(?=\n\[|\Z)",
@@ -691,9 +717,11 @@ def _scan_runner_config(
                 "### package.json scripts\n"
                 + "\n".join(f"  {k}: {v}" for k, v in sorted(scripts.items()))
             )
-    if not runner_parts:
-        return "Runner config: (none found)"
-    return "Runner config:\n" + "\n".join(runner_parts)
+    return (
+        "Runner config:\n" + "\n".join(runner_parts)
+        if runner_parts
+        else "Runner config: (none found)"
+    )
 
 
 def scan_repo(root: str | Path, depth: str) -> ScanReport:
@@ -803,21 +831,13 @@ def _summary_line(body: str, cap: int = 200) -> str:
     return "(empty)"
 
 
-def apply_init_proposal(proposal: Any, snapshot: MemorySnapshot) -> None:
-    """Write one approved init section: full body to .agent, summary to root.
-
-    The agent side is section-scoped replace-or-append with a fresh
-    marker — approved sections are never touched (merge-only). The
-    root side upserts one thin summary line under the pointer block,
-    never the draft body. Both files route through the atomic dump
-    path. The snapshot is the read base (callers pass a fresh one —
-    the loop sweeps at the boundary); frontmatter round-trips from
-    disk when the file exists.
-    """
-    if AGENT_MEMORY.exists():
-        frontmatter, _disk_body = parse_memory_file(AGENT_MEMORY)
-    else:
-        frontmatter = dict(MEMORY_FRONTMATTER_DEFAULTS)
+def _write_agent_init_section(proposal: Any, snapshot: MemorySnapshot) -> None:
+    """Upsert approved init section body + fresh marker into ``.agent/MEMORY.md``."""
+    frontmatter = (
+        parse_memory_file(AGENT_MEMORY)[0]
+        if AGENT_MEMORY.exists()
+        else dict(MEMORY_FRONTMATTER_DEFAULTS)
+    )
     lines = snapshot.agent_text.splitlines(keepends=True)
     head_idx, end = section_span(lines, proposal.section)
     block = proposal.body if proposal.body.endswith("\n") else proposal.body + "\n"
@@ -833,10 +853,25 @@ def apply_init_proposal(proposal: Any, snapshot: MemorySnapshot) -> None:
         else:
             lines.insert(head_idx, marker)
     dump_memory_file(AGENT_MEMORY, frontmatter, "".join(lines))
-    if ROOT_MEMORY.exists():
-        root_frontmatter, _disk_body = parse_memory_file(ROOT_MEMORY)
-    else:
-        root_frontmatter = dict(MEMORY_FRONTMATTER_DEFAULTS)
+
+
+def apply_init_proposal(proposal: Any, snapshot: MemorySnapshot) -> None:
+    """Write one approved init section: full body to .agent, summary to root.
+
+    The agent side is section-scoped replace-or-append with a fresh
+    marker — approved sections are never touched (merge-only). The
+    root side upserts one thin summary line under the pointer block,
+    never the draft body. Both files route through the atomic dump
+    path. The snapshot is the read base (callers pass a fresh one —
+    the loop sweeps at the boundary); frontmatter round-trips from
+    disk when the file exists.
+    """
+    _write_agent_init_section(proposal, snapshot)
+    root_frontmatter = (
+        parse_memory_file(ROOT_MEMORY)[0]
+        if ROOT_MEMORY.exists()
+        else dict(MEMORY_FRONTMATTER_DEFAULTS)
+    )
     root_lines = snapshot.root_text.splitlines(keepends=True)
     pointer_head, pointer_end = section_span(root_lines, "Memory")
     summary = _summary_line(proposal.body)

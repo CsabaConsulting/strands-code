@@ -1057,7 +1057,7 @@ def run_llm_decision(
     """Execute one closed decision via upstream ``LLMDecisionModel``."""
     from strands.decisions import LLMDecisionModel
 
-    import strands_code_cli.model.model_switch as switch_mod
+    import strands_code_cli.model.resolve as resolve_mod
 
     if not isinstance(llm_model, str) or not llm_model.strip():
         return EngineResult(answers=None)
@@ -1083,7 +1083,7 @@ def run_llm_decision(
 
     async def _invoke() -> DecisionResult:
         # Resolve per attempt so retry on a fresh event loop never reuses a closed HTTP pool.
-        resolved_model = switch_mod.resolve_harness_model(
+        resolved_model = resolve_mod.resolve_harness_model(
             target_model, target_model, **llm_kwargs
         )
         dm = LLMDecisionModel(model=resolved_model)

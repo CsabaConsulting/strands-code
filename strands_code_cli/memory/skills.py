@@ -8,12 +8,12 @@ from pathlib import Path
 
 from strands.vended_plugins.skills import Skill
 
-from strands_code_cli.memory.marketplace import (
+from strands_code_cli.memory._lock import (
     remove_installed_skill,
-    sanitize_display,
     verify_installed_marketplace_skills,
 )
 from strands_code_cli.platform_io import refuse_symlink
+from strands_code_cli.ui.console import sanitize_display
 
 SKILLS_SOURCE = "local"
 """Namespace source for local project skills; marketplace prefixes derive from directory names."""

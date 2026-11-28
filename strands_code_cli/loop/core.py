@@ -87,28 +87,29 @@ from strands_code_cli.memory.memory_modes import (
     seed_promotion_seen,
     silent_note,
 )
+from strands_code_cli.model.history import (
+    _has_reasoning,
+    canonical_prefix_hash,
+    convert_history,
+    from_stash_json,
+    prepare_resumed_history,
+    to_stash_json,
+)
 from strands_code_cli.model.model_switch import (
     MODEL_REFUSAL,
     UNARY_TOOL_MODE_NOTE,
-    _has_reasoning,
     _provider_of,
-    apply_switch,
-    canonical_prefix_hash,
-    convert_history,
     estimate_fit,
-    from_stash_json,
     model_id_of,
     normalize_model_ref,
-    prepare_resumed_history,
-    resolve_harness_model,
     same_provider,
     same_vendor,
     scoped_base_url,
     supports_reasoning,
     supports_streaming_tools,
-    to_stash_json,
 )
 from strands_code_cli.model.provider_config import ProviderConfig
+from strands_code_cli.model.resolve import apply_switch, resolve_harness_model
 from strands_code_cli.platform_io import (
     atomic_write_text,
     ensure_private_dir,

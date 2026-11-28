@@ -341,16 +341,8 @@ class CurateQueue:
         Fact files are read, never deleted; a missing dir, symlinks,
         and unreadable files yield nothing.
         """
-        try:
-            fact_dir = Path(memory_dir)
-            refuse_symlink(fact_dir, "memory fact dir", max_ancestors=1)
-            names = sorted(
-                p.name
-                for p in fact_dir.glob("*.md")
-                if p.is_file() and not p.is_symlink()
-            )
-        except (OSError, ValueError):
-            return []
+        fact_dir = Path(memory_dir)
+        names = _sorted_fact_filenames(fact_dir)
         skip = skip_sections or set()
         queued: list[Proposal] = []
         for name in names:
@@ -362,14 +354,24 @@ class CurateQueue:
                 seen.add(name)
                 continue
             try:
-                body = (Path(memory_dir) / name).read_text(encoding="utf-8")
+                body = (fact_dir / name).read_text(encoding="utf-8")
             except OSError:
                 continue
             proposal = self.propose(
                 section=Path(name).stem, source="promoted", body=body
             )
             seen.add(name)
-            if proposal is None:
-                continue
-            queued.append(proposal)
+            if proposal is not None:
+                queued.append(proposal)
         return queued
+
+
+def _sorted_fact_filenames(fact_dir: Path) -> list[str]:
+    """List sorted non-symlink markdown fact filenames, failing closed on error."""
+    try:
+        refuse_symlink(fact_dir, "memory fact dir", max_ancestors=1)
+        return sorted(
+            p.name for p in fact_dir.glob("*.md") if p.is_file() and not p.is_symlink()
+        )
+    except (OSError, ValueError):
+        return []

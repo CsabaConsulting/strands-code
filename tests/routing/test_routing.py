@@ -2331,7 +2331,7 @@ class TestRoutedEffort:
 
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import apply_switch
+        from strands_code_cli.model.resolve import apply_switch
 
         calls: list = []
 
@@ -2355,7 +2355,7 @@ class TestRoutedEffort:
 
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import apply_switch
+        from strands_code_cli.model.resolve import apply_switch
 
         calls: list = []
 

@@ -78,6 +78,29 @@ def _rule_base_dir(pattern: str) -> Path | None:
     return base
 
 
+def _canon_root_path(path: str | Path) -> Path:
+    """Return realpath when resolvable, else raw ``Path``."""
+    try:
+        return Path(os.path.realpath(path))
+    except OSError:
+        return Path(path)
+
+
+def _rule_root_dir(rule: Any, tool_name: str | None) -> Path | None:
+    """Return resolved non-root base directory from an allow rule, else None."""
+    if tool_name is not None and getattr(rule, "tool", None) not in ("*", tool_name):
+        return None
+    pattern = getattr(rule, "path", None)
+    base = _rule_base_dir(pattern) if pattern else None
+    if base is None:
+        return None
+    try:
+        real = Path(os.path.realpath(base))
+    except OSError:
+        return None
+    return None if real == Path("/") else real
+
+
 def effective_roots(
     cwd: str | Path, policy: Any, *, tool_name: str | None = None
 ) -> list[Path]:
@@ -90,31 +113,12 @@ def effective_roots(
     """
     roots: list[Path] = []
     for default_root in (cwd, "/tmp"):
-        try:
-            canon = Path(os.path.realpath(default_root))
-        except OSError:
-            canon = Path(default_root)
+        canon = _canon_root_path(default_root)
         if canon not in roots:
             roots.append(canon)
     for rule in getattr(policy, "allow", []) or []:
-        if tool_name is not None and getattr(rule, "tool", None) not in (
-            "*",
-            tool_name,
-        ):
-            continue
-        pattern = getattr(rule, "path", None)
-        if not pattern:
-            continue
-        base = _rule_base_dir(pattern)
-        if base is None:
-            continue
-        try:
-            real = Path(os.path.realpath(base))
-        except OSError:
-            continue
-        if real == Path("/"):
-            continue
-        if real not in roots:
+        real = _rule_root_dir(rule, tool_name)
+        if real is not None and real not in roots:
             roots.append(real)
     return roots
 

@@ -419,6 +419,30 @@ def _validate_stashed_target(
     return str(resolved), None
 
 
+async def _apply_one_stashed_entry(
+    target: str,
+    entry: dict[str, Any] | None,
+    *,
+    base: Path,
+    store: PendingStore,
+    read: AsyncReader,
+    write: AsyncWriter,
+) -> tuple[bool, str]:
+    """Validate and apply one stashed target, returning ``(ok, message)``."""
+    safe_target = sanitize_display(target)
+    if entry is None:
+        return (False, f"{safe_target}: no pending change.")
+    op = str(entry.get("op", "write"))
+    resolved_target, err = _validate_stashed_target(target, base, op)
+    if err is not None:
+        return (False, err)
+    if await read(resolved_target) != entry.get("old_text"):
+        return (False, f"{safe_target}: file changed since preview; kept pending.")
+    await write(resolved_target, entry["new_text"])
+    store.pop(target)
+    return (True, f"Applied {safe_target}.")
+
+
 async def apply_stashed(
     store: PendingStore,
     path: str | None = None,
@@ -438,31 +462,21 @@ async def apply_stashed(
     if not targets:
         return "No pending changes."
     base = Path(cwd) if cwd is not None else Path.cwd()
+    read = reader or _fs_read
+    write = writer or _fs_write
     applied: list[str] = []
     failed: list[str] = []
     for target in targets:
-        safe_target = sanitize_display(target)
-        entry = entries.get(target)
-        if entry is None:
-            failed.append(f"{safe_target}: no pending change.")
-            continue
-        op = str(entry.get("op", "write"))
-        resolved_target, err = _validate_stashed_target(target, base, op)
-        if err is not None:
-            failed.append(err)
-            continue
-        read = reader or _fs_read
-        write = writer or _fs_write
-        seen = await read(resolved_target)
-        expected = entry.get("old_text")
-        if seen != expected:
-            failed.append(f"{safe_target}: file changed since preview; kept pending.")
-            continue
-        await write(resolved_target, entry["new_text"])
-        store.pop(target)
-        applied.append(safe_target)
-    lines = [f"Applied {p}." for p in applied] + failed
-    return "\n".join(lines)
+        ok, msg = await _apply_one_stashed_entry(
+            target,
+            entries.get(target),
+            base=base,
+            store=store,
+            read=read,
+            write=write,
+        )
+        (applied if ok else failed).append(msg)
+    return "\n".join(applied + failed)
 
 
 # ---------------------------------------------------------------------------

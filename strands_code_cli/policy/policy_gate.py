@@ -323,36 +323,37 @@ class ApprovalBroker:
         return not self._queue.empty()
 
 
+def _derive_path_rule(tool_name: str, tool_input: dict[str, Any]) -> Rule | None:
+    """Derive a resolved path or search-glob rule without wildcards."""
+    raw = tool_input.get("path", "")
+    if isinstance(raw, str) and raw:
+        expanded = os.path.expanduser(raw)
+        absolute = (
+            expanded
+            if Path(expanded).is_absolute()
+            else str(Path(os.getcwd()) / expanded)
+        )
+        real = os.path.realpath(absolute)
+        if any(ch in real for ch in ("*", "?", "[", "]")):
+            return None
+        return Rule(tool=tool_name, path=real)
+    if tool_name == "search" and str(tool_input.get("file_glob", "")).strip():
+        return Rule(tool=tool_name)
+    return None
+
+
 def _derive_rule(tool_name: str, tool_input: dict[str, Any]) -> Rule | None:
     """Derive a narrow persisted TOML rule for ``always``/``never`` responses."""
-    if tool_name == "shell":
-        command = tool_input.get("command", "")
-        if isinstance(command, str) and command.strip():
-            cleaned = command.replace("\r\n", "\n").replace("\r", "\n")
-            return Rule(tool="shell", command=normalise_command(cleaned))
-        return None
-    if tool_name == "python_repl":
-        code = tool_input.get("code", "")
-        if isinstance(code, str) and code.strip():
-            cleaned = code.replace("\r\n", "\n").replace("\r", "\n")
-            return Rule(tool="python_repl", command=normalise_command(cleaned)[:500])
-        return None
+    if tool_name in ("shell", "python_repl"):
+        field_name = "command" if tool_name == "shell" else "code"
+        raw_val = tool_input.get(field_name, "")
+        if not isinstance(raw_val, str) or not raw_val.strip():
+            return None
+        cleaned = normalise_command(raw_val.replace("\r\n", "\n").replace("\r", "\n"))
+        selector = cleaned if tool_name == "shell" else cleaned[:500]
+        return Rule(tool=tool_name, command=selector)
     if tool_name in ("write", "edit", "read", "search"):
-        raw = tool_input.get("path", "")
-        if isinstance(raw, str) and raw:
-            expanded = os.path.expanduser(raw)
-            absolute = (
-                expanded
-                if Path(expanded).is_absolute()
-                else str(Path(os.getcwd()) / expanded)
-            )
-            real = os.path.realpath(absolute)
-            if any(ch in real for ch in ("*", "?", "[", "]")):
-                return None
-            return Rule(tool=tool_name, path=real)
-        if tool_name == "search" and str(tool_input.get("file_glob", "")).strip():
-            return Rule(tool=tool_name)
-        return None
+        return _derive_path_rule(tool_name, tool_input)
     if tool_name in TOOL_ONLY_TOOLS:
         return Rule(tool=tool_name)
     return None

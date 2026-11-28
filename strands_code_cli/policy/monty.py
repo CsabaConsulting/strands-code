@@ -101,6 +101,22 @@ def _denied_dynamic_import(node: ast.Call) -> str | None:
     return None
 
 
+def _denied_ast_node_import(node: ast.AST) -> str | None:
+    """Return denied module root referenced by one AST node, else None."""
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            root = alias.name.split(".", 1)[0]
+            if root in MONTY_DENIED_IMPORTS:
+                return root
+    elif isinstance(node, ast.ImportFrom) and node.module:
+        root = node.module.split(".", 1)[0]
+        if root in MONTY_DENIED_IMPORTS:
+            return root
+    elif isinstance(node, ast.Call):
+        return _denied_dynamic_import(node)
+    return None
+
+
 def _check_denied_imports(code: str) -> str | None:
     """Return a refusal note when ``code`` imports ``os``, ``pathlib``, or ``subprocess``."""
     try:
@@ -108,19 +124,9 @@ def _check_denied_imports(code: str) -> str | None:
     except SyntaxError:
         return None
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root = alias.name.split(".", 1)[0]
-                if root in MONTY_DENIED_IMPORTS:
-                    return f"Import of {root!r} is not allowed."
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            root = node.module.split(".", 1)[0]
-            if root in MONTY_DENIED_IMPORTS:
-                return f"Import of {root!r} is not allowed."
-        elif isinstance(node, ast.Call):
-            denied = _denied_dynamic_import(node)
-            if denied is not None:
-                return f"Import of {denied!r} is not allowed."
+        denied = _denied_ast_node_import(node)
+        if denied is not None:
+            return f"Import of {denied!r} is not allowed."
     return None
 
 

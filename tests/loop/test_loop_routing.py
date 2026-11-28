@@ -1615,7 +1615,7 @@ class TestOptInEngineLoopAndBtw:
     ):
         import strands_code_cli.routing.transports as transports
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import canonical_prefix_hash
+        from strands_code_cli.model.history import canonical_prefix_hash
 
         monkeypatch.setenv("JEV_API_KEY", "jev-secret")
 
@@ -1753,7 +1753,7 @@ class TestOptInEngineLoopAndBtw:
     def test_llm_engine_routes_and_holds_uncertain_preserving_history(
         self, tmp_path, monkeypatch, capsys
     ):
-        import strands_code_cli.model.model_switch as switch_mod
+        import strands_code_cli.model.resolve as resolve_mod
 
         strategy = RoutingStrategy(
             candidates=[
@@ -1774,7 +1774,7 @@ class TestOptInEngineLoopAndBtw:
             return {alias: {"answer": val}}
 
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "resolve_harness_model",
             lambda ref, *a, **kw: _FakeStructuredLLM(_commit_selector),
         )
@@ -1803,7 +1803,7 @@ class TestOptInEngineLoopAndBtw:
             return {alias: {"answer": "uncertain", "reason": "ambiguous"}}
 
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "resolve_harness_model",
             lambda ref, *a, **kw: _FakeStructuredLLM(_uncertain_selector),
         )

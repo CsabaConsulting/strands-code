@@ -47,19 +47,19 @@ from strands.models.model import Model
 from strands_harness import create_harness
 from strands_harness.models import resolve_model
 
+import strands_code_cli.model.discovery as model_discovery
+import strands_code_cli.model.history as model_history
 import strands_code_cli.model.model_capabilities as model_capabilities
 import strands_code_cli.model.model_switch as model_switch
+import strands_code_cli.model.resolve as model_resolve
 from strands_code_agent.code_agent import CODE_AGENT_INSTRUCTIONS
 from strands_code_agent.python_environments.local_sandboxed import (
     SandboxedPythonInterpreter,
 )
-from strands_code_cli.model.model_switch import (
-    TRACE_LABEL,
-    apply_switch,
-    convert_history,
-    discover_models,
-    estimate_fit,
-)
+from strands_code_cli.model.discovery import discover_models
+from strands_code_cli.model.history import convert_history
+from strands_code_cli.model.model_switch import TRACE_LABEL, estimate_fit
+from strands_code_cli.model.resolve import apply_switch
 
 
 @pytest.fixture(autouse=True)
@@ -260,7 +260,7 @@ class TestNormalizeModelRef:
     def test_apply_switch_accepts_full_profile_arn(self):
         from types import SimpleNamespace
 
-        from strands_code_cli.model.model_switch import apply_switch
+        from strands_code_cli.model.resolve import apply_switch
 
         agent = SimpleNamespace(model="old", messages=[])
         _model, resolved = apply_switch(agent, self._ARN)
@@ -273,7 +273,7 @@ class TestCanonicalPrefixHash:
     def test_stable_across_thinking_and_media_conversion(self):
         import warnings
 
-        from strands_code_cli.model.model_switch import canonical_prefix_hash
+        from strands_code_cli.model.history import canonical_prefix_hash
 
         fixture = _fixture_history()
         with warnings.catch_warnings():
@@ -291,43 +291,26 @@ class TestCanonicalPrefixHash:
     def test_breaks_on_real_edit(self):
         import copy
 
-        from strands_code_cli.model.model_switch import canonical_prefix_hash
+        from strands_code_cli.model.history import canonical_prefix_hash
 
         fixture = _fixture_history()
         edited = copy.deepcopy(fixture)
         edited[0]["content"][0]["text"] = "run something else"
         assert canonical_prefix_hash(edited) != canonical_prefix_hash(fixture)
 
-    def test_legacy_labels_migrate_on_convert(self):
-        import copy
+    def test_legacy_trace_labels_retired(self):
+        import strands_code_cli.model.history as ms_hist
+        import strands_code_cli.model.model_switch as ms_mod
 
-        from strands_code_cli.model.model_switch import _LEGACY_TRACE_LABELS
+        assert not hasattr(ms_hist, "_LEGACY_TRACE_LABELS")
+        assert not hasattr(ms_hist, "_migrate_trace_block")
+        assert not hasattr(ms_mod, "_LEGACY_TRACE_LABELS")
 
-        legacy_block = _LEGACY_TRACE_LABELS[0] + "\nThe user is asking about capitals."
-        src = [
-            {"role": "user", "content": [{"text": "hi"}]},
-            {"role": "assistant", "content": [{"text": legacy_block}]},
-        ]
-        before = copy.deepcopy(src)
-        out = convert_history(
-            src,
-            "bedrock/global.anthropic.claude-sonnet-4-6",
-            "google.gemma-3-27b-it",
-        )
-        assert out[1]["content"][0] == {
-            "text": f"{TRACE_LABEL}\nThe user is asking about capitals."
-        }
-        assert src == before  # convert never mutates its input
-
-    def test_legacy_label_still_stripped(self):
+    def test_trace_label_stripped_in_prefix_hash(self):
         import copy
         import warnings
 
-        from strands_code_cli.model.model_switch import (
-            _LEGACY_TRACE_LABELS,
-            TRACE_LABEL,
-            canonical_prefix_hash,
-        )
+        from strands_code_cli.model.history import canonical_prefix_hash
 
         fixture = _fixture_history()
         with warnings.catch_warnings():
@@ -337,25 +320,18 @@ class TestCanonicalPrefixHash:
                 "bedrock/global.anthropic.claude-sonnet-4-6",
                 "openai/nemotron-70b",
             )
-        # Rewrite new labels to the retired bracketed shape: pre-upgrade
-        # sessions must keep matching the stash.
-        legacy = copy.deepcopy(converted)
-        for message in legacy:
-            for block in message.get("content", []):
-                text = block.get("text", "")
-                if text.startswith(TRACE_LABEL):
-                    block["text"] = _LEGACY_TRACE_LABELS[0] + text[len(TRACE_LABEL) :]
+        copied = copy.deepcopy(converted)
         assert any(
-            block.get("text", "").startswith(_LEGACY_TRACE_LABELS[0])
-            for message in legacy
+            block.get("text", "").startswith(TRACE_LABEL)
+            for message in copied
             for block in message.get("content", [])
         )
-        assert canonical_prefix_hash(legacy) == canonical_prefix_hash(fixture)
+        assert canonical_prefix_hash(copied) == canonical_prefix_hash(fixture)
 
     def test_injected_blocks_ignored_in_prefix_hash(self):
         import copy
 
-        from strands_code_cli.model.model_switch import canonical_prefix_hash
+        from strands_code_cli.model.history import canonical_prefix_hash
 
         fixture = _fixture_history()
         with_injected = copy.deepcopy(fixture)
@@ -662,7 +638,7 @@ class TestAggregatorIds:
         assert supports_media("litellm/openrouter/qwen/qwen3-32b") is True
 
     def test_cascade_groups_aggregator_under_true_vendor(self):
-        from strands_code_cli.model.model_switch import build_model_tree
+        from strands_code_cli.model.discovery import build_model_tree
 
         tree = build_model_tree(
             ["qwen.qwen3-32b-v1:0", "litellm/openrouter/qwen/qwen3-32b"]
@@ -1548,7 +1524,7 @@ class TestDiscoverModels:
     def test_aws_only_omits_gemini_clutter(self, monkeypatch):
         import sys
 
-        from strands_code_cli.model.model_switch import discover_models
+        from strands_code_cli.model.discovery import discover_models
 
         monkeypatch.setitem(sys.modules, "boto3", None)
         options, offline = discover_models(configured=["bedrock/x"])
@@ -1561,7 +1537,7 @@ class TestDiscoverModels:
         import sys
         import types
 
-        from strands_code_cli.model.model_switch import discover_models
+        from strands_code_cli.model.discovery import discover_models
 
         monkeypatch.setenv("GOOGLE_API_KEY", "strands_box_test")
         monkeypatch.setitem(sys.modules, "boto3", None)
@@ -1603,7 +1579,7 @@ class TestDiscoverModels:
     ):
         import sys
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.discovery import (
             CURATED_GEMINI_MODELS,
             discover_models,
         )
@@ -1620,7 +1596,7 @@ class TestDiscoverModels:
         import sys
         import types
 
-        from strands_code_cli.model.model_switch import discover_models
+        from strands_code_cli.model.discovery import discover_models
 
         monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
         fake_boto = types.ModuleType("boto3")
@@ -1675,7 +1651,7 @@ class TestDiscoverModels:
 
 class TestGroupModels:
     def test_direct_and_profiles_group_once_profiles_first(self):
-        from strands_code_cli.model.model_switch import group_models
+        from strands_code_cli.model.discovery import group_models
 
         direct = "anthropic.claude-haiku-4-5-20251001-v1:0"
         us_arn = (
@@ -1691,7 +1667,7 @@ class TestGroupModels:
         assert groups[0][1] == [global_arn, us_arn, direct]
 
     def test_groups_sorted_abc_custom_names_alone(self):
-        from strands_code_cli.model.model_switch import group_models
+        from strands_code_cli.model.discovery import group_models
 
         groups = group_models(
             [
@@ -1707,7 +1683,7 @@ class TestGroupModels:
         ]
 
     def test_provider_name_merges_with_discovered(self):
-        from strands_code_cli.model.model_switch import group_models
+        from strands_code_cli.model.discovery import group_models
 
         groups = group_models(
             [
@@ -1719,7 +1695,7 @@ class TestGroupModels:
         assert len(groups[0][1]) == 2
 
     def test_route_label_compacts_arns(self):
-        from strands_code_cli.model.model_switch import route_label
+        from strands_code_cli.model.discovery import route_label
 
         assert (
             route_label("arn:aws:bedrock:us-west-2:1:inference-profile/global.foo")
@@ -1730,7 +1706,7 @@ class TestGroupModels:
 
 class TestBuildModelTree:
     def test_vendor_family_nesting_sorted(self):
-        from strands_code_cli.model.model_switch import build_model_tree
+        from strands_code_cli.model.discovery import build_model_tree
 
         tree = build_model_tree(
             [
@@ -1750,14 +1726,14 @@ class TestBuildModelTree:
         ]
 
     def test_gpt_oss_stays_compound_family(self):
-        from strands_code_cli.model.model_switch import build_model_tree
+        from strands_code_cli.model.discovery import build_model_tree
 
         tree = build_model_tree(["openai.gpt-oss-120b-1:0", "openai.gpt-5-mini"])
         families = dict(next(fams for vendor, fams in tree if vendor == "openai"))
         assert sorted(families) == ["gpt", "gpt-oss"]
 
     def test_dotless_id_groups_under_itself(self):
-        from strands_code_cli.model.model_switch import build_model_tree
+        from strands_code_cli.model.discovery import build_model_tree
 
         tree = build_model_tree(["bedrock/x"])
         assert tree[0][0] == "x"
@@ -1775,7 +1751,7 @@ class TestCascadePicker:
     def _dispatch(self, monkeypatch, tmp_path, script, discovered):
         import sys
 
-        import strands_code_cli.model.model_switch as model_switch_mod
+        import strands_code_cli.model.discovery as model_discovery_mod
         import strands_code_cli.ui.choice as choice_mod
         from strands_code_cli.dispatch.core import dispatch
         from strands_code_cli.session.session_index import SessionIndex
@@ -1789,7 +1765,9 @@ class TestCascadePicker:
 
         monkeypatch.setattr(choice_mod, "radio_choice", _scripted)
         monkeypatch.setattr(
-            model_switch_mod, "discover_models", lambda **_: (list(discovered), False)
+            model_discovery_mod,
+            "discover_models",
+            lambda **_: (list(discovered), False),
         )
         index = SessionIndex(tmp_path / "index")
         action, message = dispatch(
@@ -1903,13 +1881,13 @@ class TestCascadePicker:
     def test_non_tty_lists_tree_sorted(self, tmp_path, monkeypatch):
         import sys
 
-        import strands_code_cli.model.model_switch as model_switch_mod
+        import strands_code_cli.model.discovery as model_discovery_mod
         from strands_code_cli.dispatch.core import dispatch
         from strands_code_cli.session.session_index import SessionIndex
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         monkeypatch.setattr(
-            model_switch_mod,
+            model_discovery_mod,
             "discover_models",
             lambda **_: (["qwen.qwen3-32b-v1:0", self._DIRECT, self._US_ARN], False),
         )
@@ -1927,7 +1905,7 @@ class TestCascadePicker:
     def test_cancel_entry_stays_with_current(self, tmp_path, monkeypatch):
         import sys
 
-        import strands_code_cli.model.model_switch as model_switch_mod
+        import strands_code_cli.model.discovery as model_discovery_mod
         import strands_code_cli.ui.choice as choice_mod
         from strands_code_cli.dispatch.core import _MODEL_CANCEL, dispatch
         from strands_code_cli.session.session_index import SessionIndex
@@ -1942,7 +1920,7 @@ class TestCascadePicker:
             ),
         )
         monkeypatch.setattr(
-            model_switch_mod,
+            model_discovery_mod,
             "discover_models",
             lambda **_: (["qwen.qwen3-32b-v1:0"], False),
         )
@@ -2040,10 +2018,10 @@ class TestCompactReplaySpike:
         )
 
     def test_module_exports_tracer_surface(self):
-        assert callable(model_switch.convert_history)
-        assert callable(model_switch.discover_models)
+        assert callable(model_history.convert_history)
+        assert callable(model_discovery.discover_models)
         assert callable(model_switch.estimate_fit)
-        assert callable(model_switch.apply_switch)
+        assert callable(model_resolve.apply_switch)
         assert (
             isinstance(model_switch.MODEL_REFUSAL, str)
             and "idle prompt" in model_switch.MODEL_REFUSAL
@@ -2161,12 +2139,14 @@ class TestModelRouterBranch:
     def test_bare_model_offline_empty_returns_pair(self, tmp_path, monkeypatch):
         import sys
 
-        import strands_code_cli.model.model_switch as model_switch_mod
+        import strands_code_cli.model.discovery as model_discovery_mod
         from strands_code_cli.dispatch.core import dispatch
         from strands_code_cli.session.session_index import SessionIndex
 
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-        monkeypatch.setattr(model_switch_mod, "discover_models", lambda **_: ([], True))
+        monkeypatch.setattr(
+            model_discovery_mod, "discover_models", lambda **_: ([], True)
+        )
         index = SessionIndex(tmp_path / "index")
         action, message = dispatch(
             "/model",
@@ -2442,7 +2422,7 @@ class TestReportedWrapScope:
 
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import apply_switch
+        from strands_code_cli.model.resolve import apply_switch
 
         fake_base = self._stub_litellm_base(monkeypatch)
         calls: list = []
@@ -2485,7 +2465,7 @@ class TestReportedWrapScope:
 
 class TestConfigureStreamingForModel:
     def test_disables_streaming_only_for_bedrock_no_streaming_tools(self):
-        from strands_code_cli.model.model_switch import configure_streaming_for_model
+        from strands_code_cli.model.resolve import configure_streaming_for_model
 
         class _FakeModel:
             def __init__(self):
@@ -2532,7 +2512,7 @@ class TestConfigureStreamingForModel:
 
         import strands_code_cli.model.model_capabilities as caps
         from strands_code_cli.model.model_capabilities import CapabilityOverride
-        from strands_code_cli.model.model_switch import configure_streaming_for_model
+        from strands_code_cli.model.resolve import configure_streaming_for_model
 
         class _FakeModel:
             def __init__(self):
@@ -2709,7 +2689,7 @@ class TestPrepareResumedHistory:
         from types import SimpleNamespace
 
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import prepare_resumed_history
+        from strands_code_cli.model.history import prepare_resumed_history
 
         for target in (
             "bedrock/amazon.nova-2-lite-v1:0",
@@ -2728,7 +2708,7 @@ class TestPrepareResumedHistory:
         from types import SimpleNamespace
 
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.history import (
             canonical_prefix_hash,
             prepare_resumed_history,
         )
@@ -2763,7 +2743,7 @@ class TestPrepareResumedHistory:
         from types import SimpleNamespace
 
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import prepare_resumed_history
+        from strands_code_cli.model.history import prepare_resumed_history
 
         original = _fixture_history()
         agent = SimpleNamespace(messages=copy.deepcopy(original))
@@ -2782,7 +2762,7 @@ class TestPrepareResumedHistory:
         from types import SimpleNamespace
 
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import prepare_resumed_history
+        from strands_code_cli.model.history import prepare_resumed_history
 
         empty_agent = SimpleNamespace(messages=[])
         assert (
@@ -2848,7 +2828,7 @@ class TestUpstreamReasoningWireStrip:
 
         from strands.models.bedrock import BedrockModel
 
-        from strands_code_cli.model.model_switch import prepare_resumed_history
+        from strands_code_cli.model.history import prepare_resumed_history
 
         resumed_messages = [
             {"role": "user", "content": [{"text": "explain"}]},
@@ -2901,7 +2881,7 @@ class TestGeminiCrossProviderSafety:
     def test_convert_history_strips_tool_use_reasoning_signature_cross_vendor(self):
         from strands.models.litellm import LiteLLMModel
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.history import (
             canonical_prefix_hash,
             convert_history,
         )
@@ -2968,7 +2948,7 @@ class TestGeminiCrossProviderSafety:
         from unittest.mock import patch
 
         from strands_code_cli.loop.core import RichHistory, apply_model_action
-        from strands_code_cli.model.model_switch import prepare_resumed_history
+        from strands_code_cli.model.history import prepare_resumed_history
 
         gemini_history = [
             {"role": "user", "content": [{"text": "read foo.py"}]},
@@ -3042,11 +3022,8 @@ class TestGeminiCrossProviderSafety:
         )
 
     def test_vendor_family_gemini_and_tree_grouping(self):
-        from strands_code_cli.model.model_switch import (
-            _rule_matches,
-            _vendor_family,
-            build_model_tree,
-        )
+        from strands_code_cli.model.discovery import build_model_tree
+        from strands_code_cli.model.model_switch import _rule_matches, _vendor_family
 
         assert _vendor_family("gemini-2.5-pro") == ("google", "gemini")
         assert _vendor_family("custom-1.5") == ("custom-1.5", "custom-1.5")
@@ -3093,7 +3070,7 @@ class TestGeminiCrossProviderSafety:
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             apply_switch,
             configure_gemini_for_model,
         )
@@ -3200,12 +3177,12 @@ class TestGeminiCrossProviderSafety:
         assert routed_gem.config["params"]["thinking_config"] == {"thinking_budget": -1}
 
     def test_gemini_25_clears_gemini_tools_and_38_4_support(self):
+        from strands_code_cli.model.discovery import CURATED_GEMINI_MODELS
         from strands_code_cli.model.model_switch import (
-            CURATED_GEMINI_MODELS,
             _vendor_family,
-            configure_gemini_for_model,
             supports_reasoning,
         )
+        from strands_code_cli.model.resolve import configure_gemini_for_model
 
         class _FakeGeminiFull:
             def __init__(self, params, gemini_tools):
@@ -3258,7 +3235,7 @@ class TestGeminiCrossProviderSafety:
         from types import SimpleNamespace
 
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.history import (
             canonical_prefix_hash,
             prepare_resumed_history,
         )
@@ -3308,7 +3285,7 @@ class TestGeminiCrossProviderSafety:
         assert RichHistory.load(stash_path).messages == original
 
     def test_configure_gemini_preserves_existing_budget_and_fails_soft(self):
-        from strands_code_cli.model.model_switch import configure_gemini_for_model
+        from strands_code_cli.model.resolve import configure_gemini_for_model
 
         class _BudgetModel:
             def __init__(self):
@@ -3358,7 +3335,7 @@ class TestGeminiCrossProviderSafety:
     def test_is_google_chat_model_legacy_methods_and_invalid_name(self):
         from types import SimpleNamespace
 
-        from strands_code_cli.model.model_switch import _is_google_chat_model
+        from strands_code_cli.model.discovery import _is_google_chat_model
 
         assert (
             _is_google_chat_model(
@@ -3388,7 +3365,7 @@ class TestConfigureBaseUrlAndResolveHarness:
         import anthropic
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import apply_switch
+        from strands_code_cli.model.resolve import apply_switch
 
         calls: list = []
         oai_double = SimpleNamespace(client_args={}, _bedrock_mantle_config=None)
@@ -3458,7 +3435,7 @@ class TestConfigureBaseUrlAndResolveHarness:
         import anthropic
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import apply_switch
+        from strands_code_cli.model.resolve import apply_switch
 
         anth_client = anthropic.AsyncAnthropic(api_key="test")
         default_anth_url = str(anth_client.base_url)
@@ -3580,9 +3557,9 @@ class TestSameProviderSummaryAndOpenAIGuard:
 
         import strands_code_cli.loop.core as loop_core
         from strands_code_cli.loop.core import RichHistory, apply_model_action
+        from strands_code_cli.model.history import convert_history
         from strands_code_cli.model.model_switch import (
             TRACE_LABEL,
-            convert_history,
             same_provider,
             same_vendor,
         )
@@ -3694,12 +3671,12 @@ class TestSameProviderSummaryAndOpenAIGuard:
 
         import strands_code_cli.loop.core as loop_core
         from strands_code_cli.loop.core import RichHistory, apply_model_action
-        from strands_code_cli.model.model_switch import (
-            SUMMARY_LABEL,
+        from strands_code_cli.model.history import (
             _has_reasoning,
             canonical_prefix_hash,
             convert_history,
         )
+        from strands_code_cli.model.model_switch import SUMMARY_LABEL
 
         summary_history = [
             {
@@ -3766,7 +3743,8 @@ class TestSameProviderSummaryAndOpenAIGuard:
         assert agent.messages[0]["content"][0]["summary"]["signature"] == "SUM_SIG"
 
     def test_vendor_family_openai_anthropic_and_tree_grouping(self):
-        from strands_code_cli.model.model_switch import _vendor_family, build_model_tree
+        from strands_code_cli.model.discovery import build_model_tree
+        from strands_code_cli.model.model_switch import _vendor_family
 
         assert _vendor_family("claude-sonnet-5-5") == ("anthropic", "claude")
         assert _vendor_family("gpt-6.1-sol") == ("openai", "gpt")
@@ -3808,7 +3786,7 @@ class TestSameProviderSummaryAndOpenAIGuard:
         return _FakeOpenAI(params)
 
     def test_configure_openai_for_model_strips_and_clamps(self):
-        from strands_code_cli.model.model_switch import configure_openai_for_model
+        from strands_code_cli.model.resolve import configure_openai_for_model
 
         for model_id in (
             "openai/gpt-4o",
@@ -3849,7 +3827,7 @@ class TestSameProviderSummaryAndOpenAIGuard:
             assert "reasoning" not in f_none.config["params"]
 
     def test_configure_openai_gpt51_through_62_strips_and_clamps(self):
-        from strands_code_cli.model.model_switch import configure_openai_for_model
+        from strands_code_cli.model.resolve import configure_openai_for_model
 
         f_51_max = self._fake_openai({"reasoning": {"effort": "max"}})
         configure_openai_for_model("openai/gpt-5.1", f_51_max)
@@ -3899,10 +3877,8 @@ class TestSameProviderSummaryAndOpenAIGuard:
         from strands.models.openai_responses import OpenAIResponsesModel
 
         import strands_code_cli.model.model_switch as switch_mod
-        from strands_code_cli.model.model_switch import (
-            CURATED_OPENAI_MODELS,
-            configure_openai_for_model,
-        )
+        from strands_code_cli.model.discovery import CURATED_OPENAI_MODELS
+        from strands_code_cli.model.resolve import configure_openai_for_model
 
         assert not hasattr(switch_mod, "_gpt_62_model_info_fallback")
         assert "openai/gpt-6.2-sol" in CURATED_OPENAI_MODELS
@@ -3935,7 +3911,7 @@ class TestSameProviderSummaryAndOpenAIGuard:
         import strands_harness.models as harness_models
 
         import strands_code_cli.entry.main as entry_main
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             apply_switch,
             configure_openai_for_model,
             resolve_harness_model,
@@ -3998,10 +3974,12 @@ class TestSameProviderSummaryAndOpenAIGuard:
     def test_openai_and_bedrock_mantle_non_reasoning_boundaries(self):
         from strands_code_cli.model.model_switch import (
             _is_openai_non_reasoning,
+            supports_reasoning,
+        )
+        from strands_code_cli.model.resolve import (
             _prepare_harness_effort,
             configure_openai_for_model,
             openai_supported_efforts,
-            supports_reasoning,
         )
 
         non_reasoning_tails = (
@@ -4041,7 +4019,7 @@ class TestSameProviderSummaryAndOpenAIGuard:
             assert _is_openai_non_reasoning(boundary_tail) is False, boundary_tail
 
     def test_openai_and_bedrock_mantle_reasoning_matrix(self):
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             _prepare_harness_effort,
             configure_openai_for_model,
             openai_supported_efforts,
@@ -4106,7 +4084,7 @@ class TestSameProviderSummaryAndOpenAIGuard:
         assert gemma_fake.config["params"]["reasoning"]["effort"] == "high"
 
     def test_resolve_harness_model_real_effort_end_to_end(self, monkeypatch):
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             _read_model_config,
             resolve_harness_model,
         )
@@ -4173,7 +4151,7 @@ class TestLiveOpenAIAndAnthropicDiscovery:
         import sys
         import types
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.discovery import (
             CURATED_OPENAI_MODELS,
             _discover_openai_models,
         )
@@ -4239,7 +4217,7 @@ class TestLiveOpenAIAndAnthropicDiscovery:
         import types
 
         import strands_code_cli.cost.live_pricing as live_pricing
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.discovery import (
             CURATED_ANTHROPIC_MODELS,
             _discover_anthropic_models,
         )
@@ -4308,7 +4286,7 @@ class TestLiveOpenAIAndAnthropicDiscovery:
         monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
         monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.discovery import (
             CURATED_ANTHROPIC_MODELS,
             discover_models,
         )
@@ -4340,7 +4318,8 @@ class TestLiveOpenAIAndAnthropicDiscovery:
 
     def test_route_label_surfaces_anthropic_retires_date(self, monkeypatch, tmp_path):
         import strands_code_cli.cost.live_pricing as live_pricing
-        from strands_code_cli.model.model_switch import normalize_model_ref, route_label
+        from strands_code_cli.model.discovery import route_label
+        from strands_code_cli.model.model_switch import normalize_model_ref
 
         monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
         monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
@@ -4379,13 +4358,15 @@ class TestLiveOpenAIAndAnthropicDiscovery:
 
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import (
-            _convert_summary_block,
+        from strands_code_cli.model.discovery import (
             _discover_anthropic_models,
             _extract_anthropic_model_meta,
             _is_openai_chat_model,
-            _openai_reasoning_params,
             _serialize_capabilities,
+        )
+        from strands_code_cli.model.history import _convert_summary_block
+        from strands_code_cli.model.resolve import (
+            _openai_reasoning_params,
             configure_base_url_for_model,
             resolve_harness_model,
         )
@@ -4488,10 +4469,10 @@ class TestMetaModelAdapter:
         from strands.models.openai_responses import OpenAIResponsesModel
 
         from strands_code_cli.model.model_switch import (
-            build_meta_model,
             model_id_of,
             upstream_supports_meta,
         )
+        from strands_code_cli.model.resolve import build_meta_model
 
         assert upstream_supports_meta() is False
         monkeypatch.setenv("MODEL_API_KEY", "test-meta-token")
@@ -4545,11 +4526,13 @@ class TestMetaModelAdapter:
 
         import strands_code_cli.entry.main as entry_main
         from strands_code_cli.model.model_switch import (
+            model_id_of,
+            upstream_supports_meta,
+        )
+        from strands_code_cli.model.resolve import (
             apply_switch,
             configure_base_url_for_model,
-            model_id_of,
             resolve_harness_model,
-            upstream_supports_meta,
         )
 
         monkeypatch.setenv("MODEL_API_KEY", "test-meta-token")
@@ -4605,8 +4588,8 @@ class TestMetaModelAdapter:
         )
 
     def test_muse_multimodal_media_and_bedrock_llama_scoping(self):
+        from strands_code_cli.model.history import convert_history
         from strands_code_cli.model.model_switch import (
-            convert_history,
             supports_media,
             supports_reasoning,
         )
@@ -4660,13 +4643,13 @@ class TestMetaModelAdapter:
         import sys
         import types
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.discovery import (
             CURATED_META_MODELS,
             _discover_meta_models,
-            _vendor_family,
             build_model_tree,
             discover_models,
         )
+        from strands_code_cli.model.model_switch import _vendor_family
 
         assert _vendor_family("meta/muse-spark-1.3-contributor") == ("meta", "muse")
         assert _vendor_family("muse-ember-1.0") == ("meta", "muse")
@@ -4742,7 +4725,7 @@ class TestMetaModelAdapter:
         import openai
         import pytest
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             build_meta_model,
             configure_base_url_for_model,
         )
@@ -4827,13 +4810,17 @@ class TestMetaModelAdapter:
 
         import strands_harness.models as harness_models
 
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.discovery import (
             CURATED_META_MODELS,
             _discover_meta_models,
+        )
+        from strands_code_cli.model.model_switch import (
             _is_meta_chat_model,
+            upstream_supports_meta,
+        )
+        from strands_code_cli.model.resolve import (
             _normalize_meta_effort,
             build_meta_model,
-            upstream_supports_meta,
         )
 
         # _is_meta_chat_model edge inputs
@@ -4904,7 +4891,7 @@ class TestMetaModelAdapter:
         import strands_harness.models as harness_models
 
         import strands_code_cli.entry.main as entry_main
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             configure_base_url_for_model,
             resolve_harness_model,
         )
@@ -4980,10 +4967,10 @@ class TestMetaModelAdapter:
         wf_meta = captured["builtin_tools"]["web_fetch"]["model"]
         assert wf_meta.client_args["base_url"] == "https://meta-proxy.local/v1"
 
-        import strands_code_cli.model.model_switch as ms
+        import strands_code_cli.model.resolve as ms_res
 
         assert (
-            ms._custom_web_fetch_model(
+            ms_res._custom_web_fetch_model(
                 "litellm/custom/foo",
                 base_url="http://127.0.0.1:4000/v1",
                 base_url_provider="litellm",
@@ -4991,12 +4978,12 @@ class TestMetaModelAdapter:
             is not None
         )
         monkeypatch.setattr(
-            ms,
+            ms_res,
             "resolve_harness_model",
             lambda *_a, **_kw: (_ for _ in ()).throw(ImportError("missing sdk")),
         )
         assert (
-            ms._custom_web_fetch_model(
+            ms_res._custom_web_fetch_model(
                 "meta/muse-spark-1.3-contributor",
                 base_url="https://meta-proxy.local/v1",
             )
@@ -5011,7 +4998,8 @@ class TestMetaModelAdapter:
         import strands_harness.models as harness_models
 
         from strands_code_cli.model import model_switch
-        from strands_code_cli.model.model_switch import resolve_harness_model
+        from strands_code_cli.model import resolve as model_resolve
+        from strands_code_cli.model.resolve import resolve_harness_model
 
         calls: list[dict] = []
         monkeypatch.setattr(harness_models, "supports_web_search", lambda _m: True)
@@ -5038,7 +5026,7 @@ class TestMetaModelAdapter:
         meta_calls: list[dict] = []
         monkeypatch.setattr(model_switch, "upstream_supports_meta", lambda: False)
         monkeypatch.setattr(
-            model_switch,
+            model_resolve,
             "build_meta_model",
             lambda ref, **kw: (
                 meta_calls.append({"ref": ref, **kw}) or SimpleNamespace()
@@ -5084,11 +5072,8 @@ class TestMetaModelAdapter:
         from types import SimpleNamespace
 
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model.model_switch import (
-            SUMMARY_LABEL,
-            TRACE_LABEL,
-            prepare_resumed_history,
-        )
+        from strands_code_cli.model.history import prepare_resumed_history
+        from strands_code_cli.model.model_switch import SUMMARY_LABEL, TRACE_LABEL
 
         # SummaryBlock converts on Bedrock resume even without prior RichHistory.
         summary_msgs = [
@@ -5189,7 +5174,7 @@ class TestMetaModelAdapter:
 
         import strands_code_cli.entry.main as entry_main
         import strands_code_cli.loop.core as loop_mod
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.resolve import (
             apply_switch,
             configure_base_url_for_model,
         )
@@ -5259,7 +5244,10 @@ class TestMetaModelAdapter:
 
         import strands_harness.models as harness_models
 
+        from strands_code_cli.model import discovery as ms_disc
+        from strands_code_cli.model import history as ms_hist
         from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model import resolve as ms_res
 
         # 1. Non-Bedrock resolved models keep provider prefix via _strands_model_ref.
         for ref in (
@@ -5273,7 +5261,7 @@ class TestMetaModelAdapter:
                 harness_models, "resolve_model", lambda *_a, **_kw: stub
             )
             monkeypatch.setenv("MODEL_API_KEY", "test-meta-key")
-            resolved = ms.resolve_harness_model(ref, effort="max")
+            resolved = ms_res.resolve_harness_model(ref, effort="max")
             assert ms.model_id_of(resolved, "") == ref
 
         # 2. OpenRouter Llama 3.3 is text-only & Bedrock/vendor case-folding holds.
@@ -5304,7 +5292,7 @@ class TestMetaModelAdapter:
         ]
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            conv_oai = ms.convert_history(
+            conv_oai = ms_hist.convert_history(
                 unsigned_hist, "openai/gpt-6.2-sol", "openai/gpt-6.1-terra"
             )
         assert not [w for w in caught if "Dropping reasoningContent" in str(w.message)]
@@ -5312,7 +5300,7 @@ class TestMetaModelAdapter:
 
         # 4. Vertex publishers/google/models/ stripped & 500-item pager cap + Gemini 2.5 models/ guard.
         assert (
-            ms._is_google_chat_model(
+            ms_disc._is_google_chat_model(
                 SimpleNamespace(
                     name="publishers/google/models/gemini-2.5-flash",
                     supported_actions=["generateContent"],
@@ -5337,7 +5325,7 @@ class TestMetaModelAdapter:
         monkeypatch.setitem(
             sys.modules, "google", types.SimpleNamespace(genai=fake_genai)
         )
-        g_models, g_live = ms._discover_google_models()
+        g_models, g_live = ms_disc._discover_google_models()
         assert g_live is True and len(g_models) == 500
 
         gem_calls: list[dict] = []
@@ -5348,7 +5336,7 @@ class TestMetaModelAdapter:
             },
             update_config=lambda **kw: gem_calls.append(kw),
         )
-        ms.configure_gemini_for_model("google/models/gemini-2.5-flash", gem_stub)
+        ms_res.configure_gemini_for_model("google/models/gemini-2.5-flash", gem_stub)
         assert gem_calls and gem_calls[-1]["gemini_tools"] == []
 
         # 5. gpt-4-0613 is non-reasoning & effort="max" clamps before resolve_model().
@@ -5359,9 +5347,9 @@ class TestMetaModelAdapter:
             "resolve_model",
             lambda *_a, **kw: res_kw.append(kw) or SimpleNamespace(),
         )
-        ms.resolve_harness_model("openai/gpt-4-0613", effort="high")
+        ms_res.resolve_harness_model("openai/gpt-4-0613", effort="high")
         assert "effort" not in res_kw[-1]
-        ms.resolve_harness_model("openai/gpt-5.2", effort="max")
+        ms_res.resolve_harness_model("openai/gpt-5.2", effort="max")
         assert res_kw[-1]["effort"] == "xhigh"
 
         # 6. _reconcile_web_search_tool stashes AgentCore web_search and restores on return.
@@ -5372,10 +5360,10 @@ class TestMetaModelAdapter:
             ),
             model=None,
         )
-        ms.apply_switch(reg_agent, "anthropic/claude-sonnet-5-5")
+        ms_res.apply_switch(reg_agent, "anthropic/claude-sonnet-5-5")
         assert "web_search" not in reg_agent.tool_registry.registry
         assert reg_agent._stashed_web_search_tool is ac_tool
-        ms.apply_switch(reg_agent, "bedrock/us.anthropic.claude-sonnet-4-6")
+        ms_res.apply_switch(reg_agent, "bedrock/us.anthropic.claude-sonnet-4-6")
         assert reg_agent.tool_registry.registry["web_search"] is ac_tool
 
     def test_wave5_prepare_resumed_history_and_entry_arn(self, tmp_path, monkeypatch):
@@ -5384,7 +5372,7 @@ class TestMetaModelAdapter:
 
         import strands_code_cli.entry.main as entry_main
         from strands_code_cli.loop.core import RichHistory
-        from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model import history as ms_hist
         from strands_code_cli.model.provider_config import _validate_base_url
 
         # 1. Same-model Anthropic/Gemini resume with prior_model preserves signed thinking quietly.
@@ -5413,7 +5401,7 @@ class TestMetaModelAdapter:
         ag_same = SimpleNamespace(messages=copy.deepcopy(anth_hist))
         with warnings.catch_warnings(record=True) as w_same:
             warnings.simplefilter("always")
-            changed = ms.prepare_resumed_history(
+            changed = ms_hist.prepare_resumed_history(
                 ag_same,
                 "anthropic/claude-sonnet-5-5",
                 RichHistory(),
@@ -5428,7 +5416,7 @@ class TestMetaModelAdapter:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             assert (
-                ms.prepare_resumed_history(
+                ms_hist.prepare_resumed_history(
                     ag_cross,
                     "bedrock/us.anthropic.claude-sonnet-4-6",
                     RichHistory(),
@@ -5447,7 +5435,7 @@ class TestMetaModelAdapter:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             assert (
-                ms.prepare_resumed_history(
+                ms_hist.prepare_resumed_history(
                     ag_stale, "bedrock/us.anthropic.claude-sonnet-4-6", stale_rich
                 )
                 is True
@@ -5480,12 +5468,12 @@ class TestMetaModelAdapter:
     def test_nyquist_reconcile_delegate_builtin_tools_edge_branches(self, monkeypatch):
         import strands_harness.models as hm
 
-        import strands_code_cli.model.model_switch as ms
+        import strands_code_cli.model.resolve as ms_res
 
-        assert ms.reconcile_delegate_builtin_tools(
+        assert ms_res.reconcile_delegate_builtin_tools(
             ["read"], "anthropic/claude-sonnet-4-6"
         ) == ["read"]
-        res = ms.reconcile_delegate_builtin_tools(
+        res = ms_res.reconcile_delegate_builtin_tools(
             {"*": False, "read": True}, "meta/muse-spark-1.3-contributor"
         )
         assert res == {"*": False, "read": True}
@@ -5495,14 +5483,14 @@ class TestMetaModelAdapter:
             "_web_search_kind",
             lambda _m: (_ for _ in ()).throw(RuntimeError("boom")),
         )
-        assert ms._web_search_unsupported("anthropic/claude-sonnet-4-6") is False
+        assert ms_res._web_search_unsupported("anthropic/claude-sonnet-4-6") is False
 
         monkeypatch.setattr(
-            ms,
+            ms_res,
             "resolve_harness_model",
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no key")),
         )
-        assert ms._custom_web_fetch_model("meta/muse-spark-1.3-contributor") is None
+        assert ms_res._custom_web_fetch_model("meta/muse-spark-1.3-contributor") is None
 
     def test_parity_mantle_vendor_keyless_base_url_and_discovery_guards(
         self, monkeypatch, tmp_path
@@ -5511,7 +5499,9 @@ class TestMetaModelAdapter:
         import types
 
         import strands_code_cli.entry.main as entry_main
+        import strands_code_cli.model.discovery as ms_disc
         import strands_code_cli.model.model_switch as ms
+        import strands_code_cli.model.resolve as ms_res
 
         # 1. bedrock-mantle _vendor_of normalizes vendor for media & reasoning helpers.
         assert ms._vendor_of("bedrock-mantle/openai.gpt-6.2-sol") == "openai"
@@ -5530,7 +5520,7 @@ class TestMetaModelAdapter:
         assert oai_m.client_args["api_key"] == "not-required"
         assert oai_m.client_args["base_url"] == "http://127.0.0.1:8080/v1"
 
-        lt_sw = ms.resolve_harness_model(
+        lt_sw = ms_res.resolve_harness_model(
             "litellm/custom/foo", base_url="http://127.0.0.1:4000/v1"
         )
         assert lt_sw.client_args["base_url"] == "http://127.0.0.1:4000/v1"
@@ -5554,7 +5544,7 @@ class TestMetaModelAdapter:
             )
         )
         monkeypatch.setitem(sys.modules, "openai", fake_oai)
-        oai_list, oai_ok = ms._discover_openai_models()
+        oai_list, oai_ok = ms_disc._discover_openai_models()
         assert oai_ok is True
         assert oai_list == ["openai/gpt-6.2-sol"]
         assert seen_kw["openai"]["timeout"] == 5.0
@@ -5578,7 +5568,7 @@ class TestMetaModelAdapter:
         monkeypatch.setitem(sys.modules, "anthropic", fake_ant)
         monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
         monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path / "cache"))
-        ant_list, ant_ok = ms._discover_anthropic_models()
+        ant_list, ant_ok = ms_disc._discover_anthropic_models()
         assert ant_ok is True
         assert ant_list == ["anthropic/claude-sonnet-5-5"]
         assert seen_kw["anthropic"]["timeout"] == 5.0
@@ -5593,14 +5583,18 @@ class TestMetaModelAdapter:
         import platformdirs
         from google.genai import types as gtypes
 
+        from strands_code_cli.model import discovery as ms_disc
         from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.platform_io import has_unsafe_chars
 
         for bad in ("gpt-5\x9b31m", "gpt-5\u202etest", "gemini-3\x85evil"):
-            assert ms._has_unsafe_model_chars(bad) is True, repr(bad)
-        assert ms._is_openai_chat_model("gpt-5\x9b31m") is False
+            assert has_unsafe_chars(bad) is True, repr(bad)
+        assert ms_disc._is_openai_chat_model("gpt-5\x9b31m") is False
         assert ms._is_meta_chat_model("muse-1\u202ebad") is False
 
-        kw = ms._google_discovery_client_kwargs(types.SimpleNamespace(types=gtypes))
+        kw = ms_disc._google_discovery_client_kwargs(
+            types.SimpleNamespace(types=gtypes)
+        )
         assert kw["http_options"].timeout == 5_000
         assert kw["http_options"].retry_options.attempts == 1
 
@@ -5612,7 +5606,8 @@ class TestMetaModelAdapter:
         import sys
         import types
 
-        from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model import discovery as ms_disc
+        from strands_code_cli.model import resolve as ms_res
         from strands_code_cli.model.provider_config import ProviderConfig
 
         fake_boto3 = types.ModuleType("boto3")
@@ -5622,7 +5617,7 @@ class TestMetaModelAdapter:
         )
         monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
         monkeypatch.setitem(sys.modules, "botocore.config", None)
-        assert ms._discover_bedrock_models(region="us-west-2") == ([], True)
+        assert ms_disc._discover_bedrock_models(region="us-west-2") == ([], True)
 
         genai_stub = types.SimpleNamespace(
             types=types.SimpleNamespace(
@@ -5630,14 +5625,16 @@ class TestMetaModelAdapter:
                 HttpOptions=lambda **k: (_ for _ in ()).throw(TypeError("bad")),
             )
         )
-        assert ms._google_discovery_client_kwargs(genai_stub) == {
+        assert ms_disc._google_discovery_client_kwargs(genai_stub) == {
             "http_options": {"timeout": 5_000, "retry_options": {"attempts": 1}}
         }
 
         ProviderConfig(
             model="openai/gpt-6.2-sol", base_url="http://127.0.0.1:8080/v1/"
         ).save()
-        assert ms._scoped_discovery_base_url("openai") == "http://127.0.0.1:8080/v1"
+        assert (
+            ms_disc._scoped_discovery_base_url("openai") == "http://127.0.0.1:8080/v1"
+        )
 
         monkeypatch.setattr(
             ProviderConfig,
@@ -5649,23 +5646,25 @@ class TestMetaModelAdapter:
             ),
         )
         monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-        assert ms._scoped_discovery_base_url("openai") == "http://127.0.0.1:8080/v1"
+        assert (
+            ms_disc._scoped_discovery_base_url("openai") == "http://127.0.0.1:8080/v1"
+        )
 
-        assert ms._target_openai_effort("gpt-99-unknown", "off") == ""
-        assert ms._target_openai_effort("gpt-99-unknown", "none") == ""
+        assert ms_res._target_openai_effort("gpt-99-unknown", "off") == ""
+        assert ms_res._target_openai_effort("gpt-99-unknown", "none") == ""
 
     def test_litellm_base_url_and_openai_chat_env_base_url_paths(self, monkeypatch):
         import types
 
         import strands_harness.models as hm
 
-        from strands_code_cli.model import model_switch as ms
+        from strands_code_cli.model import resolve as ms_res
 
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         stub = types.SimpleNamespace(client_args={})
-        ms.configure_base_url_for_model(
+        ms_res.configure_base_url_for_model(
             "litellm/openrouter/foo", stub, base_url="http://127.0.0.1:4000/v1"
         )
         assert stub.client_args == {
@@ -5674,11 +5673,11 @@ class TestMetaModelAdapter:
         }
 
         monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
-        chat_m = ms.resolve_harness_model(
+        chat_m = ms_res.resolve_harness_model(
             "openai/gpt-6.2-sol", api_mode="chat", base_url=None
         )
         assert chat_m.client_args["base_url"] == "http://127.0.0.1:8080/v1"
-        wf_m = ms._custom_web_fetch_model(
+        wf_m = ms_res._custom_web_fetch_model(
             "openai/gpt-6.2-sol", base_url=None, api_mode="chat"
         )
         assert wf_m is not None
@@ -5688,12 +5687,12 @@ class TestMetaModelAdapter:
         monkeypatch.setattr(
             hm, "resolve_model", lambda *a, **k: types.SimpleNamespace(config={})
         )
-        fallback_m = ms.resolve_harness_model(
+        fallback_m = ms_res.resolve_harness_model(
             "openai/gpt-6.2-sol", api_mode="chat", base_url=None
         )
         assert getattr(fallback_m, "_strands_model_ref", None) == "openai/gpt-6.2-sol"
         assert (
-            ms._custom_web_fetch_model(
+            ms_res._custom_web_fetch_model(
                 "openai/gpt-6.2-sol", base_url=None, api_mode="chat"
             )
             is None
@@ -5702,7 +5701,7 @@ class TestMetaModelAdapter:
 
 class TestDocumentBlockSwitching:
     def test_document_converts_to_placeholder_on_medialess_and_keeps_prefix_hash(self):
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.history import (
             canonical_prefix_hash,
             convert_history,
             from_stash_json,
@@ -5743,7 +5742,7 @@ class TestDocumentBlockSwitching:
         assert canonical_prefix_hash(converted) == canonical_prefix_hash(hist)
 
     def test_malformed_and_punctuated_media_placeholders_preserve_prefix_hash(self):
-        from strands_code_cli.model.model_switch import (
+        from strands_code_cli.model.history import (
             _MEDIA_PLACEHOLDER_RE,
             canonical_prefix_hash,
             convert_history,

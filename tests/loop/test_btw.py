@@ -891,7 +891,8 @@ class TestBuildBtwAgent:
         self, monkeypatch
     ):
         import strands_code_cli.loop.btw as btw_mod
-        from strands_code_cli.model.model_switch import build_meta_model, model_id_of
+        from strands_code_cli.model.model_switch import model_id_of
+        from strands_code_cli.model.resolve import build_meta_model
 
         monkeypatch.setenv("MODEL_API_KEY", "test-meta-token")
         meta_model = build_meta_model("meta/muse-spark-1.3-contributor")

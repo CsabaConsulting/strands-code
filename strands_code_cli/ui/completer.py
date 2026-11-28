@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Callable, Iterable
 
 from prompt_toolkit.completion import (
@@ -14,6 +13,8 @@ from prompt_toolkit.completion import (
     merge_completers,
 )
 from prompt_toolkit.document import Document
+
+from strands_code_cli.platform_io import has_unsafe_chars
 
 WordList = list[tuple[str, str]]
 """``(bare, display)`` pairs: bare names match, display text completes."""
@@ -61,6 +62,29 @@ class SlashCompleter(Completer):
                 yield Completion(display, start_position=-len(text))
 
 
+def _at_query_span(before: str) -> tuple[str, int] | None:
+    """Extract active ``@path`` query substring and replacement offset, else None."""
+    if before.startswith("/") and " " not in before:
+        return None
+    match = _AT_QUERY_RE.search(before)
+    if match is None:
+        return None
+    quoted, bare = match.group(1), match.group(2)
+    if quoted is not None:
+        return (quoted, -(len(quoted) + 2))
+    query = bare or ""
+    return (query, -(len(query) + 1))
+
+
+def _is_safe_at_candidate(path: str, lowered_q: str) -> bool:
+    """Return True when ``path`` is free of quotes/controls and matches ``lowered_q``."""
+    if has_unsafe_chars(
+        path, allow_whitespace=True, allow_newlines=False, forbid_chars='"'
+    ):
+        return False
+    return not lowered_q or _is_subsequence(lowered_q, path.lower())
+
+
 class AtFileCompleter(Completer):
     """Complete inline ``@<path>`` tokens from a refreshable workspace file callable."""
 
@@ -70,26 +94,13 @@ class AtFileCompleter(Completer):
     def get_completions(
         self, document: Document, complete_event
     ) -> Iterable[Completion]:
-        before = document.text_before_cursor
-        if before.startswith("/") and " " not in before:
+        span = _at_query_span(document.text_before_cursor)
+        if span is None:
             return
-        match = _AT_QUERY_RE.search(before)
-        if match is None:
-            return
-        quoted, bare = match.group(1), match.group(2)
-        if quoted is not None:
-            query = quoted
-            start_pos = -(len(quoted) + 2)
-        else:
-            query = bare or ""
-            start_pos = -(len(query) + 1)
+        query, start_pos = span
         lowered_q = query.lower()
         for path in self._get_files():
-            if '"' in path or any(
-                unicodedata.category(ch) in ("Cc", "Cf") for ch in path
-            ):
-                continue
-            if lowered_q and not _is_subsequence(lowered_q, path.lower()):
+            if not _is_safe_at_candidate(path, lowered_q):
                 continue
             display = f'@"{path}"' if any(c.isspace() for c in path) else f"@{path}"
             yield Completion(display, start_position=start_pos)

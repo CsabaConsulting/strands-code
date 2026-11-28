@@ -701,7 +701,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
         self, monkeypatch
     ):
         import strands_code_cli.cost.cost_context as cost_ctx
-        import strands_code_cli.model.model_switch as switch_mod
+        import strands_code_cli.model.resolve as resolve_mod
 
         resolve_calls: list[tuple[Any, dict[str, Any]]] = []
         fake_commit = _FakeLLMModel(
@@ -712,7 +712,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
             resolve_calls.append(((ref, default), kw))
             return fake_commit
 
-        monkeypatch.setattr(switch_mod, "resolve_harness_model", _fake_resolve)
+        monkeypatch.setattr(resolve_mod, "resolve_harness_model", _fake_resolve)
         monkeypatch.setattr(
             cost_ctx,
             "cost_for",
@@ -735,7 +735,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
 
         # Uncertain short-circuits cleanly
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "resolve_harness_model",
             lambda *_a, **_kw: _FakeLLMModel(
                 lambda _om, _p, _s: {
@@ -758,7 +758,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
             return {"pick_model": {"answer": "a/1"}}
 
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "resolve_harness_model",
             lambda *_a, **_kw: _FakeLLMModel(_slow),
         )
@@ -773,7 +773,7 @@ class TestDecisionsAPIAndLLMDecisionModels:
 
         # Resolve failure holds cleanly
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "resolve_harness_model",
             lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("unknown provider")),
         )
@@ -1096,7 +1096,7 @@ class TestPhase17NyquistBranches:
     def test_nyquist_body_fit_halving_malformed_questions_and_noul_wire(
         self, monkeypatch
     ):
-        import strands_code_cli.model.model_switch as switch_mod
+        import strands_code_cli.model.resolve as resolve_mod
 
         multi_byte_ask = "é" * 35_000
         fitted, trunc = transports.fit_decision_payload(
@@ -1133,7 +1133,7 @@ class TestPhase17NyquistBranches:
         monkeypatch.setenv("OPENROUTER_API_KEY", "or-nyquist")
         monkeypatch.setenv("TYPESAFE_API_KEY", "ts-nyquist")
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "resolve_harness_model",
             lambda *_a, **_kw: _FakeLLMModel(lambda *_args: {}),
         )
@@ -1221,8 +1221,8 @@ class TestPhase17NyquistBranches:
         from strands.decisions.types import DecisionMetadata
         from strands.types.exceptions import ModelThrottledException
 
-        import strands_code_cli.model.model_switch as switch_mod
         import strands_code_cli.model.provider_config as provider_cfg
+        import strands_code_cli.model.resolve as resolve_mod
         import strands_code_cli.routing.core as rc
 
         # 1. Unlisted probability keys rejected by BOTH core and custom wire parser (no StopIteration).
@@ -1317,7 +1317,7 @@ class TestPhase17NyquistBranches:
                 )
             return _FakeLLMModel(lambda *_a: {"pick_model": {"answer": "a/1"}})
 
-        monkeypatch.setattr(switch_mod, "resolve_harness_model", _resolve)
+        monkeypatch.setattr(resolve_mod, "resolve_harness_model", _resolve)
         llm_res = run_llm_decision(
             llm_model="anthropic/claude-haiku-4-5",
             state={"ask": "hi", "directives": "d", "side": False},

@@ -34,13 +34,15 @@ from strands_code_agent.code_agent import CODE_AGENT_INSTRUCTIONS
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
 from strands_code_cli.model.model_switch import (
     SUMMARY_LABEL,
+    model_id_of,
+    scoped_base_url,
+)
+from strands_code_cli.model.resolve import (
     configure_base_url_for_model,
     configure_gemini_for_model,
     configure_openai_for_model,
     configure_streaming_for_model,
-    model_id_of,
     reconcile_delegate_builtin_tools,
-    scoped_base_url,
 )
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
 from strands_code_cli.ui.console import RENDER_LOCK, console, sanitize_line

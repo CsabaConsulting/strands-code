@@ -6,7 +6,7 @@ import os
 import unicodedata
 from typing import Any
 
-from strands_code_cli.model.model_switch import resolve_harness_model
+from strands_code_cli.model.resolve import resolve_harness_model
 
 SUPPORTED_PROVIDER_PREFIXES: tuple[str, ...] = (
     "bedrock/",

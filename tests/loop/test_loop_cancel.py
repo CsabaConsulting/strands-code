@@ -176,6 +176,7 @@ class TestBackgroundCancelAndShutdown:
         from types import SimpleNamespace
 
         import strands_code_cli.loop.core as loop_mod
+        from strands_code_cli.model import history as ms_hist
         from strands_code_cli.model import model_switch as ms
 
         # 1. Multi-hop restore G1 -> O -> B -> G2 converts B's away tail cleanly.
@@ -211,8 +212,8 @@ class TestBackgroundCancelAndShutdown:
         rich.messages = g_prefix
         rich.model_id = "google/gemini-2.5-pro"
         rich.length = len(g_prefix)
-        rich.prefix_hash = ms.canonical_prefix_hash(g_prefix)
-        away_converted = ms.convert_history(
+        rich.prefix_hash = ms_hist.canonical_prefix_hash(g_prefix)
+        away_converted = ms_hist.convert_history(
             g_prefix, "google/gemini-2.5-pro", "openai/gpt-5"
         )
         agent = SimpleNamespace(

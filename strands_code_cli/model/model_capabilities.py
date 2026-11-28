@@ -25,11 +25,10 @@ from pathlib import Path
 import platformdirs
 import yaml
 
-from strands_code_cli.platform_io import refuse_symlink
+from strands_code_cli.platform_io import APP_CONFIG_DIR_NAME, refuse_symlink
 
 logger = logging.getLogger(__name__)
 
-_CONFIG_DIR_NAME = "strands-code"
 _CAPABILITIES_FILE_NAME = "model-capabilities.yaml"
 
 _MATCH_KEYS = {"provider", "vendor", "family", "name_contains"}
@@ -52,7 +51,8 @@ class CapabilityOverride:
 def default_capabilities_path() -> Path:
     """User override file path (platformdirs home, never repo-relative)."""
     return (
-        Path(platformdirs.user_config_dir(_CONFIG_DIR_NAME)) / _CAPABILITIES_FILE_NAME
+        Path(platformdirs.user_config_dir(APP_CONFIG_DIR_NAME))
+        / _CAPABILITIES_FILE_NAME
     )
 
 
@@ -89,17 +89,8 @@ def load_capability_overrides(
     return rules
 
 
-def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
-    """Normalize one entry; warn and return None when it cannot be trusted."""
-    if not isinstance(entry, dict):
-        logger.warning("Ignoring capability override #%d (not a mapping)", pos)
-        return None
-    unknown = set(entry) - _ENTRY_KEYS
-    if unknown:
-        logger.warning(
-            "Ignoring capability override #%d (unknown keys: %s)", pos, sorted(unknown)
-        )
-        return None
+def _parse_match_fields(entry: dict[object, object], pos: int) -> dict[str, str] | None:
+    """Validate and lowercase the optional ``match`` mapping on one override."""
     match = entry.get("match") or {}
     if not isinstance(match, dict):
         logger.warning("Ignoring capability override #%d ('match' not a mapping)", pos)
@@ -120,6 +111,13 @@ def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
             )
             return None
         normalized[key] = value.lower()
+    return normalized
+
+
+def _parse_effect_fields(
+    entry: dict[object, object], pos: int
+) -> dict[str, bool] | None:
+    """Validate optional boolean capability effect fields on one override."""
     effects: dict[str, bool] = {}
     for field in ("reasoning", "media", "streaming_tools"):
         value = entry.get(field)
@@ -130,6 +128,26 @@ def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
             return None
         if value is not None:
             effects[field] = value
+    return effects
+
+
+def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
+    """Normalize one entry; warn and return None when it cannot be trusted."""
+    if not isinstance(entry, dict):
+        logger.warning("Ignoring capability override #%d (not a mapping)", pos)
+        return None
+    unknown = set(entry) - _ENTRY_KEYS
+    if unknown:
+        logger.warning(
+            "Ignoring capability override #%d (unknown keys: %s)", pos, sorted(unknown)
+        )
+        return None
+    normalized = _parse_match_fields(entry, pos)
+    if normalized is None:
+        return None
+    effects = _parse_effect_fields(entry, pos)
+    if effects is None:
+        return None
     return CapabilityOverride(
         provider=normalized.get("provider"),
         vendor=normalized.get("vendor"),

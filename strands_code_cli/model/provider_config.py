@@ -72,6 +72,17 @@ def _validate_base_url(base_url: str) -> None:
         )
 
 
+def _validate_enum_fields(
+    enum_checks: tuple[tuple[str, Any, tuple[str, ...]], ...],
+) -> None:
+    """Validate optional string enum fields on ``ProviderConfig``."""
+    for field_name, val, allowed in enum_checks:
+        if val is not None and (not isinstance(val, str) or val not in allowed):
+            raise ValueError(
+                f"Provider config '{field_name}' must be one of {'|'.join(allowed)}"
+            )
+
+
 def _validate_provider_fields(
     *,
     model: Any,
@@ -82,26 +93,24 @@ def _validate_provider_fields(
     memory_mode: Any,
 ) -> None:
     """Validate persisted provider configuration field types and enums."""
-    if model is not None:
-        if not isinstance(model, str) or not model or has_unsafe_chars(model):
-            raise ValueError(
-                "Provider config 'model' must be a non-empty model id without whitespace or control characters"
-            )
+    if model is not None and (
+        not isinstance(model, str) or not model or has_unsafe_chars(model)
+    ):
+        raise ValueError(
+            "Provider config 'model' must be a non-empty model id without whitespace or control characters"
+        )
     if base_url is not None:
         if not isinstance(base_url, str):
             raise ValueError("Provider config 'base_url' must be a string")
         _validate_base_url(base_url)
-    enum_checks: tuple[tuple[str, Any, tuple[str, ...]], ...] = (
-        ("api_mode", api_mode, VALID_API_MODES),
-        ("codeact", codeact, VALID_CODEACT_MODES),
-        ("diff_mode", diff_mode, VALID_DIFF_MODES),
-        ("memory_mode", memory_mode, VALID_MEMORY_MODES),
+    _validate_enum_fields(
+        (
+            ("api_mode", api_mode, VALID_API_MODES),
+            ("codeact", codeact, VALID_CODEACT_MODES),
+            ("diff_mode", diff_mode, VALID_DIFF_MODES),
+            ("memory_mode", memory_mode, VALID_MEMORY_MODES),
+        )
     )
-    for field_name, val, allowed in enum_checks:
-        if val is not None and (not isinstance(val, str) or val not in allowed):
-            raise ValueError(
-                f"Provider config '{field_name}' must be one of {'|'.join(allowed)}"
-            )
 
 
 @dataclass

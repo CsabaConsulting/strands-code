@@ -687,6 +687,7 @@ class TestSetupCatalogSanitization:
         assert dispatch_mod._setup_typed_id_list("Candidates") is None
 
         import strands_code_cli.model.model_switch as switch_mod
+        import strands_code_cli.model.resolve as resolve_mod
 
         ProviderConfig(
             model="meta/muse-spark-1.3", base_url="https://meta.example/v1"
@@ -694,7 +695,7 @@ class TestSetupCatalogSanitization:
         seen: dict[str, object] = {}
         monkeypatch.setattr(switch_mod, "upstream_supports_meta", lambda: False)
         monkeypatch.setattr(
-            switch_mod,
+            resolve_mod,
             "build_meta_model",
             lambda target, **kw: seen.update({"target": target, **kw}) or object(),
         )

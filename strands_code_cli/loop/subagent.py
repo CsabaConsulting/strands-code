@@ -31,20 +31,22 @@ from strands_code_cli.cost.reported_cost import fresh_side_model
 from strands_code_cli.loop.btw import fresh_tools_for_delegate
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
 from strands_code_cli.model.model_switch import (
-    configure_base_url_for_model,
-    configure_gemini_for_model,
-    configure_openai_for_model,
-    configure_streaming_for_model,
     model_id_of,
     normalize_model_ref,
-    reconcile_delegate_builtin_tools,
-    resolve_harness_model,
     same_provider,
     same_vendor,
     scoped_base_url,
     supports_reasoning,
 )
 from strands_code_cli.model.provider_id import provider_of
+from strands_code_cli.model.resolve import (
+    configure_base_url_for_model,
+    configure_gemini_for_model,
+    configure_openai_for_model,
+    configure_streaming_for_model,
+    reconcile_delegate_builtin_tools,
+    resolve_harness_model,
+)
 from strands_code_cli.policy.monty import close_agent_repls
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
 

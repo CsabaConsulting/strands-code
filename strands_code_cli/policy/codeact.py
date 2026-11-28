@@ -213,16 +213,33 @@ def _refuse_raw_symlink_traversal(
     return resolved_input
 
 
+def _check_codeact_path_tiers(
+    raw_path: str, target: Path, real_base: Path, op: str
+) -> str | None:
+    """Return refusal message when ``raw_path`` or ``target`` touches sensitive/protected paths."""
+    from strands_code_cli.policy.core import (
+        _is_protected_skills_or_config_path,
+        _is_sensitive_read_path,
+    )
+
+    if op in ("read", "edit") and (
+        _is_sensitive_read_path(raw_path, real_base)
+        or _is_sensitive_read_path(str(target), real_base)
+    ):
+        return f"Refused {op}: sensitive path {raw_path!r}"
+    if op in ("write", "edit") and (
+        _is_protected_skills_or_config_path(raw_path, real_base)
+        or _is_protected_skills_or_config_path(str(target), real_base)
+    ):
+        return f"Refused {op}: protected path {raw_path!r}"
+    return None
+
+
 def _prepare_codeact_path(
     cwd: str | Path, raw_path: str, op: str
 ) -> tuple[Path | None, str | None]:
     """Confine and check Phase 19.1 symlink, sensitive, protected, and [[deny]] rules."""
-    from strands_code_cli.policy.core import (
-        Deny,
-        _is_protected_skills_or_config_path,
-        _is_sensitive_read_path,
-        decide,
-    )
+    from strands_code_cli.policy.core import Deny, decide
 
     base = Path(cwd)
     real_base = Path(os.path.realpath(base))
@@ -230,8 +247,7 @@ def _prepare_codeact_path(
     if pol_err is not None or policy is None:
         return (None, pol_err or "Refused by policy")
 
-    real_tmp = Path(os.path.realpath("/tmp"))
-    roots = (real_base, real_tmp)
+    roots = (real_base, Path(os.path.realpath("/tmp")))
     try:
         rebased = _refuse_raw_symlink_traversal(
             raw_path, base, real_base, f"codeact {op} target"
@@ -241,16 +257,9 @@ def _prepare_codeact_path(
     except ValueError as exc:
         return (None, str(exc))
 
-    if op in ("read", "edit") and (
-        _is_sensitive_read_path(raw_path, real_base)
-        or _is_sensitive_read_path(str(target), real_base)
-    ):
-        return (None, f"Refused {op}: sensitive path {raw_path!r}")
-    if op in ("write", "edit") and (
-        _is_protected_skills_or_config_path(raw_path, real_base)
-        or _is_protected_skills_or_config_path(str(target), real_base)
-    ):
-        return (None, f"Refused {op}: protected path {raw_path!r}")
+    tier_err = _check_codeact_path_tiers(raw_path, target, real_base, op)
+    if tier_err is not None:
+        return (None, tier_err)
 
     verdict = decide(op, {"path": str(target)}, policy, cwd=real_base)
     if isinstance(verdict, Deny):
@@ -383,6 +392,14 @@ _EXEC_WRAPPER_ARG_FLAGS: dict[str, frozenset[str]] = {
 }
 
 
+def _split_env_inline(arg: str, rest: list[str], fallback: list[str]) -> list[str]:
+    """Split ``env -S`` / ``--split-string`` payload without crashing on bad quotes."""
+    try:
+        return [*shlex.split(arg), *rest]
+    except ValueError:
+        return list(fallback)
+
+
 def _unwrap_env_wrapper(parts: list[str]) -> list[str] | None:
     idx = 1
     while idx < len(parts):
@@ -391,15 +408,11 @@ def _unwrap_env_wrapper(parts: list[str]) -> list[str] | None:
             idx += 1
             break
         if tok in ("-S", "--split-string") and idx + 1 < len(parts):
-            try:
-                return [*shlex.split(parts[idx + 1]), *parts[idx + 2 :]]
-            except ValueError:
-                return parts[idx + 1 :]
+            return _split_env_inline(parts[idx + 1], parts[idx + 2 :], parts[idx + 1 :])
         if tok.startswith("--split-string="):
-            try:
-                return [*shlex.split(tok.split("=", 1)[1]), *parts[idx + 1 :]]
-            except ValueError:
-                return parts[idx + 1 :]
+            return _split_env_inline(
+                tok.split("=", 1)[1], parts[idx + 1 :], parts[idx + 1 :]
+            )
         if tok in _ENV_ARG_FLAGS:
             idx += 2
             continue
@@ -465,6 +478,37 @@ def _cap_shell_output(
     return f"{clipped}\n[output truncated at 4 MiB]"
 
 
+def _format_codeact_shell_output(proc: subprocess.CompletedProcess[str]) -> str:
+    """Format stdout/stderr/exit code of a finished CodeAct host subprocess."""
+    parts = []
+    if proc.stdout:
+        parts.append(f"{STDOUT_LABEL}{_cap_shell_output(proc.stdout.rstrip())}")
+    if proc.stderr:
+        parts.append(f"{STDERR_LABEL}{_cap_shell_output(proc.stderr.rstrip())}")
+    if proc.returncode != 0:
+        parts.append(f"exit code: {proc.returncode}")
+    return "\n".join(parts) if parts else "Command ran with no output."
+
+
+def _run_codeact_subprocess(cwd: str | Path, argv: list[str]) -> str:
+    """Run ``argv`` inside ``cwd`` and format bounded output or OS errors."""
+    try:
+        proc = subprocess.run(
+            _codeact_shell_cmd(argv),
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=CODEACT_SHELL_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError:
+        return f"Command not found: {argv[0]}"
+    except subprocess.TimeoutExpired:
+        return f"Command timed out after {CODEACT_SHELL_TIMEOUT_SECONDS}s"
+    except OSError as exc:
+        return f"shell failed: {exc}"
+    return _format_codeact_shell_output(proc)
+
+
 def codeact_shell(cwd: str | Path, argv: list[str]) -> str:
     """Run one argv command under ``cwd`` after evaluating ``[[deny]]`` rules."""
     if isinstance(argv, str) or not isinstance(argv, (list, tuple)):
@@ -482,28 +526,7 @@ def codeact_shell(cwd: str | Path, argv: list[str]) -> str:
         verdict = decide("shell", {"command": cand}, policy, cwd=real_base)
         if isinstance(verdict, Deny):
             return verdict.reason
-    try:
-        proc = subprocess.run(
-            _codeact_shell_cmd(argv),
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            timeout=CODEACT_SHELL_TIMEOUT_SECONDS,
-        )
-    except FileNotFoundError:
-        return f"Command not found: {argv[0]}"
-    except subprocess.TimeoutExpired:
-        return f"Command timed out after {CODEACT_SHELL_TIMEOUT_SECONDS}s"
-    except OSError as exc:
-        return f"shell failed: {exc}"
-    parts = []
-    if proc.stdout:
-        parts.append(f"{STDOUT_LABEL}{_cap_shell_output(proc.stdout.rstrip())}")
-    if proc.stderr:
-        parts.append(f"{STDERR_LABEL}{_cap_shell_output(proc.stderr.rstrip())}")
-    if proc.returncode != 0:
-        parts.append(f"exit code: {proc.returncode}")
-    return "\n".join(parts) if parts else "Command ran with no output."
+    return _run_codeact_subprocess(cwd, argv)
 
 
 class CodeactStint:

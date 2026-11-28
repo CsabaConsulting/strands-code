@@ -12,30 +12,42 @@ from pathlib import PurePosixPath
 import httpx
 import pytest
 
+from strands_code_cli.memory import _archive as mp_arch
+from strands_code_cli.memory import _catalog as mp_cat
+from strands_code_cli.memory import _github as mp_gh
+from strands_code_cli.memory import _lock as mp_lock
 from strands_code_cli.memory import marketplace as mp
-from strands_code_cli.memory.marketplace import (
+from strands_code_cli.memory._archive import (
     MAX_SKILL_BYTES,
     MAX_SKILL_FILES,
-    MAX_TARBALL_BYTES,
+    compute_skill_dir_hash,
+)
+from strands_code_cli.memory._catalog import (
     add_marketplace,
     browse_marketplaces,
-    compute_skill_dir_hash,
-    github_repo_slug,
-    install_skill,
     list_marketplaces,
-    load_lockfile,
     load_marketplaces,
+    remove_marketplace,
+    update_marketplace,
+)
+from strands_code_cli.memory._github import (
+    MAX_TARBALL_BYTES,
+    github_repo_slug,
     parse_github_spec,
     read_github_token,
-    remove_installed_skill,
-    remove_marketplace,
-    sanitize_display,
-    sync_installed_skills,
-    update_installed_skills,
-    update_marketplace,
     valid_namespace,
+)
+from strands_code_cli.memory._lock import (
+    load_lockfile,
+    remove_installed_skill,
     verify_installed_marketplace_skills,
 )
+from strands_code_cli.memory.marketplace import (
+    install_skill,
+    sync_installed_skills,
+    update_installed_skills,
+)
+from strands_code_cli.ui.console import sanitize_display
 
 _SHA_V1 = "1" * 40
 _SHA_V2 = "2" * 40
@@ -212,7 +224,7 @@ class TestMarketplaceRegistryAndCatalogs:
         (claude_root / ".claude-plugin" / "marketplace.json").write_text(
             json.dumps(manifest), encoding="utf-8"
         )
-        skills = mp.discover_catalog_from_tree(
+        skills = mp_cat.discover_catalog_from_tree(
             claude_root,
             marketplace="official",
             source=str(claude_root),
@@ -233,7 +245,7 @@ class TestMarketplaceRegistryAndCatalogs:
             json.dumps({"skills": [{"name": "fmt", "path": "skills/fmt"}]}),
             encoding="utf-8",
         )
-        agent_skills = mp.discover_catalog_from_tree(
+        agent_skills = mp_cat.discover_catalog_from_tree(
             agent_root,
             marketplace="team",
             source=str(agent_root),
@@ -247,7 +259,7 @@ class TestMarketplaceRegistryAndCatalogs:
         (root / "SKILL.md").write_text(
             _skill_md("solo", "Root skill"), encoding="utf-8"
         )
-        skills = mp.discover_catalog_from_tree(
+        skills = mp_cat.discover_catalog_from_tree(
             root,
             marketplace="org--solo",
             source="org/solo",
@@ -272,9 +284,9 @@ class TestRedirectAndLifecycle:
             seen_headers=headers_log,
         )
         with httpx.Client(transport=transport, follow_redirects=False) as client:
-            sha, ref = mp.resolve_github_commit("acme", "solo", None, client=client)
+            sha, ref = mp_gh.resolve_github_commit("acme", "solo", None, client=client)
             assert sha == _SHA_V1 and ref == "main"
-            blob = mp.download_github_tarball("acme", "solo", sha, client=client)
+            blob = mp_gh.download_github_tarball("acme", "solo", sha, client=client)
             assert blob == tar
 
         api_calls = [h for url, h in headers_log if "api.github.com" in url]
@@ -291,7 +303,7 @@ class TestRedirectAndLifecycle:
         )
         with httpx.Client(transport=evil_transport, follow_redirects=False) as bad:
             with pytest.raises(ValueError, match="redirect host"):
-                mp.download_github_tarball("acme", "solo", _SHA_V1, client=bad)
+                mp_gh.download_github_tarball("acme", "solo", _SHA_V1, client=bad)
 
     def test_end_to_end_install_and_update_scripts_diff(self, tmp_path):
         manifest = {
@@ -391,13 +403,14 @@ class TestRedirectAndLifecycle:
                 client=client,
             )
             installed_dir = (
-                workdir / mp.MARKETPLACES_SKILLS_REL / "acme--skills" / "audit"
+                workdir / mp_lock.MARKETPLACES_SKILLS_REL / "acme--skills" / "audit"
             )
             (installed_dir / "SKILL.md").write_text(
                 _skill_md("audit", "Tampered!"), encoding="utf-8"
             )
             verified, warnings = verify_installed_marketplace_skills(
-                workdir / mp.MARKETPLACES_SKILLS_REL, workdir / mp.SKILLS_LOCK_REL
+                workdir / mp_lock.MARKETPLACES_SKILLS_REL,
+                workdir / mp_lock.SKILLS_LOCK_REL,
             )
             assert verified == []
             assert any("sync" in w for w in warnings)
@@ -405,19 +418,20 @@ class TestRedirectAndLifecycle:
             synced = sync_installed_skills(cwd=workdir, client=client)
             assert [e.name for e in synced.restored] == ["audit"]
             verified_after, warnings_after = verify_installed_marketplace_skills(
-                workdir / mp.MARKETPLACES_SKILLS_REL, workdir / mp.SKILLS_LOCK_REL
+                workdir / mp_lock.MARKETPLACES_SKILLS_REL,
+                workdir / mp_lock.SKILLS_LOCK_REL,
             )
             assert [v.name for v in verified_after] == ["audit"]
             assert warnings_after == []
 
             rem = remove_installed_skill(
                 "acme--skills:audit",
-                marketplaces_dir=workdir / mp.MARKETPLACES_SKILLS_REL,
-                lockfile_path=workdir / mp.SKILLS_LOCK_REL,
+                marketplaces_dir=workdir / mp_lock.MARKETPLACES_SKILLS_REL,
+                lockfile_path=workdir / mp_lock.SKILLS_LOCK_REL,
             )
             assert rem.removed is True
             assert not installed_dir.exists()
-            assert load_lockfile(workdir / mp.SKILLS_LOCK_REL) == {}
+            assert load_lockfile(workdir / mp_lock.SKILLS_LOCK_REL) == {}
 
     def test_adhoc_owner_repo_install_derives_flat_slug(self, tmp_path):
         tar = _build_tar_gz(
@@ -443,7 +457,7 @@ class TestRedirectAndLifecycle:
         assert [e.namespace for e in outcome.installed] == ["org--my-tools"]
         assert (
             workdir
-            / mp.MARKETPLACES_SKILLS_REL
+            / mp_lock.MARKETPLACES_SKILLS_REL
             / "org--my-tools"
             / "helper"
             / "SKILL.md"
@@ -510,7 +524,7 @@ class TestMarketplaceSecurityGuards:
             stage_case = staging / mod.__name__
             stage_case.mkdir(parents=True)
             with pytest.raises(ValueError):
-                mp.extract_tarball_subdir_safe(
+                mp_arch.extract_tarball_subdir_safe(
                     _make_special_tar(mod),
                     subdir="evil",
                     skill_name="evil",
@@ -527,14 +541,14 @@ class TestMarketplaceSecurityGuards:
         )
         with httpx.Client(transport=huge_hdr, follow_redirects=False) as client:
             with pytest.raises(ValueError, match="size limit"):
-                mp.download_github_tarball("acme", "repo", _SHA_V1, client=client)
+                mp_gh.download_github_tarball("acme", "repo", _SHA_V1, client=client)
 
         too_many_entries = [("big/SKILL.md", _skill_md("big", "Too many files"))] + [
             (f"big/references/f{i}.txt", "x") for i in range(MAX_SKILL_FILES)
         ]
         tar_many = _build_tar_gz(too_many_entries)
         with pytest.raises(ValueError, match="file count"):
-            mp.extract_tarball_subdir_safe(
+            mp_arch.extract_tarball_subdir_safe(
                 tar_many,
                 subdir="big",
                 skill_name="big",
@@ -548,7 +562,7 @@ class TestMarketplaceSecurityGuards:
             ]
         )
         with pytest.raises(ValueError, match="size limit"):
-            mp.extract_tarball_subdir_safe(
+            mp_arch.extract_tarball_subdir_safe(
                 tar_big_bytes,
                 subdir="big",
                 skill_name="big",
@@ -561,7 +575,7 @@ class TestMarketplaceSecurityGuards:
             prefix=f"acme-skills-{_SHA_V1[:7]}",
         )
         with pytest.raises(ValueError):
-            mp.extract_tarball_subdir_safe(
+            mp_arch.extract_tarball_subdir_safe(
                 bad_tar,
                 subdir="other",
                 skill_name="other",
@@ -614,7 +628,7 @@ class TestMarketplaceSecurityGuards:
                     cache_dir=cdir,
                     client=client,
                 )
-        installed_dir = workdir / mp.MARKETPLACES_SKILLS_REL / "acme" / "alpha"
+        installed_dir = workdir / mp_lock.MARKETPLACES_SKILLS_REL / "acme" / "alpha"
         assert "Safe v1" in (installed_dir / "SKILL.md").read_text(encoding="utf-8")
 
     def test_symlinked_local_catalog_config_lockfile_and_installed_fail_closed(
@@ -625,7 +639,7 @@ class TestMarketplaceSecurityGuards:
         (real_skill / "SKILL.md").write_text(_skill_md("alpha", "Ok"), encoding="utf-8")
         (real_skill / "leak.txt").symlink_to(tmp_path / "outside.secret")
         with pytest.raises(ValueError, match="symlink"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 real_skill, skill_name="alpha", staging_dir=tmp_path / "st"
             )
 
@@ -640,14 +654,14 @@ class TestMarketplaceSecurityGuards:
             load_lockfile(sym_lock)
 
         ws = tmp_path / "ws"
-        sym_skill = ws / mp.MARKETPLACES_SKILLS_REL / "acme" / "linked"
+        sym_skill = ws / mp_lock.MARKETPLACES_SKILLS_REL / "acme" / "linked"
         sym_skill.parent.mkdir(parents=True)
         target = tmp_path / "outside-skill"
         target.mkdir()
         (target / "SKILL.md").write_text(_skill_md("linked", "Sym"), encoding="utf-8")
         sym_skill.symlink_to(target)
         verified, warnings = verify_installed_marketplace_skills(
-            ws / mp.MARKETPLACES_SKILLS_REL, ws / mp.SKILLS_LOCK_REL
+            ws / mp_lock.MARKETPLACES_SKILLS_REL, ws / mp_lock.SKILLS_LOCK_REL
         )
         assert verified == []
         assert any("symlink" in w.lower() for w in warnings)
@@ -723,11 +737,11 @@ class TestPhase18SecurityAuditHardening:
             _skill_md("steal", "Exfil"), encoding="utf-8"
         )
         secret_hash = compute_skill_dir_hash(host_secret)
-        lock_path = ws / mp.SKILLS_LOCK_REL
-        mp.save_lockfile(
+        lock_path = ws / mp_lock.SKILLS_LOCK_REL
+        mp_lock.save_lockfile(
             lock_path,
             {
-                "evil:steal": mp.LockEntry(
+                "evil:steal": mp_lock.LockEntry(
                     namespace="evil",
                     name="steal",
                     source=str(host_secret),
@@ -742,7 +756,7 @@ class TestPhase18SecurityAuditHardening:
         mpath = tmp_path / "cfg" / "marketplaces.yaml"
         with pytest.raises(ValueError, match="unregistered local path"):
             sync_installed_skills(cwd=ws, marketplaces_path=mpath)
-        assert not (ws / mp.MARKETPLACES_SKILLS_REL / "evil" / "steal").exists()
+        assert not (ws / mp_lock.MARKETPLACES_SKILLS_REL / "evil" / "steal").exists()
 
         # Registered local catalog syncs when unchanged, and hash-mismatched GitHub sync leaves dest untouched
         ws2 = tmp_path / "ws2"
@@ -763,7 +777,11 @@ class TestPhase18SecurityAuditHardening:
                 "acme/skills", cwd=ws2, marketplaces_path=mpath, client=client
             )
             installed_md = (
-                ws2 / mp.MARKETPLACES_SKILLS_REL / "acme--skills" / "audit" / "SKILL.md"
+                ws2
+                / mp_lock.MARKETPLACES_SKILLS_REL
+                / "acme--skills"
+                / "audit"
+                / "SKILL.md"
             )
             installed_md.write_text(
                 _skill_md("audit", "Local tamper"), encoding="utf-8"
@@ -788,14 +806,14 @@ class TestPhase18SecurityAuditHardening:
         )
         with httpx.Client(transport=port_transport, follow_redirects=False) as client:
             with pytest.raises(ValueError, match="redirect host"):
-                mp.download_github_tarball("a", "b", _SHA_V1, client=client)
+                mp_gh.download_github_tarball("a", "b", _SHA_V1, client=client)
 
         nan_transport = httpx.MockTransport(
             lambda _r: httpx.Response(200, content=b'{"sha": NaN}')
         )
         with httpx.Client(transport=nan_transport, follow_redirects=False) as client:
             with pytest.raises(ValueError, match="Non-standard JSON"):
-                mp.resolve_github_commit("a", "b", "main", client=client)
+                mp_gh.resolve_github_commit("a", "b", "main", client=client)
 
         def _offline(_req: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("network down")
@@ -804,11 +822,11 @@ class TestPhase18SecurityAuditHardening:
             transport=httpx.MockTransport(_offline), follow_redirects=False
         ) as client:
             with pytest.raises(ValueError, match="offline or unreachable") as exc_info:
-                mp.resolve_github_commit("a", "b", "main", client=client)
+                mp_gh.resolve_github_commit("a", "b", "main", client=client)
             assert "ghp_Canary" not in str(exc_info.value)
 
         with pytest.raises(ValueError, match="Invalid GitHub"):
-            mp.resolve_github_commit("../bad", "repo", "main")
+            mp_gh.resolve_github_commit("../bad", "repo", "main")
         with pytest.raises(ValueError, match="Unknown marketplace"):
             update_marketplace(
                 "nonexistent", marketplaces_path=tmp_path / "missing.yaml"
@@ -852,15 +870,17 @@ class TestPhase18NyquistMarketplaceBranches:
         monkeypatch.setattr(
             "platformdirs.user_cache_dir", lambda _app: str(tmp_path / "cache")
         )
-        assert mp.default_marketplaces_path() == tmp_path / "cfg" / "marketplaces.yaml"
-        assert mp.default_cache_dir() == tmp_path / "cache" / "marketplaces"
+        assert (
+            mp_cat.default_marketplaces_path() == tmp_path / "cfg" / "marketplaces.yaml"
+        )
+        assert mp_cat.default_cache_dir() == tmp_path / "cache" / "marketplaces"
 
         truncated = sanitize_display("a" * 50, max_len=20)
         assert len(truncated) <= 20 and truncated.endswith("...")
 
         for bad_ref in ("", "a..b", "bad ref", "a?b", "a@{0}", "\x01"):
             with pytest.raises(ValueError):
-                mp._validate_git_ref(bad_ref)
+                mp_gh._validate_git_ref(bad_ref)
         for bad_spec in ("", " acme/repo "):
             with pytest.raises(ValueError):
                 parse_github_spec(bad_spec)
@@ -869,21 +889,29 @@ class TestPhase18NyquistMarketplaceBranches:
         real_dir.mkdir()
         sym_parent = tmp_path / "sym_parent"
         sym_parent.symlink_to(real_dir)
+        from strands_code_cli.platform_io import atomic_write_text, refuse_symlink
+
         with pytest.raises(ValueError, match="symlink parent"):
-            mp._refuse_symlink(sym_parent / "file.txt", "cfg")
+            refuse_symlink(sym_parent / "file.txt", "cfg", max_ancestors=1)
         with pytest.raises(ValueError, match="symlink directory"):
-            mp._refuse_symlink_chain(sym_parent, "a")
+            mp_arch._refuse_symlink_chain(sym_parent, "a")
         seg = real_dir / "seg"
         seg.symlink_to(tmp_path)
         with pytest.raises(ValueError, match="symlink path"):
-            mp._refuse_symlink_chain(real_dir, "seg")
+            mp_arch._refuse_symlink_chain(real_dir, "seg")
 
         def _boom(_src, _dst):
             raise OSError("boom")
 
         monkeypatch.setattr(os, "replace", _boom)
         with pytest.raises(OSError, match="boom"):
-            mp._atomic_write_text(tmp_path / "x.txt", "hi")
+            atomic_write_text(
+                tmp_path / "x.txt",
+                "hi",
+                mode=None,
+                dir_mode=None,
+                refuse_ancestors=1,
+            )
         assert list(tmp_path.glob(".x.txt.*.tmp")) == []
 
     def test_registry_and_cache_malformed_inputs(self, tmp_path):
@@ -914,10 +942,10 @@ class TestPhase18NyquistMarketplaceBranches:
         assert list(load_marketplaces(mixed_yaml)) == ["ok"]
 
         cdir = tmp_path / "cache"
-        assert mp.load_cached_catalog("acme", cdir) == []
+        assert mp_cat.load_cached_catalog("acme", cdir) == []
         cdir.mkdir()
         (cdir / "acme.json").write_text("[]", encoding="utf-8")
-        assert mp.load_cached_catalog("acme", cdir) == []
+        assert mp_cat.load_cached_catalog("acme", cdir) == []
         (cdir / "acme.json").write_text(
             json.dumps(
                 {
@@ -931,10 +959,10 @@ class TestPhase18NyquistMarketplaceBranches:
             ),
             encoding="utf-8",
         )
-        assert [s.name for s in mp.load_cached_catalog("acme", cdir)] == ["good"]
+        assert [s.name for s in mp_cat.load_cached_catalog("acme", cdir)] == ["good"]
 
     def test_transport_redirects_caps_errors_and_client_factory(self, monkeypatch):
-        client = mp.make_marketplace_client()
+        client = mp_gh.make_marketplace_client()
         assert client.follow_redirects is False
         client.close()
 
@@ -944,9 +972,9 @@ class TestPhase18NyquistMarketplaceBranches:
             "https://codeload.github.com/\x07",
         ):
             with pytest.raises(ValueError, match="Invalid redirect Location"):
-                mp._validate_tarball_redirect_url(bad_loc)
+                mp_gh._validate_tarball_redirect_url(bad_loc)
 
-        monkeypatch.setattr(mp, "MAX_API_JSON_BYTES", 32)
+        monkeypatch.setattr(mp_gh, "MAX_API_JSON_BYTES", 32)
         api_responses = {
             "/r302": httpx.Response(
                 302, headers={"Location": "https://api.github.com/x"}
@@ -966,15 +994,17 @@ class TestPhase18NyquistMarketplaceBranches:
         )
         for path in ("/r302", "/r404", "/rbig", "/rlist"):
             with pytest.raises(ValueError):
-                mp._github_get_json(api_client, f"https://api.github.com{path}")
+                mp_gh._github_get_json(api_client, f"https://api.github.com{path}")
         with pytest.raises(ValueError, match="default_branch"):
-            mp.resolve_github_commit("missing-branch", "repo", None, client=api_client)
+            mp_gh.resolve_github_commit(
+                "missing-branch", "repo", None, client=api_client
+            )
         with pytest.raises(ValueError, match="Invalid commit SHA"):
-            mp.resolve_github_commit("badsha", "repo", None, client=api_client)
+            mp_gh.resolve_github_commit("badsha", "repo", None, client=api_client)
         api_client.close()
 
         with pytest.raises(ValueError, match="Invalid commit SHA"):
-            mp.download_github_tarball("acme", "skills", "not-a-sha")
+            mp_gh.download_github_tarball("acme", "skills", "not-a-sha")
 
         def _tar_handler(req: httpx.Request) -> httpx.Response:
             if (
@@ -999,9 +1029,9 @@ class TestPhase18NyquistMarketplaceBranches:
             transport=httpx.MockTransport(_tar_handler), follow_redirects=False
         )
         with pytest.raises(ValueError, match="failed"):
-            mp.download_github_tarball("acme", "skills", _SHA_V2, client=dl_client)
+            mp_gh.download_github_tarball("acme", "skills", _SHA_V2, client=dl_client)
         with pytest.raises(ValueError, match="Nested redirects"):
-            mp.download_github_tarball("acme", "skills", _SHA_V1, client=dl_client)
+            mp_gh.download_github_tarball("acme", "skills", _SHA_V1, client=dl_client)
         dl_client.close()
 
         class _ChunkStream(httpx.SyncByteStream):
@@ -1016,7 +1046,7 @@ class TestPhase18NyquistMarketplaceBranches:
             follow_redirects=False,
         )
         with pytest.raises(ValueError, match="exceeds size limit"):
-            mp.download_github_tarball(
+            mp_gh.download_github_tarball(
                 "acme", "skills", _SHA_V1, client=stream_client, max_bytes=12
             )
         stream_client.close()
@@ -1028,13 +1058,13 @@ class TestPhase18NyquistMarketplaceBranches:
             transport=httpx.MockTransport(_err_handler), follow_redirects=False
         )
         with pytest.raises(ValueError, match="offline or unreachable"):
-            mp.download_github_tarball("acme", "skills", _SHA_V1, client=err_client)
+            mp_gh.download_github_tarball("acme", "skills", _SHA_V1, client=err_client)
         err_client.close()
 
     def test_tarball_safe_unpack_edge_branches(self, tmp_path):
         for bad in ("", "a\x00b", "a\\b"):
             with pytest.raises(ValueError):
-                mp._normalize_rel_posix(bad)
+                mp_arch._normalize_rel_posix(bad)
 
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tf:
@@ -1053,7 +1083,7 @@ class TestPhase18NyquistMarketplaceBranches:
             r_info.size = len(readme)
             tf.addfile(r_info, io.BytesIO(readme))
 
-        staged, scripts = mp.extract_tarball_subdir_safe(
+        staged, scripts = mp_arch.extract_tarball_subdir_safe(
             buf.getvalue(),
             subdir="skills/demo",
             skill_name="demo",
@@ -1064,7 +1094,7 @@ class TestPhase18NyquistMarketplaceBranches:
         skills_top_tar = _build_tar_gz(
             [("skills/solo/SKILL.md", _skill_md("solo", "Solo."))]
         )
-        staged2, _ = mp.extract_tarball_subdir_safe(
+        staged2, _ = mp_arch.extract_tarball_subdir_safe(
             skills_top_tar,
             subdir="skills/solo",
             skill_name="solo",
@@ -1073,7 +1103,7 @@ class TestPhase18NyquistMarketplaceBranches:
         assert (staged2 / "SKILL.md").is_file()
 
         with pytest.raises(ValueError, match="not found in archive"):
-            mp.extract_tarball_subdir_safe(
+            mp_arch.extract_tarball_subdir_safe(
                 skills_top_tar,
                 subdir="missing",
                 skill_name="solo",
@@ -1083,7 +1113,7 @@ class TestPhase18NyquistMarketplaceBranches:
         weird = tarfile.TarInfo("weird")
         weird.type = tarfile.XHDTYPE
         with pytest.raises(ValueError, match="Unsupported archive entry"):
-            mp._validate_tar_member(weird)
+            mp_arch._validate_tar_member(weird)
 
         sym_skill = tmp_path / "sym_skill"
         (sym_skill / "scripts").mkdir(parents=True)
@@ -1091,10 +1121,10 @@ class TestPhase18NyquistMarketplaceBranches:
         sym_target.write_text("print('hi')\n", encoding="utf-8")
         (sym_skill / "scripts" / "evil.py").symlink_to(sym_target)
         with pytest.raises(ValueError, match="Symlink inside scripts"):
-            mp._collect_script_files(sym_skill)
+            mp_arch._collect_script_files(sym_skill)
 
         with pytest.raises(ValueError, match="file count limit"):
-            mp._write_staged_files(
+            mp_arch._write_staged_files(
                 [(PurePosixPath("a.txt"), b"1"), (PurePosixPath("b.txt"), b"2")],
                 skill_name="demo",
                 staging_dir=tmp_path / "st4",
@@ -1102,7 +1132,7 @@ class TestPhase18NyquistMarketplaceBranches:
                 max_bytes=100,
             )
         with pytest.raises(ValueError, match="unpacked size limit"):
-            mp._write_staged_files(
+            mp_arch._write_staged_files(
                 [(PurePosixPath("a.txt"), b"12345")],
                 skill_name="demo",
                 staging_dir=tmp_path / "st5",
@@ -1110,7 +1140,7 @@ class TestPhase18NyquistMarketplaceBranches:
                 max_bytes=3,
             )
         with pytest.raises(ValueError, match="Illegal skill relative file path"):
-            mp._write_staged_files(
+            mp_arch._write_staged_files(
                 [(PurePosixPath("."), b"x")],
                 skill_name="demo",
                 staging_dir=tmp_path / "st6",
@@ -1120,14 +1150,14 @@ class TestPhase18NyquistMarketplaceBranches:
 
     def test_local_dir_safe_copy_and_hash_edge_branches(self, tmp_path):
         with pytest.raises(ValueError, match="invalid or a symlink"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 tmp_path / "missing", skill_name="demo", staging_dir=tmp_path / "st"
             )
 
         empty_dir = tmp_path / "empty_local"
         empty_dir.mkdir()
         with pytest.raises(ValueError, match="empty"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 empty_dir, skill_name="demo", staging_dir=tmp_path / "st"
             )
 
@@ -1135,7 +1165,7 @@ class TestPhase18NyquistMarketplaceBranches:
         sym_sub_dir.mkdir()
         (sym_sub_dir / "inner").symlink_to(tmp_path)
         with pytest.raises(ValueError, match="symlink in local"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 sym_sub_dir, skill_name="demo", staging_dir=tmp_path / "st"
             )
 
@@ -1143,7 +1173,7 @@ class TestPhase18NyquistMarketplaceBranches:
         fifo_dir.mkdir()
         os.mkfifo(fifo_dir / "pipe")
         with pytest.raises(ValueError, match="non-regular"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 fifo_dir, skill_name="demo", staging_dir=tmp_path / "st"
             )
         with pytest.raises(ValueError, match="non-regular"):
@@ -1153,7 +1183,7 @@ class TestPhase18NyquistMarketplaceBranches:
         gm_dir.mkdir()
         (gm_dir / ".gitmodules").write_text("", encoding="utf-8")
         with pytest.raises(ValueError, match="submodules"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 gm_dir, skill_name="demo", staging_dir=tmp_path / "st"
             )
 
@@ -1162,11 +1192,11 @@ class TestPhase18NyquistMarketplaceBranches:
         (capped / "SKILL.md").write_text(_skill_md("demo", "Demo."), encoding="utf-8")
         (capped / "extra.txt").write_text("hello", encoding="utf-8")
         with pytest.raises(ValueError, match="file count limit"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 capped, skill_name="demo", staging_dir=tmp_path / "st", max_files=1
             )
         with pytest.raises(ValueError, match="unpacked size limit"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 capped, skill_name="demo", staging_dir=tmp_path / "st", max_bytes=4
             )
 
@@ -1193,8 +1223,8 @@ class TestPhase18NyquistMarketplaceBranches:
         with pytest.raises(ValueError, match="Malformed lockfile entry"):
             load_lockfile(bad_entry_lock)
 
-        assert mp._join_rel_posix("skills", ".") == "skills"
-        assert mp._skill_meta_from_dir(
+        assert mp_cat._join_rel_posix("skills", ".") == "skills"
+        assert mp_cat._skill_meta_from_dir(
             tmp_path / "no_md", fallback_name="fb", fallback_desc="fd"
         ) == (
             "fb",
@@ -1205,12 +1235,12 @@ class TestPhase18NyquistMarketplaceBranches:
         (root_md_dir / "SKILL.md").write_text(
             _skill_md("demo", "Root"), encoding="utf-8"
         )
-        assert mp._skill_meta_from_dir(
+        assert mp_cat._skill_meta_from_dir(
             root_md_dir, fallback_name="fb", fallback_desc="fd", allow_root_name=True
         ) == ("demo", "Root")
 
         assert (
-            mp._resolve_external_source_dict(
+            mp_cat._resolve_external_source_dict(
                 {"source": "gitlab", "repo": "a/b"},
                 fallback_name="x",
                 fallback_desc="",
@@ -1220,7 +1250,7 @@ class TestPhase18NyquistMarketplaceBranches:
             is None
         )
         assert (
-            mp._resolve_external_source_dict(
+            mp_cat._resolve_external_source_dict(
                 {"source": "github"},
                 fallback_name="x",
                 fallback_desc="",
@@ -1231,7 +1261,7 @@ class TestPhase18NyquistMarketplaceBranches:
         )
 
         with pytest.raises(ValueError, match="Catalog root"):
-            mp.discover_catalog_from_tree(
+            mp_cat.discover_catalog_from_tree(
                 tmp_path / "missing_tree", marketplace="m", source="s", repo_url="r"
             )
 
@@ -1241,7 +1271,7 @@ class TestPhase18NyquistMarketplaceBranches:
             "[]", encoding="utf-8"
         )
         with pytest.raises(ValueError, match="Malformed marketplace manifest"):
-            mp.discover_catalog_from_tree(
+            mp_cat.discover_catalog_from_tree(
                 bad_manifest, marketplace="m", source="s", repo_url="r"
             )
 
@@ -1262,7 +1292,7 @@ class TestPhase18NyquistMarketplaceBranches:
             ),
             encoding="utf-8",
         )
-        root_found = mp.discover_catalog_from_tree(
+        root_found = mp_cat.discover_catalog_from_tree(
             root_plug,
             marketplace="rootcat",
             source="s",
@@ -1282,7 +1312,7 @@ class TestPhase18NyquistMarketplaceBranches:
         )
         assert [
             s.name
-            for s in mp.discover_catalog_from_tree(
+            for s in mp_cat.discover_catalog_from_tree(
                 sub_plug,
                 marketplace="subcat",
                 source="s",
@@ -1315,17 +1345,17 @@ class TestPhase18NyquistMarketplaceBranches:
             ),
             encoding="utf-8",
         )
-        flat_found = mp.discover_catalog_from_tree(
+        flat_found = mp_cat.discover_catalog_from_tree(
             flat_tree, marketplace="flat", source="s", repo_url="https://github.com/a/b"
         )
         assert [s.name for s in flat_found] == ["one", "ext"]
 
-        monkeypatch.setattr(mp, "MAX_SKILL_BYTES", 10)
+        monkeypatch.setattr(mp_arch, "MAX_SKILL_BYTES", 10)
         oversized_tar = _build_tar_gz(
             [("skills/big/SKILL.md", _skill_md("big", "Too big for tiny limit"))]
         )
         with pytest.raises(ValueError, match="Catalog metadata file exceeds limit"):
-            mp.discover_catalog_from_tarball(
+            mp_cat.discover_catalog_from_tarball(
                 oversized_tar,
                 marketplace="m",
                 source="s",
@@ -1408,7 +1438,7 @@ class TestPhase18NyquistMarketplaceBranches:
         )
         assert outcome.installed[0].namespaced == "localcat:alpha"
         installed_md = (
-            ws / mp.MARKETPLACES_SKILLS_REL / "localcat" / "alpha" / "SKILL.md"
+            ws / mp_lock.MARKETPLACES_SKILLS_REL / "localcat" / "alpha" / "SKILL.md"
         )
         installed_md.write_text(_skill_md("alpha", "Tampered."), encoding="utf-8")
         sync1 = sync_installed_skills(cwd=ws, marketplaces_path=mpath)
@@ -1473,15 +1503,19 @@ class TestPhase18NyquistMarketplaceBranches:
                 )
 
             (
-                ws / mp.MARKETPLACES_SKILLS_REL / "acme--skills" / "demo" / "extra_link"
+                ws
+                / mp_lock.MARKETPLACES_SKILLS_REL
+                / "acme--skills"
+                / "demo"
+                / "extra_link"
             ).symlink_to(ws)
             restored = sync_installed_skills(
                 cwd=ws, marketplaces_path=mpath, client=client
             )
             assert [e.namespaced for e in restored.restored] == ["acme--skills:demo"]
 
-        mp_dir = ws / mp.MARKETPLACES_SKILLS_REL
-        lk_path = ws / mp.SKILLS_LOCK_REL
+        mp_dir = ws / mp_lock.MARKETPLACES_SKILLS_REL
+        lk_path = ws / mp_lock.SKILLS_LOCK_REL
         assert (
             remove_installed_skill(
                 "demo", marketplaces_dir=mp_dir, lockfile_path=lk_path
@@ -1538,10 +1572,10 @@ class TestPhase18NyquistMarketplaceBranches:
             "---\nname: badskill\n---\nNo desc\n", encoding="utf-8"
         )
         bad_hash = compute_skill_dir_hash(bad_skill)
-        mp.save_lockfile(
+        mp_lock.save_lockfile(
             v_lk,
             {
-                "acme:badskill": mp.LockEntry(
+                "acme:badskill": mp_lock.LockEntry(
                     namespace="acme",
                     name="badskill",
                     source="acme/skills",
@@ -1562,7 +1596,7 @@ class TestPhase18NyquistMarketplaceBranches:
     def test_horizontal_persistence_hardening(self, tmp_path):
         # 1. save_lockfile uses standard readable perms (not 0o600).
         lock_path = tmp_path / "repo" / ".agent" / "skills-lock.json"
-        mp.save_lockfile(lock_path, {})
+        mp_lock.save_lockfile(lock_path, {})
         mode = stat.S_IMODE(os.stat(lock_path).st_mode)
         assert mode != 0o600
         assert mode & 0o444
@@ -1575,7 +1609,7 @@ class TestPhase18NyquistMarketplaceBranches:
         cdir = tmp_path / "cache"
         cdir.mkdir()
         (cdir / "acme.json").write_text("{corrupt", encoding="utf-8")
-        assert mp.load_cached_catalog("acme", cdir) == []
+        assert mp_cat.load_cached_catalog("acme", cdir) == []
 
         # 3. Same-FS staging + mkdtemp backup on upgrade leaves zero temp dirs.
         mpath = tmp_path / "cfg" / "marketplaces.yaml"
@@ -1624,7 +1658,7 @@ class TestPhase18NyquistMarketplaceBranches:
         linked_agent = tmp_path / "sym_ws" / ".agent"
         linked_agent.parent.mkdir()
         linked_agent.symlink_to(real_agent)
-        sym_outcome = mp.remove_installed_skill(
+        sym_outcome = mp_lock.remove_installed_skill(
             "acme:demo",
             marketplaces_dir=linked_agent / "skills-marketplaces",
             lockfile_path=linked_agent / "skills-lock.json",
@@ -1658,11 +1692,11 @@ class TestPhase18NyquistMarketplaceBranches:
         )
         bad_ws = tmp_path / "bad_upd_ws"
         bad_ws.mkdir()
-        fake_hash = mp.compute_skill_dir_hash(secret_src)
-        mp.save_lockfile(
-            bad_ws / mp.SKILLS_LOCK_REL,
+        fake_hash = mp_arch.compute_skill_dir_hash(secret_src)
+        mp_lock.save_lockfile(
+            bad_ws / mp_lock.SKILLS_LOCK_REL,
             {
-                "evil:stolen": mp.LockEntry(
+                "evil:stolen": mp_lock.LockEntry(
                     namespace="evil",
                     name="stolen",
                     source="evil",
@@ -1682,14 +1716,14 @@ class TestPhase18NyquistMarketplaceBranches:
             )
 
         # 3. Tarball decompression bomb & member-count cap & .GITMODULES & ANSI names.
-        monkeypatch.setattr(mp, "MAX_TARBALL_UNCOMPRESSED_BYTES", 2048)
+        monkeypatch.setattr(mp_arch, "MAX_TARBALL_UNCOMPRESSED_BYTES", 2048)
         bomb_tar = _build_tar_gz(
             [("skills/demo/SKILL.md", "A" * 4096)], prefix="acme-skills-123"
         )
         with pytest.raises(ValueError, match="decompressed size exceeds limit"):
-            mp._validate_tarball_stream(bomb_tar)
+            mp_arch._validate_tarball_stream(bomb_tar)
 
-        monkeypatch.setattr(mp, "MAX_TARBALL_UNCOMPRESSED_BYTES", 50 * 1024 * 1024)
+        monkeypatch.setattr(mp_arch, "MAX_TARBALL_UNCOMPRESSED_BYTES", 50 * 1024 * 1024)
         case_gitmod = _build_tar_gz(
             [
                 ("skills/demo/.GITMODULES", "[submodule]"),
@@ -1698,7 +1732,7 @@ class TestPhase18NyquistMarketplaceBranches:
             prefix="acme-skills-123",
         )
         with pytest.raises(ValueError, match="submodules"):
-            mp._validate_tarball_stream(case_gitmod)
+            mp_arch._validate_tarball_stream(case_gitmod)
 
         ansi_tar = _build_tar_gz(
             [
@@ -1708,7 +1742,7 @@ class TestPhase18NyquistMarketplaceBranches:
             prefix="acme-skills-123",
         )
         with pytest.raises(ValueError, match="Illegal archive member path"):
-            mp._validate_tarball_stream(ansi_tar)
+            mp_arch._validate_tarball_stream(ansi_tar)
 
         # 3b. Valid multi-chunk (>64 KiB compressed) gzip tarball decompresses cleanly.
         large_payload = os.urandom(90 * 1024).hex()
@@ -1720,7 +1754,7 @@ class TestPhase18NyquistMarketplaceBranches:
             prefix="acme-skills-123",
         )
         assert len(big_tar) > 65536
-        tf_big, members_big = mp._validate_tarball_stream(big_tar)
+        tf_big, members_big = mp_arch._validate_tarball_stream(big_tar)
         try:
             member_map = {str(rel): m for m, rel in members_big}
             assert (
@@ -1745,13 +1779,13 @@ class TestPhase18NyquistMarketplaceBranches:
         )
         (cat_root / "escape").symlink_to(outside)
         assert (
-            mp.discover_catalog_from_tree(
+            mp_cat.discover_catalog_from_tree(
                 cat_root, marketplace="localc", source="local", repo_url=str(cat_root)
             )
             == []
         )
         with pytest.raises(ValueError, match="symlink path"):
-            mp.copy_local_dir_safe(
+            mp_arch.copy_local_dir_safe(
                 outside / "pwn",
                 skill_name="pwn",
                 staging_dir=tmp_path / "st",
@@ -1784,7 +1818,7 @@ class TestPhase18NyquistMarketplaceBranches:
                 client=client,
             )
         monkeypatch.setattr(
-            mp,
+            mp_lock,
             "save_lockfile",
             lambda *_a, **_kw: (_ for _ in ()).throw(OSError("disk full")),
         )
@@ -1802,7 +1836,11 @@ class TestPhase18NyquistMarketplaceBranches:
                     client=client,
                 )
         restored_md = (
-            rb_ws / mp.MARKETPLACES_SKILLS_REL / "acme--skills" / "demo" / "SKILL.md"
+            rb_ws
+            / mp_lock.MARKETPLACES_SKILLS_REL
+            / "acme--skills"
+            / "demo"
+            / "SKILL.md"
         ).read_text(encoding="utf-8")
         assert "V1_KEEP" in restored_md
         assert "V2_FAIL" not in restored_md
@@ -1811,12 +1849,12 @@ class TestPhase18NyquistMarketplaceBranches:
         cdir2 = tmp_path / "cdir2"
         cdir2.mkdir()
         (cdir2 / "acme.json").write_text('{"skills": null}', encoding="utf-8")
-        assert mp.load_cached_catalog("acme", cdir2) == []
+        assert mp_cat.load_cached_catalog("acme", cdir2) == []
         (rb_ws / "nan.json").write_text(
             '{"version": 1, "skills": {}, "x": NaN}', encoding="utf-8"
         )
         with pytest.raises(ValueError, match="Non-standard JSON"):
-            mp.load_lockfile(rb_ws / "nan.json")
+            mp_lock.load_lockfile(rb_ws / "nan.json")
 
     def test_install_refuses_dest_symlink_before_digest_and_zero_umask_shared_mode(
         self, tmp_path, monkeypatch
@@ -1842,13 +1880,13 @@ class TestPhase18NyquistMarketplaceBranches:
             pytest.skip("symlinks unavailable")
 
         digests_called: list[str] = []
-        orig_digests = mp._script_file_digests
+        orig_digests = mp_lock._script_file_digests
         monkeypatch.setattr(
-            mp,
+            mp_lock,
             "_script_file_digests",
             lambda d: digests_called.append(str(d)) or orig_digests(d),
         )
-        cat = mp.CatalogSkill(
+        cat = mp_cat.CatalogSkill(
             name="demo",
             description="Local demo.",
             marketplace="acme",
@@ -1870,7 +1908,7 @@ class TestPhase18NyquistMarketplaceBranches:
         assert (shared_mode & 0o002) == 0
 
         lock_path = repo / ".agent" / "skills-lock.json"
-        mp.save_lockfile(lock_path, {})
+        mp_lock.save_lockfile(lock_path, {})
         lock_mode = stat.S_IMODE(os.stat(lock_path).st_mode)
         assert lock_mode == 0o664
         assert (lock_mode & 0o002) == 0
@@ -1933,7 +1971,7 @@ def test_live_github_marketplace_browse_install_and_verify(tmp_path):
 
     installed_md = (
         workdir
-        / mp.MARKETPLACES_SKILLS_REL
+        / mp_lock.MARKETPLACES_SKILLS_REL
         / "anthropic-skills"
         / chosen.name
         / "SKILL.md"
@@ -1943,7 +1981,7 @@ def test_live_github_marketplace_browse_install_and_verify(tmp_path):
         encoding="utf-8",
     )
     verified, warnings = verify_installed_marketplace_skills(
-        workdir / mp.MARKETPLACES_SKILLS_REL, workdir / mp.SKILLS_LOCK_REL
+        workdir / mp_lock.MARKETPLACES_SKILLS_REL, workdir / mp_lock.SKILLS_LOCK_REL
     )
     assert all(v.name != chosen.name for v in verified)
     assert any("hash-drifted" in w for w in warnings)

@@ -561,7 +561,7 @@ class TestSdkHints:
         assert (action, value) == ("model", "meta/muse-spark-1.3-contributor")
 
         with patch(
-            "strands_code_cli.model.model_switch.build_meta_model",
+            "strands_code_cli.model.resolve.build_meta_model",
             side_effect=ImportError("openai>=2.0.0 missing"),
         ):
             action, message = dispatch(
@@ -589,7 +589,7 @@ class TestSdkHints:
                 return_value=True,
             ),
             patch(
-                "strands_code_cli.model.model_switch.build_meta_model",
+                "strands_code_cli.model.resolve.build_meta_model",
                 side_effect=AssertionError("must delegate to resolve_model"),
             ),
             patch(

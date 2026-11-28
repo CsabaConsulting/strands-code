@@ -32,14 +32,6 @@ from strands_code_cli.model.credentials import (
     openai_base_url,
 )
 from strands_code_cli.model.model_switch import (
-    _custom_web_fetch_model,
-    _has_unsafe_model_chars,
-    _stamp_model_ref,
-    build_meta_model,
-    configure_base_url_for_model,
-    configure_gemini_for_model,
-    configure_openai_for_model,
-    configure_streaming_for_model,
     model_id_of,
     normalize_model_ref,
     scoped_base_url,
@@ -47,7 +39,16 @@ from strands_code_cli.model.model_switch import (
 )
 from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.model.provider_id import provider_of
-from strands_code_cli.platform_io import ensure_private_dir
+from strands_code_cli.model.resolve import (
+    _custom_web_fetch_model,
+    _stamp_model_ref,
+    build_meta_model,
+    configure_base_url_for_model,
+    configure_gemini_for_model,
+    configure_openai_for_model,
+    configure_streaming_for_model,
+)
+from strands_code_cli.platform_io import ensure_private_dir, has_unsafe_chars
 from strands_code_cli.policy.diff_gate import (
     DEFAULT_MODE,
     DiffModeState,
@@ -359,7 +360,7 @@ def _validate_cli_model(model: str | None) -> None:
     if model is None:
         return
     cleaned = model.strip()
-    if not cleaned or _has_unsafe_model_chars(cleaned):
+    if not cleaned or has_unsafe_chars(cleaned):
         raise typer.BadParameter(
             "invalid --model: must be a non-empty model id without whitespace or control characters"
         )

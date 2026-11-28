@@ -800,11 +800,11 @@ def _write_locked_marketplace_skill(
     source_url: str = "https://github.com/acme/skills",
     script_files: dict[str, str] | None = None,
 ) -> Path:
-    from strands_code_cli.memory.marketplace import (
+    from strands_code_cli.memory._archive import compute_skill_dir_hash
+    from strands_code_cli.memory._lock import (
         MARKETPLACES_SKILLS_REL,
         SKILLS_LOCK_REL,
         LockEntry,
-        compute_skill_dir_hash,
         load_lockfile,
         save_lockfile,
     )
@@ -949,10 +949,10 @@ def _mock_github_bundle(monkeypatch, tmp_path):
         "platformdirs.user_cache_dir", lambda _app: str(tmp_path / "cache_root")
     )
     monkeypatch.setattr(
-        "strands_code_cli.memory.marketplace.default_marketplaces_path", lambda: mpath
+        "strands_code_cli.memory._catalog.default_marketplaces_path", lambda: mpath
     )
     monkeypatch.setattr(
-        "strands_code_cli.memory.marketplace.default_cache_dir", lambda: cdir
+        "strands_code_cli.memory._catalog.default_cache_dir", lambda: cdir
     )
 
     manifest = {
@@ -994,7 +994,7 @@ def _mock_github_bundle(monkeypatch, tmp_path):
         return httpx.Client(transport=transport, follow_redirects=False)
 
     monkeypatch.setattr(
-        "strands_code_cli.memory.marketplace.make_marketplace_client", _client
+        "strands_code_cli.memory._github.make_marketplace_client", _client
     )
     return commits, tarballs, tar_v2, calls, _SHA_V1, _SHA_V2
 

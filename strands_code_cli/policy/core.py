@@ -64,12 +64,17 @@ from typing import Any
 
 import platformdirs
 
-from strands_code_cli.platform_io import atomic_write_text, refuse_symlink
+from strands_code_cli.platform_io import (
+    APP_CONFIG_DIR_NAME,
+    atomic_write_text,
+    has_unsafe_chars,
+    refuse_symlink,
+)
 
 logger = logging.getLogger(__name__)
 _APPEND_LOCK = threading.Lock()
 
-_CONFIG_DIR_NAME = "strands-code"
+_CONFIG_DIR_NAME = APP_CONFIG_DIR_NAME
 _CONFIG_FILE_NAME = "policy.toml"
 _REPO_POLICY_REL = Path(".agent") / "policy.toml"
 
@@ -376,21 +381,8 @@ class PolicySchemaError(ValueError):
     """Raised for any policy TOML shape violation (fail-closed upstream)."""
 
 
-def _load_one(path: Path) -> PolicyConfig | None:
-    """Load a single policy file; None when missing. Raises on violation."""
-    if not path.exists():
-        return None
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        raise
-    if data is None:
-        return None
-    if not isinstance(data, dict):
-        raise PolicySchemaError(f"Policy file {path} must be a TOML mapping")
-    unknown = set(data) - _KNOWN_KEYS
-    if unknown:
-        raise PolicySchemaError(f"Unknown policy keys: {sorted(unknown)}")
+def _parse_policy_options(data: dict[str, Any]) -> PolicyOptions:
+    """Validate and extract the ``[options]`` mapping from parsed policy TOML."""
     options = PolicyOptions()
     raw_options = data.get("options", {})
     if not isinstance(raw_options, dict):
@@ -405,14 +397,28 @@ def _load_one(path: Path) -> PolicyConfig | None:
         if not isinstance(value, bool):
             raise PolicySchemaError("Policy trust_delegated must be a boolean")
         options.trust_delegated = value
-    cfg = PolicyConfig(options=options)
+    return options
+
+
+def _load_one(path: Path) -> PolicyConfig | None:
+    """Load a single policy file; None when missing. Raises on violation."""
+    if not path.exists():
+        return None
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise PolicySchemaError(f"Policy file {path} must be a TOML mapping")
+    unknown = set(data) - _KNOWN_KEYS
+    if unknown:
+        raise PolicySchemaError(f"Unknown policy keys: {sorted(unknown)}")
+    cfg = PolicyConfig(options=_parse_policy_options(data))
     for kind in ("allow", "deny"):
         raw_rules = data.get(kind, [])
         if not isinstance(raw_rules, list):
             raise PolicySchemaError(f"Policy [[{kind}]] must be a list")
-        for raw in raw_rules:
-            rule = _parse_rule(raw)
-            (cfg.allow if kind == "allow" else cfg.deny).append(rule)
+        dest = cfg.allow if kind == "allow" else cfg.deny
+        dest.extend(_parse_rule(raw) for raw in raw_rules)
     return cfg
 
 
@@ -437,6 +443,34 @@ def _parse_rule(raw: Any) -> Rule:
     return rule
 
 
+def _validate_path_selector(rule: Rule) -> None:
+    """Validate path selector value against path-capable tools."""
+    if (
+        not isinstance(rule.path, str)
+        or not rule.path
+        or (rule.tool not in PATH_TOOLS and rule.tool != "*")
+    ):
+        raise PolicySchemaError(f"'path' rules need a path tool, got {rule.tool!r}")
+
+
+def _validate_command_selector(rule: Rule) -> None:
+    """Validate command selector value against shell/REPL tools."""
+    if not isinstance(rule.command, str) or not rule.command:
+        raise PolicySchemaError("Policy command selector must be a non-empty string")
+    if rule.tool not in COMMAND_TOOLS and rule.tool != "*":
+        raise PolicySchemaError(
+            f"'command' rules need shell/python_repl, got {rule.tool!r}"
+        )
+
+
+def _validate_selector_rule(rule: Rule, has_path: bool, has_command: bool) -> None:
+    """Validate path/command selector values against tool capability classes."""
+    if has_path:
+        _validate_path_selector(rule)
+    if has_command:
+        _validate_command_selector(rule)
+
+
 def _validate_rule(rule: Rule) -> None:
     """Enforce selector exclusivity and tool scoping."""
     has_path = rule.path is not None
@@ -449,26 +483,13 @@ def _validate_rule(rule: Rule) -> None:
         if rule.tool not in TOOL_ONLY_TOOLS:
             raise PolicySchemaError("Policy rule needs 'path' or 'command'")
         return
-    if has_path and (
-        not isinstance(rule.path, str)
-        or not rule.path
-        or (rule.tool not in PATH_TOOLS and rule.tool != "*")
-    ):
-        raise PolicySchemaError(f"'path' rules need a path tool, got {rule.tool!r}")
-    if has_command and (not isinstance(rule.command, str) or not rule.command):
-        raise PolicySchemaError("Policy command selector must be a non-empty string")
-    if has_command and rule.tool not in COMMAND_TOOLS and rule.tool != "*":
-        raise PolicySchemaError(
-            f"'command' rules need shell/python_repl, got {rule.tool!r}"
-        )
+    _validate_selector_rule(rule, has_path, has_command)
 
 
 def _toml_rule_str(value: str, field_name: str) -> str:
-    if any(
-        (ord(ch) < 32 and ch not in ("\t", "\n"))
-        or ord(ch) == 127
-        or 0xD800 <= ord(ch) <= 0xDFFF
-        for ch in value
+    # TOML rule values permit tabs and newlines (multi-line commands) while rejecting \r and C0/C1/Bidi controls.
+    if "\r" in value or has_unsafe_chars(
+        value.replace("\n", " "), allow_whitespace=True
     ):
         raise ValueError(f"Disallowed control character in policy rule {field_name}")
     return json.dumps(value, ensure_ascii=False)
@@ -551,6 +572,14 @@ def _tool_input_text(tool_name: str, tool_input: dict[str, Any]) -> str:
     return value
 
 
+def _is_unsafe_unquoted_token(text: str, idx: int, quote: str | None) -> bool:
+    """Check one unquoted/double-quoted character for backtick/subshell or raw metachars."""
+    ch = text[idx]
+    if quote != "'" and (ch == "`" or text[idx : idx + 2] == "$("):
+        return True
+    return quote is None and ch in _SHELL_RAW_META_CHARS
+
+
 def _has_unquoted_shell_metachars(text: str) -> bool:
     """True on backticks/subshell expansions anywhere or unquoted shell metacharacters."""
     quote: str | None = None
@@ -565,9 +594,7 @@ def _has_unquoted_shell_metachars(text: str) -> bool:
         if ch in ("'", '"') and quote in (None, ch):
             quote = None if quote == ch else ch
             continue
-        if quote != "'" and (ch == "`" or text[idx : idx + 2] == "$("):
-            return True
-        if quote is None and ch in _SHELL_RAW_META_CHARS:
+        if _is_unsafe_unquoted_token(text, idx, quote):
             return True
     return quote is not None
 
@@ -610,6 +637,33 @@ def _rel_candidate(real_abs: str, base: Path) -> str | None:
     return None
 
 
+def _path_match_candidates(
+    raw: str, expanded_pattern: str, base: Path, *, is_allow: bool
+) -> list[str]:
+    """Build normalized candidate strings for matching a policy path selector."""
+    expanded_raw = os.path.expanduser(raw)
+    absolute = (
+        expanded_raw if Path(expanded_raw).is_absolute() else str(base / expanded_raw)
+    )
+    candidates: list[str] = (
+        [raw, expanded_raw, os.path.normpath(absolute)] if not is_allow else []
+    )
+    try:
+        real_abs = os.path.realpath(absolute)
+    except OSError:
+        real_abs = os.path.normpath(absolute)
+    rel_cand = _rel_candidate(real_abs, base)
+    if (
+        not is_allow
+        or Path(expanded_pattern).is_absolute()
+        or expanded_pattern in ("*", "**")
+    ):
+        candidates.append(real_abs)
+    if rel_cand is not None:
+        candidates.append(rel_cand)
+    return candidates
+
+
 def _match_path_rule(
     pattern: str,
     tool_name: str,
@@ -623,27 +677,8 @@ def _match_path_rule(
         raw = "."
     if not isinstance(raw, str) or not raw:
         return False
-    expanded_raw = os.path.expanduser(raw)
     expanded_pattern = os.path.expanduser(pattern)
-    absolute = (
-        expanded_raw if Path(expanded_raw).is_absolute() else str(base / expanded_raw)
-    )
-    candidates: list[str] = []
-    if not is_allow:
-        candidates.extend((raw, expanded_raw, os.path.normpath(absolute)))
-    try:
-        real_abs = os.path.realpath(absolute)
-    except OSError:
-        real_abs = os.path.normpath(absolute)
-    rel_cand = _rel_candidate(real_abs, base)
-    is_abs_or_broad = Path(expanded_pattern).is_absolute() or expanded_pattern in (
-        "*",
-        "**",
-    )
-    if not is_allow or is_abs_or_broad:
-        candidates.append(real_abs)
-    if rel_cand is not None:
-        candidates.append(rel_cand)
+    candidates = _path_match_candidates(raw, expanded_pattern, base, is_allow=is_allow)
     target_pattern = (
         _canonical_allow_pattern(expanded_pattern) if is_allow else expanded_pattern
     )
@@ -729,6 +764,28 @@ def _curl_token_has_unsafe_scheme_or_file_ref(tok: str) -> bool:
     return False
 
 
+def _inline_curl_request_method(tok: str) -> str | None:
+    """Extract inline HTTP method from ``--request=M`` or ``-XM`` curl flags."""
+    if tok.startswith("--request="):
+        return tok.split("=", 1)[1]
+    if tok.startswith("-X") and len(tok) > 2:
+        return tok[2:].lstrip("=")
+    return None
+
+
+def _advance_curl_request_flag(args: Sequence[str], idx: int) -> int | None:
+    """Validate ``-X``/``--request`` flag and return next arg index, else None if non-request or -1 if unsafe."""
+    tok = args[idx]
+    if tok in ("-X", "--request"):
+        if idx + 1 >= len(args) or args[idx + 1].upper() not in ("GET", "HEAD"):
+            return -1
+        return idx + 2
+    inline_method = _inline_curl_request_method(tok)
+    if inline_method is not None:
+        return idx + 1 if inline_method.upper() in ("GET", "HEAD") else -1
+    return None
+
+
 def _is_safe_curl_args(args: Sequence[str]) -> bool:
     idx = 0
     while idx < len(args):
@@ -740,18 +797,11 @@ def _is_safe_curl_args(args: Sequence[str]) -> bool:
                 _curl_token_has_unsafe_scheme_or_file_ref(rem)
                 for rem in args[idx + 1 :]
             )
-        if tok in ("-X", "--request"):
-            if idx + 1 >= len(args) or args[idx + 1].upper() not in ("GET", "HEAD"):
+        nxt = _advance_curl_request_flag(args, idx)
+        if nxt is not None:
+            if nxt < 0:
                 return False
-            idx += 2
-            continue
-        if tok.startswith("--request=") or (tok.startswith("-X") and len(tok) > 2):
-            method = (
-                tok.split("=", 1)[1] if tok.startswith("--") else tok[2:].lstrip("=")
-            )
-            if method.upper() not in ("GET", "HEAD"):
-                return False
-            idx += 1
+            idx = nxt
             continue
         if _curl_long_flag_unsafe(tok.lower()) or _curl_short_flags_unsafe(tok):
             return False
@@ -868,6 +918,19 @@ def _decide_file_tool(
     return Prompt(reason=f"File {tool_name}: {raw}")
 
 
+def _sensitive_read_or_search_prompt(
+    tool_name: str, tool_input: dict[str, Any], base: Path
+) -> Prompt | None:
+    """Return a Prompt verdict if unboxed read/search targets a secret path or glob."""
+    raw = tool_input.get("path", "")
+    if tool_name == "read" and _is_sensitive_read_path(raw, base):
+        return Prompt(reason=f"Sensitive path ({raw}): approve explicit read")
+    if tool_name == "search" and _is_sensitive_search_input(tool_input, base):
+        detail = raw or str(tool_input.get("file_glob", ""))
+        return Prompt(reason=f"Sensitive path ({detail}): approve explicit search")
+    return None
+
+
 def _decide_read_or_search_tool(
     tool_name: str,
     tool_input: dict[str, Any],
@@ -875,12 +938,10 @@ def _decide_read_or_search_tool(
     policy: PolicyConfig,
 ) -> Allow | Prompt:
     """Unboxed read/search check: sensitive secret paths & outside-scope targets prompt (D-03)."""
+    sensitive = _sensitive_read_or_search_prompt(tool_name, tool_input, base)
+    if sensitive is not None:
+        return sensitive
     raw = tool_input.get("path", "")
-    if tool_name == "read" and _is_sensitive_read_path(raw, base):
-        return Prompt(reason=f"Sensitive path ({raw}): approve explicit read")
-    if tool_name == "search" and _is_sensitive_search_input(tool_input, base):
-        detail = raw or str(tool_input.get("file_glob", ""))
-        return Prompt(reason=f"Sensitive path ({detail}): approve explicit search")
     if isinstance(raw, str) and raw:
         from strands_code_cli.policy.scope import effective_roots, resolve
 
@@ -1010,23 +1071,26 @@ def _expand_brace_glob(
     return tuple(variants), False
 
 
+def _matches_dot_secret_segment(seg: str) -> bool:
+    """True when one path segment matches a known sensitive dot-file pattern."""
+    return (
+        seg.startswith(".")
+        and seg not in (".", "..")
+        and any(fnmatch.fnmatch(target, seg) for target in _DOT_SECRET_SEGMENTS)
+    )
+
+
 def _variant_matches_secret(variant: str) -> bool:
     if any(token in variant for token in (".env", ".ssh", ".aws")):
         return True
     stripped = variant.lstrip("./")
-    for canary in _SEARCH_SECRET_CANARIES:
-        if fnmatch.fnmatch(canary, variant) or (
-            stripped and fnmatch.fnmatch(canary, stripped)
-        ):
-            return True
-    for seg in variant.split("/"):
-        if (
-            seg.startswith(".")
-            and seg not in (".", "..")
-            and any(fnmatch.fnmatch(target, seg) for target in _DOT_SECRET_SEGMENTS)
-        ):
-            return True
-    return False
+    if any(
+        fnmatch.fnmatch(canary, variant)
+        or (stripped and fnmatch.fnmatch(canary, stripped))
+        for canary in _SEARCH_SECRET_CANARIES
+    ):
+        return True
+    return any(_matches_dot_secret_segment(seg) for seg in variant.split("/"))
 
 
 def _glob_matches_secret(raw_glob: str) -> bool:
@@ -1057,8 +1121,8 @@ def _is_protected_skills_or_config_path(raw: object, base: Path) -> bool:
     for raw_dir in (
         home / ".ssh",
         home / ".aws",
-        platformdirs.user_config_dir("strands-code"),
-        platformdirs.user_cache_dir("strands-code"),
+        platformdirs.user_config_dir(APP_CONFIG_DIR_NAME),
+        platformdirs.user_cache_dir(APP_CONFIG_DIR_NAME),
         os.environ.get("STRANDS_CODE_CACHE_DIR", "").strip(),
         platformdirs.user_config_dir("strands-box"),
         platformdirs.user_data_dir("strands-box"),
@@ -1104,6 +1168,26 @@ def _check_allow_rules(
     return None
 
 
+def _decide_fallback(
+    tool_name: str, tool_input: dict[str, Any], base: Path, policy: PolicyConfig
+) -> Allow | Prompt | Deny:
+    """Built-in fallback decision when no explicit deny/allow policy rule matches."""
+    if tool_name in ("read", "search"):
+        return _decide_read_or_search_tool(tool_name, tool_input, base, policy)
+    if tool_name in BUILTIN_ALLOWED_TOOLS or tool_name in ("web_fetch", "web_search"):
+        return Allow()  # D-16: pre-allowed fetches may hit any host
+    if tool_name == "shell":
+        return _decide_shell(tool_input)
+    if tool_name == "python_repl":
+        code = _tool_input_text("python_repl", tool_input)
+        return Prompt(reason=f"Python execution: {code[:200]}")
+    if tool_name in FILE_TOOLS:
+        return _decide_file_tool(tool_name, tool_input, base, policy)
+    if tool_name == "subagent":
+        return Prompt(reason="Delegated subtask inherits the gate (D-12)")
+    return Prompt(reason=f"Tool {tool_name} is not pre-allowed")
+
+
 def decide(
     tool_name: str,
     tool_input: dict[str, Any],
@@ -1117,29 +1201,13 @@ def decide(
     built-in read-only/internal allows -> Prompt / outside-scope write Deny.
     """
     base = Path(cwd) if cwd is not None else Path(os.getcwd())
-    if not isinstance(tool_input, dict):
-        tool_input = {}
+    safe_input = tool_input if isinstance(tool_input, dict) else {}
     for rule in policy.deny:
-        if match_rule(rule, tool_name, tool_input, base, is_allow=False):
+        if match_rule(rule, tool_name, safe_input, base, is_allow=False):
             return Deny(
                 rule=rule, reason=f"Denied by policy rule [deny {rule.describe()}]"
             )
-    allow_verdict = _check_allow_rules(tool_name, tool_input, base, policy)
+    allow_verdict = _check_allow_rules(tool_name, safe_input, base, policy)
     if allow_verdict is not None:
         return allow_verdict
-    if tool_name in ("read", "search"):
-        return _decide_read_or_search_tool(tool_name, tool_input, base, policy)
-    if tool_name in BUILTIN_ALLOWED_TOOLS:
-        return Allow()
-    if tool_name in ("web_fetch", "web_search"):
-        return Allow()  # D-16: pre-allowed fetches may hit any host
-    if tool_name == "shell":
-        return _decide_shell(tool_input)
-    if tool_name == "python_repl":
-        code = _tool_input_text("python_repl", tool_input)
-        return Prompt(reason=f"Python execution: {code[:200]}")
-    if tool_name in FILE_TOOLS:
-        return _decide_file_tool(tool_name, tool_input, base, policy)
-    if tool_name == "subagent":
-        return Prompt(reason="Delegated subtask inherits the gate (D-12)")
-    return Prompt(reason=f"Tool {tool_name} is not pre-allowed")
+    return _decide_fallback(tool_name, safe_input, base, policy)

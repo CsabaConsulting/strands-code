@@ -201,6 +201,26 @@ def _unit_to_per_1m(unit: str) -> float | None:
     return None
 
 
+def _first_valid_dimension_price(terms: dict[str, Any]) -> float | None:
+    """Return per-1M USD from the first valid OnDemand price dimension, else None."""
+    for term in terms.values():
+        dimensions = term.get("priceDimensions", {})
+        if not isinstance(dimensions, dict):
+            continue
+        for dimension in dimensions.values():
+            if not isinstance(dimension, dict):
+                continue
+            scale = _unit_to_per_1m(str(dimension.get("unit", "")))
+            amount = dimension.get("pricePerUnit", {}).get("USD")
+            if scale is None:
+                continue
+            try:
+                return float(amount) * scale
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
 def parse_price_record(item: dict[str, Any]) -> tuple[str, str, float] | None:
     """Reduce one Price List item to (core, direction, per-1M USD).
 
@@ -217,26 +237,11 @@ def parse_price_record(item: dict[str, Any]) -> tuple[str, str, float] | None:
     parsed = parse_usagetype(usagetype)
     if parsed is None:
         return None
-    core, direction = parsed
     terms = item.get("terms", {}).get("OnDemand", {})
     if not isinstance(terms, dict):
         return None
-    for term in terms.values():
-        dimensions = term.get("priceDimensions", {})
-        if not isinstance(dimensions, dict):
-            continue
-        for dimension in dimensions.values():
-            if not isinstance(dimension, dict):
-                continue
-            scale = _unit_to_per_1m(str(dimension.get("unit", "")))
-            amount = dimension.get("pricePerUnit", {}).get("USD")
-            if scale is None:
-                continue
-            try:
-                return (core, direction, float(amount) * scale)
-            except (TypeError, ValueError):
-                continue
-    return None
+    usd = _first_valid_dimension_price(terms)
+    return (parsed[0], parsed[1], usd) if usd is not None else None
 
 
 def fetch_bedrock_records(region: str) -> list[dict[str, Any]] | None:

@@ -33,9 +33,9 @@ from strands_code_cli.cost.cost_context import (
 )
 from strands_code_cli.model.model_switch import (
     normalize_model_ref,
-    openai_supported_efforts,
     supports_reasoning,
 )
+from strands_code_cli.model.resolve import openai_supported_efforts
 from strands_code_cli.platform_io import atomic_write_text, refuse_symlink
 from strands_code_cli.routing import transports as _transports
 from strands_code_cli.routing.transports import (
