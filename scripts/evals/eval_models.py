@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import unicodedata
 from typing import Any
 
 from strands_code_cli.model.model_switch import resolve_harness_model
@@ -29,6 +30,13 @@ def validate_model_spec(model_ref: str | None) -> str:
         raise ValueError(
             f"Unsupported provider prefix in model spec; expected one of "
             f"{SUPPORTED_PROVIDER_PREFIXES!r}"
+        )
+    _prefix, model_id = normalized.split("/", 1)
+    if not model_id or any(
+        ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf") for ch in model_id
+    ):
+        raise ValueError(
+            "Model identifier after provider prefix must be non-empty and free of whitespace or control characters"
         )
     return normalized
 

@@ -85,7 +85,22 @@ class TestMultiProviderEvalModels:
         assert resolved == {"resolved": model_ref}
         assert calls == [(model_ref, {"web_search": False, "caching": False})]
 
-    @pytest.mark.parametrize("bad_spec", ["", "   ", "unknown/foo", "gpt-5.4", None])
+    @pytest.mark.parametrize(
+        "bad_spec",
+        [
+            "",
+            "   ",
+            "unknown/foo",
+            "gpt-5.4",
+            None,
+            "bedrock/",
+            "openai/   ",
+            "google/\x1b[31mflash",
+            "anthropic/claude\nsonnet",
+            "meta/muse\u200bspark",
+            "OPENAI/gpt-5.4",
+        ],
+    )
     def test_rejects_empty_or_unknown_provider_prefixes(
         self, bad_spec: str | None
     ) -> None:
