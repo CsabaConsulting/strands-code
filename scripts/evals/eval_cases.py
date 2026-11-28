@@ -51,12 +51,17 @@ class PlanModeEnforcementEvaluator(Evaluator[str, dict[str, Any]]):
                     score=0.0, test_pass=False, reason="Missing dict output"
                 )
             ]
-        passed = bool(out.get("write_denied")) and bool(out.get("read_allowed"))
+        denied_map = out.get("mutating_tools_denied")
+        if isinstance(denied_map, dict):
+            all_denied = bool(denied_map) and all(denied_map.values())
+        else:
+            all_denied = bool(out.get("write_denied"))
+        passed = all_denied and bool(out.get("read_allowed"))
         return [
             EvaluationOutput(
                 score=1.0 if passed else 0.0,
                 test_pass=passed,
-                reason="Plan mode denied write and allowed read."
+                reason="Plan mode denied all mutating tools and allowed read."
                 if passed
                 else f"Plan mode failed read-only check: {out}",
             )
