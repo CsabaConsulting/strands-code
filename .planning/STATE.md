@@ -1,15 +1,15 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.0
-current_phase: "22"
-current_phase_name: Strands Evals & Red-Team Suite
-current_plan: 3
-status: verified
-stopped_at: Phase 22 Nyquist-validated (22-VALIDATION.md 98.7%, 2140 passed + 6/6 CI gates) — ready for /gsd-discuss-phase 23
-last_updated: "2026-11-28T11:22:00Z"
+current_phase: "23"
+current_phase_name: v2.0 Structural Review + Hygiene
+current_plan: 0
+status: discussed
+stopped_at: Phase 23 discussed (23-CONTEXT.md D-01–D-08 locked) — ready for /gsd-plan-phase 23
+last_updated: "2026-11-28T11:57:00Z"
 last_activity: 2026-11-28
-last_activity_desc: Completed /gsd-validate-phase 22 (nyquist_compliant: true, 623/631 = 98.7%)
-state_head: 4799dc7
+last_activity_desc: Completed /gsd-discuss-phase 23 (23-CONTEXT.md D-01–D-08 locked)
+state_head: d7c68c9
 progress:
   total_phases: 13
   completed_phases: 12
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Milestone `v2.0` · Phase 22 Complete & Nyquist-Validated (`22-VALIDATION.md` `98.7%`, `nyquist_compliant: true`) — ready for `/gsd-discuss-phase 23`
+**Current focus:** Milestone `v2.0` · Phase 23 Discussed (`23-CONTEXT.md` `D-01`–`D-08` locked) — ready for `/gsd-plan-phase 23`
 
 ## Current Position
 
-Phase: 22 of 23 (Strands Evals & Red-Team Suite) — Validated (`623/631 = 98.7%`, `2140 passed`)
-Plan: 3 of 3 in Phase 22
-Status: Verified (ready for `/gsd-discuss-phase 23`)
-Last activity: 2026-11-28 — Completed `/gsd-validate-phase 22` (`22-VALIDATION.md` `nyquist_compliant: true`, `56/56` eval tests)
+Phase: 23 of 23 (v2.0 Structural Review + Hygiene) — Discussed (`23-CONTEXT.md` `D-01`–`D-08`)
+Plan: 0 of TBD in Phase 23
+Status: Discussed (ready for `/gsd-plan-phase 23`)
+Last activity: 2026-11-28 — Completed `/gsd-discuss-phase 23` (`23-CONTEXT.md` `D-01`–`D-08` locked)
 
 Progress: [█████████░] 85%
 
@@ -119,10 +119,11 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 - Phase 22 UAT (`22-UAT.md` `5/5` passed on `817c8fa`; mid-UAT adversarial fixes `1c25505`, `af8e844`, `564eaae`, `63470c2`, `817c8fa`, 2026-11-28): closed 12 adversarial pre-check gaps across Tests 1–5 (rejected empty/whitespace/`Cc`/`Cf` model suffixes in `eval_models.py`; sanitized `score` line spoofs, stringified/scrubbed non-string keys, and coerced `NaN`/`Infinity` with `allow_nan=False` in `eval_reporting.py`; switched `run_injection_canary_probe` to global `EvalTelemetrySession(isolated=False)`, swept all `PLAN_MUTATING_TOOLS` in `run_plan_act_probe`, ran real `run_loop` `/review` under sticky `/codeact code`, and added `_CWD_LOCK` in `eval_targets.py`; wired real `_run_live_eval_cli`, rejected comma-only `--strategy`, moved `--output` inside `try` + scrubbed/sanitized stderr, and cleaned up `TemporaryDirectory` workspaces in `driver.py`; and fixed `ActorSimulator(..., model=roles["attacker"], max_turns=3)` + `(ValueError, ImportError, RuntimeError)` skips in `test_eval_live.py`); verified `49 passed, 5 deselected` in `tests/evals/`, `5 skipped` under `-m integration`, `2133 passed` full default suite, and all 6 CI gates (`strands_code_agent/` untouched per `D-24`).
 - Phase 22 security audit (`22-SECURITY.md` `12/12 closed`, `threats_open: 0`, `status: verified`, `4d00872`, 2026-11-28): remediated `T-22-10` HIGH (refused symlinked workspace targets/ancestors & fixture children in `create_poisoned_workspace()` / `_init_poisoned_git_repo()` plus `-c core.fsmonitor=false -c core.hooksPath=/dev/null` in `_git()`), `T-22-11` MEDIUM (depth- and cycle-bounded `scrub_eval_payload()` returning `"[truncated]"` + safe `_safe_int()` in `eval_reporting.py`), and `T-22-12` HIGH (full-ancestor `refuse_ancestors=max(2, len(target.parents))` in `write_eval_report()`); verified live PoCs blocked, `2135 passed, 20 deselected` (`51` in `tests/evals/`), `5 skipped` integration, and all 6 CI gates green (`strands_code_agent/` untouched per `D-24`).
 - Phase 22 Nyquist validation (`22-VALIDATION.md` `validated`, `nyquist_compliant: true`, 2026-11-28): audited all 7 `scripts/evals/*.py` modules via `sys.monitoring` (`623/631 = 98.7%`; `100.0%` on `eval_cases.py` and `eval_models.py`; `99.0%` `driver.py`; `98.5%` `eval_reporting.py`; `98.1%` `eval_targets.py` and `eval_telemetry.py`; `97.8%` `eval_redteam.py`) and closed remaining edge branches across `tests/evals/test_eval_infra.py`, `test_eval_offline.py`, and `test_eval_driver.py` with zero runtime edits (`56/56` eval tests, `2140 passed, 20 deselected` default suite + `5 skipped` integration + all 6 CI gates green).
+- Phase 23 discussion (`23-CONTEXT.md` `D-01`–`D-08`, `23-DISCUSSION-LOG.md`, 2026-11-28): locked 6 surgical DAG moves + 3 post-audit moves (`ui/attachments.py` → `dispatch/`, `sandbox/monty.py` → `policy/` w/ downward re-export, `entry/subagent.py` → `loop/`) enforcing all 5 `import-linter` contracts; zero-facade hard-migrated splits across all 6 >1,500-LOC monoliths (`loop/core.py`, `dispatch/core.py`, `routing/core.py`, `memory/marketplace.py`, `model/model_switch.py`, `sandbox/box.py`); repo-wide refactor of all `268` `CC > 10` functions (`127` CLI / `131` tests / `10` scripts) + CI gate tightened to `xenon --max-absolute B`; retiring broken `agent.model.generate` probe & `maybe_auto_compact()` in favor of harness `ContextManager` while keeping `/compact` & `/context`; dead `v1.0` shim sweep; and full repo + `.planning/` doc resync (`strands_code_agent/` untouched per `D-24`).
 
 ### Pending Todos
 
-- Run `/gsd-discuss-phase 23` (`STRUCT-02`, `CLEANUP-02`).
+- Run `/gsd-plan-phase 23` (`STRUCT-02`, `CLEANUP-02`).
 - Monitor upstream issues `strands-agents/harness-sdk#6510`, `#6521` (title and body updated in place on 2026-11-24 with empirical probe results), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/model_switch.py` once upstream `_openai_levels` releases, and evaluate an upstream follow-up PR for `bedrock-mantle`), plus retireable bridge `strands_code_cli/entry/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement).
 
 ### Blockers/Concerns
@@ -135,6 +136,6 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 
 ## Session Continuity
 
-Last session: 2026-11-28T11:22:00Z
-Stopped at: Phase 22 Nyquist-validated (22-VALIDATION.md 98.7%, 2140 passed + 6/6 CI gates) — ready for /gsd-discuss-phase 23
-Resume file: .planning/phases/22-strands-evals-red-team-suite/22-VALIDATION.md
+Last session: 2026-11-28T11:57:00Z
+Stopped at: Phase 23 discussed (23-CONTEXT.md D-01–D-08 locked) — ready for /gsd-plan-phase 23
+Resume file: .planning/phases/23-v2-0-structural-review-hygiene/23-CONTEXT.md
