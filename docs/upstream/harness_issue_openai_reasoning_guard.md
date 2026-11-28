@@ -55,4 +55,4 @@ openai/gpt-6.1-sol minimal -> OpenAIResponsesModel {'reasoning': {'effort': 'min
 ## Suggested Fix & Downstream Workaround
 
 - Update `supports_thinking()` / `_openai()` in `strands_harness/models.py` (alongside `shared/model-info.json` capabilities) so non-reasoning OpenAI models do not receive `reasoning` params and effort levels clamp per model family.
-- Reference workaround implemented downstream in `CsabaConsulting/strands-code`: `configure_openai_for_model()` in `strands_code_cli/model/model_switch.py`.
+- Reference workaround implemented downstream in `CsabaConsulting/strands-code`: `configure_openai_for_model()` in `strands_code_cli/model/resolve.py` (moved from `model_switch.py` in Phase 23).

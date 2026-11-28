@@ -354,7 +354,7 @@ zero pre-registered remote marketplaces):
 Every CLI `python_repl` surface — main REPL (`strands-code`), CodeAct mode
 (`--codeact` / `/codeact`), and isolated `/btw` & `subagent` delegates — runs
 inside a crash-isolated `pydantic-monty` Rust VM worker pool
-(`strands_code_cli/sandbox/monty.py`) instead of in-process `smolagents`. Missing
+(`strands_code_cli/policy/monty.py`, with a backward-compatible alias at `strands_code_cli/sandbox/monty.py`) instead of in-process `smolagents`. Missing
 `pydantic-monty` or `monty` worker binaries fail closed in `STDERR` rather than
 downgrading execution.
 

@@ -206,19 +206,18 @@ Manual file edits are allowed and expected — the schema is plain YAML:
 - `benchmarks` is a user-editable snapshot (`swe_verified`, `lmarena_coding`,
   `aa_index`) stamped with a `pulled:` date; live prices come from the
   catalog at decision time, never from the snapshot.
-- `engine.primary` is `openrouter`, `local`, `decisions_api`, `llm`, or
-  `off` (`off` disables routing). `decision_model` must be a
-  decisions-catalog id (never an alias); `local_model` names your Ollama
-  tag when `primary` is `local` (`nimble` is the default tag);
-  `local_base_url` optionally re-points a non-loopback daemon;
-  `decisions_api_model` sets an optional `decisionapi.net` model id
-  (defaults to `~typesafe/jev-latest`); and `llm_model` names the
-  `provider/model` used by `llm`. New files use the ordered shape
-  instead: `engine.order` lists engines in try order (`native`,
-  `openrouter`, `local`, `decisions_api`, `llm`), `native_model` carries
-  the pinned Jev id when native is listed, and `skip_notes`
-  (true/false, default true) governs keyless-skip notes. An explicit
-  `order` wins over `primary`.
+- `engine.order` lists engines in try order (`native`, `openrouter`,
+  `local`, `decisions_api`, `llm`; an empty list `[]` disables routing).
+  `native_model` carries the pinned Jev id when `native` is listed;
+  `decision_model` must be an OpenRouter decisions-catalog id (never an
+  alias); `local_model` names your Ollama tag when `local` is listed
+  (`nimble` is the default tag); `local_base_url` optionally re-points a
+  non-loopback daemon; `decisions_api_model` sets an optional
+  `decisionapi.net` model id (defaults to `~typesafe/jev-latest`);
+  `llm_model` names the `provider/model` used by `llm`; and `skip_notes`
+  (`true`/`false`, default `true`) governs keyless-skip notes. (Legacy
+  `engine.primary` was retired in Phase 19.2 and is rejected with a
+  migration message by `/route validate`.)
 - Repo wins whole-file over global; delete or fix the repo file to fall back.
 - Re-run `/route validate` after every manual edit — it judges the real file.
 

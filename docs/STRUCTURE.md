@@ -156,3 +156,22 @@ The numbers force the package boundaries plans 12-02 and 12-03 implement:
 - scripts/route-probe.py run_probe D (23) reshapes alongside the routing move.
 - Enforcement stays staged (CF-03): xenon is RED at baseline by measurement,
   so CI/pre-commit flip to blocking only after the breakup lands (12-05).
+
+## v2.0 Phase 23 Follow-Up (STRUCT-02)
+
+Measured 2026-11-28 after the Phase 23 structural review, monolith breakup,
+DRY consolidation, and CI tightening (`fcf62da`, `strands_code_agent/` untouched
+per `D-24`):
+
+- `radon cc strands_code_cli tests scripts -s -a`: **4,424 blocks analyzed**,
+  average complexity **A (4.07)**, histogram **A 3277, B 1147, C 0, D 0, E 0, F 0**
+  (max block: `B (10)`).
+- `uv run --group dev xenon --max-absolute B strands_code_cli tests scripts`:
+  **exit 0** (enforced in `.github/workflows/gates.yml`).
+- `uv run --group dev lint-imports`: **Analyzed 77 files, 306 dependencies. Contracts: 5 kept, 0 broken.**
+  (strict 7-layer DAG, `entry` composition-root-only, pure leaf independence,
+  no feature -> `loop`, no `loop.pump` -> `loop.core`).
+- `uv run ruff check strands_code_cli tests scripts` & `uv run ruff format --check strands_code_cli tests scripts`:
+  **All checks passed! / 186 files already formatted.**
+- Suite verification: **2,187 default tests passed**, **51 rig contract tests passed**,
+  **56 offline eval tests passed**, and **7/7 `scripts/evals/driver.py --offline`** passed.

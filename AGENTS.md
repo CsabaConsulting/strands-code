@@ -72,61 +72,11 @@ Strands Code is a conversational coding CLI in the spirit of Claude Code and Cod
 
 ## Conventions
 
-## Naming Patterns
-
-- `snake_case.py` for all modules: `code_agent.py`, `callback_handler.py`, `document_code.py`, `local_sandboxed.py`, `local_exec.py`
-- Test files mirror the module under test: `test_<module>.py` in mirrored `tests/` subpackages (e.g. `tests/agent/test_code_agent.py` for `strands_code_agent/code_agent.py`).
-- Use `snake_case` for all functions and methods: `get_documentation`, `format_function`, `extract_imports`, `get_import_string`, `execute_code`, `clear_state`, `format_message`
-- Private module helpers use a leading underscore: `_parse_frontmatter`, `_extract_links`, `_get_source`, `_make_stream` (test helper in `tests/agent/test_agentcore_python_interpreter.py`), `_make_agent` (test helper in `tests/agent/test_code_agent.py`)
-- Private methods on classes use a leading underscore: `PythonInterpreter.get_tool` internals, `SandboxedPythonInterpreter._init_executor`, `AgentCorePythonInterpreter._ensure_session`, `_run_code`, `_stop_session`, `_build_initialization`
-- Use `snake_case` for locals and parameters: `authorized_imports`, `initialization_code`, `domain_specific_code`, `timeout_seconds`, `stdout_label`, `stderr_label`
-- Use `UPPER_SNAKE_CASE` for module-level constants: `CODE_AGENT_INSTRUCTIONS` in `strands_code_agent/code_agent.py`, `CODE_PREAMBLE_TEMPLATE`, `TEMP_DIR_TEMPLATE`, `DOMAIN_SPECIFIC_DOC_TEMPLATE`, `DEFAULT_CODE_AGENT_CALLBACK_HANDLER`, `VISUALIZATION_TOOLKIT`, `DATA_ANALYSIS_TOOLKIT` in `strands_code_agent/toolkits.py`, `STDOUT_LABEL`, `STDERR_LABEL` in `strands_code_agent/python_environments/base.py`, `EXTRA_BUILTINS` in `strands_code_agent/python_environments/local_sandboxed.py`, `SOLUTION_UA` in `strands_code_agent/solution_user_agent.py`
-- Test-local helper names use leading underscore plus descriptive name: `_sample_func`, `_SampleClass` in `tests/agent/test_code_agent.py`
-- Use `PascalCase` for all classes: `CodeAgent` (`strands_code_agent/code_agent.py`), `Toolkit` (`strands_code_agent/toolkits.py`), `PythonInterpreter` (`strands_code_agent/python_environments/base.py`), `SandboxedPythonInterpreter`, `ExecPythonInterpreter`, `AgentCorePythonInterpreter`, `CodeAgentCallbackHandler`
-- Use `PascalCase` for test classes grouping a unit under test: `TestCodeAgentSystemPrompt`, `TestPythonInterpreterExecution`, `TestGetImportString` — one class per behavior area, not per method
-
-## Code Style
-
-- Ruff governs lint + format: run `uv run ruff check strands_code_cli tests scripts` and `uv run ruff format --check strands_code_cli tests scripts`. Config lives in `[tool.ruff]` in `pyproject.toml` (target `py311`, `force-exclude`, `strands_code_agent/` excluded for upstream-merge safety).
-- `xenon --max-absolute B strands_code_cli tests scripts` enforces `CC <= 10` across CLI, tests, and scripts; `lint-imports` enforces 5 contracts over the 7-layer DAG.
-- Reuse DRY leaves: `platform_io.has_unsafe_chars`, `platform_io.atomic_write_text`, `platform_io.refuse_symlink`, `model.provider_id.provider_of`, `ui.output.prompt_inline`, `ui.console.sanitize_display`.
-- Observed style: 4-space indentation, double quotes for strings, single quotes accepted inside strings, blank line between top-level definitions, section banners in tests (`# ---...---` comment blocks).
-- Keep imports at the top of the file, one import per line; `from __future__ import annotations` first where present.
-- Ruff is enforced with `select = ["E", "F", "I"]` (pyflakes + pycodestyle errors + isort) and `ignore = ["E501"]` (the formatter owns line length); complexity stays with radon/xenon. Waivers are per-line `# noqa` with a reason only — no file-level ignores.
-- The `# noqa: F401` re-export precedent in `strands_code_agent/__init__.py` still applies; the rig `noqa: E402` sibling-import precedent in `scripts/uattest/` shows the reason-citing form.
-
-## Import Organization
-
-- None. Use absolute imports rooted at the package everywhere (e.g. `from strands_code_agent.toolkits import Toolkit`). Do not use relative imports. Exception: `scripts/uattest/` rig scripts insert their own directory via `sys.path` and use absolute sibling imports (loader-safe: the contract tests load the driver via `importlib` with no package path; rig scripts have no package path).
-
-## Error Handling
-
-- Return `(stdout, stderr)` tuples from interpreters instead of raising: both `SandboxedPythonInterpreter.execute_code` (`strands_code_agent/python_environments/local_sandboxed.py`) and `ExecPythonInterpreter.execute_code` (`strands_code_agent/python_environments/local_exec.py`) catch `Exception` and put `str(e)` in the stderr slot. The `python_repl` tool in `strands_code_agent/python_environments/base.py` then formats the tuple into `STDOUT:` / `STDERR:` observation text, or `"Code executed successfully."` when both are empty.
-- Salvage partial output on failure: `SandboxedPythonInterpreter.execute_code` reads `self.executor.state["_print_outputs"]` for print output captured before the exception.
-- Raise `TypeError` for wrong input types where the caller is a programmer, not the agent: `PythonInterpreter()` cannot be instantiated (abstract `ABC` with `@abstractmethod` in `strands_code_agent/python_environments/base.py`); `get_documentation` raises `TypeError(f"Expected a function or class, got {type(obj)}")` (`strands_code_agent/document_code.py`).
-- Convert low-level introspection failures into actionable `ValueError` with chaining: `_get_source` in `strands_code_agent/python_environments/agentcore.py` catches `(OSError, TypeError)` from `inspect.getsource` and raises `ValueError(... remote execution ...) from e`.
-- Fail soft on missing data in read paths: return formatted "not found" strings with suggestions instead of raising; return empty defaults (`{}`, `[]`) when optional data is absent.
-- Log-and-continue only for best-effort cleanup: `AgentCorePythonInterpreter._stop_session` catches `Exception` and calls `logger.warning(...)` so `clear_state` / `close` / `__del__` never raise.
-
-## Logging
-
-- Use module-level `logger = logging.getLogger(__name__)` and `%s`-style args: `logger.info("Started AgentCore session: %s", self._session_id)` (`strands_code_agent/python_environments/agentcore.py`). This is currently the only library module that logs.
-- Use `warnings.catch_warnings()` with `simplefilter("ignore")` around noisy third-party introspection, not logging: `SandboxedPythonInterpreter._init_executor` (`strands_code_agent/python_environments/local_sandboxed.py`).
-- Use `rich` (`Syntax`, `JSON`, `Markdown`, `Pretty`, `Console`) only in `strands_code_agent/callback_handler.py` for human-facing REPL transcript rendering. Never use `print()` in library code; `print` appears only inside test snippets and example strings executed by the interpreters.
-- Do not add new logging to the `python_repl` observation path — agent-visible output flows through the `(stdout, stderr)` tuple and `STDOUT_LABEL` / `STDERR_LABEL` prefixes.
-
-## Comments
-
-- Explain *why* a non-obvious workaround exists, not what the code does: `# smolagents' LocalPythonExecutor introspects all attributes ... via getattr(), which triggers DeprecationWarnings` (`strands_code_agent/python_environments/local_sandboxed.py`); `# Python builtins that smolagents' executor doesn't allow-list by default` above `EXTRA_BUILTINS`; `# Salvage any print output captured before the error`.
-- Mark test intent with Given/When-free one-liners only where the assertion is not self-evident: `# Should still have a working REPL`, `# extra_tool + python_repl`, `# SandboxedPythonInterpreter always includes EXTRA_BUILTINS`.
-- Do not add narrative or design-deliberation comments; keep comments to one or two lines.
-- Use triple-double-quoted docstrings on every public module-adjacent function, class, and method. First line is an imperative summary; longer units add `Args:` / `Returns:` sections in plain text (not Sphinx or Google style strictly).
-- Document the agent-tool contract in the tool docstring itself: `python_repl(code: str) -> str` in `strands_code_agent/python_environments/base.py` documents `code` as "The Python code to execute".
-- Keep `Toolkit` field docs in the class docstring (`strands_code_agent/toolkits.py`) and interpreter session semantics in the class docstring (`AgentCorePythonInterpreter`); mirror that pattern for new public classes.
-
-## Function Design
-
-## Module Design
+- **Naming & layout:** `snake_case.py` across `strands_code_agent/`, `strands_code_cli/`, `tests/`, `scripts/`; test subpackages mirror `tests/<pkg>/`; functions/helpers use `snake_case` (single leading `_` for private); constants use `UPPER_SNAKE_CASE`; classes use `PascalCase`. Zero re-export barrel bloat in `strands_code_cli/` (`__init__.py` only calls `disable_cwd_dotenv()` and lazy-loads `main`, plus the `sandbox/monty.py` downward alias to `policy/monty.py`).
+- **Lint, formatting & complexity gates:** `uv run ruff check` & `ruff format --check` (`target-version = "py311"`, `select = ["E", "F", "I"]`, `ignore = ["E501"]`, `strands_code_agent/` excluded); `uv run --group dev xenon --max-absolute B strands_code_cli tests scripts` (`CC <= 10` repo-wide); `uv run --group dev lint-imports` (5 contracts over strict 7-layer DAG).
+- **Mandatory DRY leaves:** Reuse `platform_io` (`atomic_write_text`, `ensure_private_dir`, `refuse_symlink`, `refuse_symlink_under_roots`, `has_unsafe_chars`, `reject_json_constant`, `nonempty_env`, `is_in_strands_box`, `disable_cwd_dotenv`, `APP_CONFIG_DIR_NAME`, `TRUTHY`, `REGION_RE`), `model/provider_id.py` (`provider_of`, `vendor_of`), `ui/console.py` (`print_plain`, `sanitize_display`, `sanitize_multiline`), and `ui/output.py` (`prompt_inline`).
+- **Restricted-module hygiene (`tests/cost/test_cost_context.py`):** Zero `os.environ` / `os.getenv` tokens and zero unnegated `"budget"`, `"enforce"`, `"quota"`, or `"halt"` substrings across pure/restricted split modules in `entry/main.py`, `cost/cost_context.py`, `model/`, `dispatch/`, `loop/` (plus `strands_code_agent/utils.py`).
+- **Upstream boundary (`D-24`) & library contract:** Keep `strands_code_agent/` byte-pristine relative to `ee42ea2`; library interpreters return `(stdout, stderr)` tuples without raising (`python_repl` formats `STDOUT:`/`STDERR:`), salvaging pre-error `_print_outputs`, and `CodeAgent` / `Toolkit` docstrings define the upstream prompt contract.
 
 <!-- GSD:conventions-end -->
 
