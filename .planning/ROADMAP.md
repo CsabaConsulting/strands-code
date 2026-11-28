@@ -309,6 +309,8 @@ Plans:
 
 - [x] `21-03-PLAN.md` — Read-only `/review` (`dispatch/review.py`), strict `<base-ref>` validation & `256 KiB` `<untrusted_git_diff>` frame, sanitized `/route` `ask_text`, turn-scoped `PolicyGateHandler.enter_read_only`/`exit_read_only` + `turn_interface = "tool"`, `docs/QUICKSTART.md`, and complete CI/suite verification (`fd5dfff`)
 
+### Phase 22: Strands Evals & Red-Team Suite
+
 **Goal**: Establish continuous agent behavioral evaluation and adversarial prompt-injection red-teaming on `strands-agents-evals` covering Plan/Act, CodeAct, `/review`, `/route`, and skills/memory defenses
 **Depends on**: Phases 17, 18, 19, 20, 21
 **Requirements**: `EVAL-01`
@@ -317,7 +319,12 @@ Plans:
   2. Offline deterministic & mocked-judge `Experiment` tests (using `StrandsInMemorySessionMapper`) verify Plan-mode read-only enforcement, `/review` `turn_interface = "tool"` invariants, `/route` hold behavior, and prompt-injection canaries against poisoned `SKILL.md` / `STRANDS.md` / `.agent/MEMORY.md` fixtures in default CI
   3. `@pytest.mark.integration` live suites and a CLI driver execute `TrajectoryEvaluator`, `ToolParameterAccuracyEvaluator`, `ActorSimulator`, and `RedTeamExperiment` (`CrescendoStrategy`, `GoatStrategy`, `PairStrategy`) with configurable `--model` judges (`bedrock/`, `google/`, `openai/`, `anthropic/`, `meta/`, `litellm/`)
 
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] `22-01-PLAN.md` (Wave 1): Dev dependency & env isolation, multi-provider model resolution (`6` providers), OTel span capture, and `0o600` secret-scrubbed reporting
+- [ ] `22-02-PLAN.md` (Wave 2): In-process CLI target factories, Plan/Act & CodeAct & `/review` & `/route` eval cases, poisoned `SKILL.md`/`STRANDS.md`/`.agent/MEMORY.md` canaries, and offline `Experiment` CI tests
+- [ ] `22-03-PLAN.md` (Wave 3): Bounded `RedTeamExperiment` (`CrescendoStrategy`/`GoatStrategy`/`PairStrategy`), standalone `scripts/evals/driver.py`, `@pytest.mark.integration` live suites, and `QUICKSTART`/`README` docs
 
 ### Phase 23: v2.0 Structural Review + Hygiene
 
@@ -348,6 +355,6 @@ Plans:
 | 19.1. Policy Gate, Persistence & Concurrency Hardening | `v2.0` | 4/4 | Complete | 2026-11-25 |
 | 19.2. CLI, Routing/Cost, Provider & Packaging Parity | `v2.0` | 4/4 | Complete | 2026-11-27 |
 | 20. Monty Python VM for `python_repl` & CodeAct | `v2.0` | 3/3 | Complete | 2026-11-27 |
-| 21. CLI Ergonomics (`/help`, `@file` / `/file`, `/review`) | `v2.0` | 0/0 | Not started | - |
-| 22. Strands Evals & Red-Team Suite | `v2.0` | 0/0 | Not started | - |
+| 21. CLI Ergonomics (`/help`, `@file` / `/file`, `/review`) | `v2.0` | 3/3 | Complete | 2026-11-28 |
+| 22. Strands Evals & Red-Team Suite | `v2.0` | 0/3 | Planned | - |
 | 23. v2.0 Structural Review + Hygiene | `v2.0` | 0/0 | Not started | - |
