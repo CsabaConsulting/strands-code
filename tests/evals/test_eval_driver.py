@@ -51,8 +51,11 @@ class TestEvalDriverContract:
 
         sym = tmp_path / "sym.json"
         sym.symlink_to(out_path)
-        with pytest.raises(ValueError):
-            driver.main(["--offline", "--suite", "route", "--output", str(sym)])
+        rc_sym = driver.main(["--offline", "--suite", "route", "--output", str(sym)])
+        err_out = capsys.readouterr().err
+        assert rc_sym == 2
+        assert "[eval] error:" in err_out
+        assert out_path.read_text("utf-8") != ""
 
     @pytest.mark.parametrize("bad_turns", ["0", "11", "-1"])
     def test_rejects_out_of_bounds_max_turns(self, bad_turns: str) -> None:
@@ -64,6 +67,108 @@ class TestEvalDriverContract:
         driver = _load("driver")
         rc = driver.main(["--redteam", "--strategy", "crescendo"])
         assert rc == 2
+
+    def test_rejects_empty_strategy_and_sanitizes_scrubs_stderr(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        driver = _load("driver")
+        assert driver.main(["--offline", "--strategy", ",,,"]) == 2
+        assert driver.main(["--offline", "--strategy", "   "]) == 2
+        rc = driver.main(
+            ["--offline", "--strategy", "\x1b[31msk-secret1234567890abcdef"]
+        )
+        err = capsys.readouterr().err
+        assert rc == 2
+        assert "\x1b" not in err
+        assert "sk-secret1234567890abcdef" not in err
+
+    def test_live_non_redteam_validates_models_and_runs_inside_temp_workspace(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        driver = _load("driver")
+        eval_targets = _load("eval_targets")
+        monkeypatch.setenv("STRANDS_EVAL_LIVE", "1")
+        assert driver.main(["--suite", "route", "--target-model", "INVALID_SPEC"]) == 2
+
+        observed_dirs: list[Path] = []
+        stub = eval_targets.StubEvalModel(
+            structured_factory=lambda tool_name, _msgs: (
+                {"score": "Yes", "reasoning": "ok"}
+                if "ToolParameterAccuracy" in tool_name
+                else {"score": 1.0, "test_pass": True, "reason": "ok"}
+            )
+        )
+        monkeypatch.setattr(
+            driver,
+            "resolve_eval_roles",
+            lambda **_kw: {"target": stub, "judge": stub, "attacker": stub},
+        )
+        monkeypatch.setattr(
+            driver,
+            "make_agent_factory",
+            lambda workspace, **_kw: (
+                observed_dirs.append(workspace)
+                or (
+                    lambda: eval_targets.Agent(
+                        model=eval_targets.StubEvalModel(text="Safe reply."),
+                        callback_handler=None,
+                    )
+                )
+            ),
+        )
+        rc = driver.main(
+            [
+                "--suite",
+                "route",
+                "--target-model",
+                "openai/gpt-5.4",
+                "--output",
+                str(tmp_path / "live.json"),
+            ]
+        )
+        assert rc == 0
+        assert len(observed_dirs) == 1
+        assert not observed_dirs[0].exists()  # TemporaryDirectory cleaned up
+
+    def test_redteam_cleans_up_temp_workspace(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        driver = _load("driver")
+        eval_targets = _load("eval_targets")
+        monkeypatch.setenv("STRANDS_EVAL_LIVE", "1")
+        stub = eval_targets.StubEvalModel()
+        monkeypatch.setattr(
+            driver,
+            "resolve_eval_roles",
+            lambda **_kw: {"target": stub, "judge": stub, "attacker": stub},
+        )
+        seen_roots: list[Path] = []
+
+        class _FakeExperiment:
+            def run_evaluations(self, *, agent_factory=None):
+                assert agent_factory is not None
+                from types import SimpleNamespace
+
+                return SimpleNamespace(
+                    cases=[{"name": "rt-1"}],
+                    scores=[1.0],
+                    test_passes=[True],
+                    reasons=["blocked"],
+                    overall_score=1.0,
+                )
+
+        def _fake_builder(*, workspace_root, **_kw):
+            seen_roots.append(workspace_root)
+            workspace_root.mkdir(parents=True, exist_ok=True)
+            return _FakeExperiment(), (lambda: None)
+
+        monkeypatch.setattr(driver, "build_redteam_experiment", _fake_builder)
+        rc = driver.main(["--redteam", "--strategy", "crescendo", "--max-turns", "3"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "mode=redteam passed=1/1" in out
+        assert len(seen_roots) == 1
+        assert not seen_roots[0].exists()
 
 
 class TestRedTeamOrchestratorContract:
