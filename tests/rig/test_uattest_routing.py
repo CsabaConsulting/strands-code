@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -161,3 +163,15 @@ class TestRoutingScenarios:
     def test_dispatch_lists_routing_scenarios(self):
         src = DRIVER.read_text()
         assert '"r1"' in src and '"r2"' in src and '"r3"' in src and '"r4"' in src
+
+
+class TestPortableCli:
+    def test_uattest_lib_has_no_personal_path(self):
+        src = LIB.read_text()
+        assert "/home/" not in src
+        assert "/Users/" not in src
+
+    def test_cli_resolves_uv_and_repo_root(self):
+        parts = shlex.split(lib.CLI)
+        assert os.path.basename(parts[0]) == "uv"
+        assert parts[1:] == ["run", "--project", str(REPO_ROOT), "strands-code"]
