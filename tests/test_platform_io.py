@@ -134,3 +134,40 @@ class TestPlatformIo:
         )
         target = Path("/tmp/sc_nyquist_orphan/leaf.txt")
         refuse_symlink_under_roots(target, (tmp_path / "other",), "orphan")
+
+    def test_has_unsafe_chars_rejects_tabs_by_default_and_across_callers(
+        self, tmp_path, monkeypatch
+    ):
+        from prompt_toolkit.document import Document
+
+        from strands_code_cli.dispatch.attachments import _has_unsafe_filename_chars
+        from strands_code_cli.platform_io import has_unsafe_chars
+        from strands_code_cli.policy.core import _toml_rule_str
+        from strands_code_cli.policy.monty import _resolve_monty_binary_path
+        from strands_code_cli.routing.transports import read_env_api_key
+        from strands_code_cli.ui.completer import AtFileCompleter
+
+        assert not has_unsafe_chars("a b", allow_whitespace=True)
+        assert has_unsafe_chars("a\tb", allow_whitespace=True)
+        assert not has_unsafe_chars("a\tb", allow_whitespace=True, allow_tabs=True)
+
+        monkeypatch.setenv("_TEST_TAB_KEY", "sk-evil\tinjected")
+        assert read_env_api_key("_TEST_TAB_KEY") is None
+        monkeypatch.setenv("_TEST_TAB_KEY", "sk-evil injected")
+        assert read_env_api_key("_TEST_TAB_KEY") is None
+
+        assert _has_unsafe_filename_chars("a\tb")
+        comp = AtFileCompleter(lambda: ["a\tb.py", "clean.py"])
+        assert [c.text for c in comp.get_completions(Document("@a"), None)] == [
+            "@clean.py"
+        ]
+
+        tab_bin = tmp_path / "monty\tevil"
+        tab_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+        tab_bin.chmod(0o755)
+        with pytest.raises(ValueError, match="control"):
+            _resolve_monty_binary_path(str(tab_bin))
+
+        assert _toml_rule_str("echo\thi", "command") == '"echo\\thi"'
+        with pytest.raises(ValueError, match="Disallowed control character"):
+            _toml_rule_str("echo\x00hi", "command")

@@ -92,7 +92,7 @@ def read_env_api_key(name: str) -> str | None:
     if not raw:
         return None
     cleaned = raw.strip()
-    if not cleaned or has_unsafe_chars(cleaned, allow_whitespace=True):
+    if not cleaned or has_unsafe_chars(cleaned):
         return None
     return cleaned
 

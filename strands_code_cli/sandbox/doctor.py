@@ -75,7 +75,7 @@ def discover_box_binaries(
     """Locate ``box`` and verify all 3 co-located Linux helpers exist and execute."""
     env_map = os.environ if env is None else env
     raw = _raw_box_binary_path(box_bin, env_map)
-    if not raw or has_unsafe_chars(raw, allow_whitespace=True, forbid_chars="\t"):
+    if not raw or has_unsafe_chars(raw, allow_whitespace=True):
         return None, list(_BOX_BINARIES)
     cand = Path(raw).expanduser()
     if cand.is_dir():

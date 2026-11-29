@@ -53,7 +53,7 @@ def _resolve_confined_no_symlinks(root: Path, rel: PurePosixPath | None = None) 
 
 def _normalize_rel_posix(raw_name: str) -> PurePosixPath:
     if not raw_name or has_unsafe_chars(
-        raw_name, allow_whitespace=True, forbid_chars="\t\\"
+        raw_name, allow_whitespace=True, forbid_chars="\\"
     ):
         raise ValueError(f"Illegal archive member path: {raw_name!r}")
     cleaned = raw_name

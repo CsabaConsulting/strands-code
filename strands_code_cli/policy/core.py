@@ -489,7 +489,7 @@ def _validate_rule(rule: Rule) -> None:
 def _toml_rule_str(value: str, field_name: str) -> str:
     # TOML rule values permit tabs and newlines (multi-line commands) while rejecting \r and C0/C1/Bidi controls.
     if "\r" in value or has_unsafe_chars(
-        value.replace("\n", " "), allow_whitespace=True
+        value.replace("\n", " "), allow_whitespace=True, allow_tabs=True
     ):
         raise ValueError(f"Disallowed control character in policy rule {field_name}")
     return json.dumps(value, ensure_ascii=False)

@@ -65,7 +65,7 @@ class EgressSpec:
 
 
 def _reject_control_chars(value: str, label: str) -> str:
-    if has_unsafe_chars(value, allow_whitespace=True, forbid_chars="\t"):
+    if has_unsafe_chars(value, allow_whitespace=True):
         raise ValueError(f"Invalid control or surrogate character in {label}")
     return value
 

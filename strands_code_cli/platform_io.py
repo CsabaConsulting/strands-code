@@ -165,7 +165,7 @@ def _is_unsafe_char(
         return False
     if unicodedata.category(ch) in ("Cc", "Cf"):
         return True
-    return ch.isspace() and not (allow_whitespace and ch in (" ", "\t"))
+    return ch.isspace() and not (allow_whitespace and ch == " ")
 
 
 def has_unsafe_chars(
@@ -173,11 +173,12 @@ def has_unsafe_chars(
     *,
     allow_whitespace: bool = False,
     allow_newlines: bool = False,
+    allow_tabs: bool = False,
     forbid_chars: str = "",
 ) -> bool:
     """Return True when ``text`` contains unsafe Cc/Cf controls, surrogates, or forbidden chars."""
     allowed_cc = frozenset(("\r", "\n") if allow_newlines else ()) | frozenset(
-        ("\t",) if allow_whitespace else ()
+        ("\t",) if allow_tabs else ()
     )
     forbidden = frozenset(forbid_chars) if forbid_chars else frozenset()
     return any(
