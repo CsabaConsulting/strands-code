@@ -31,6 +31,7 @@ from strands_harness import create_harness
 from strands_harness.memory import resolve_memory
 
 from strands_code_agent.code_agent import CODE_AGENT_INSTRUCTIONS
+from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
 from strands_code_cli.model.model_switch import (
     SUMMARY_LABEL,
@@ -44,6 +45,7 @@ from strands_code_cli.model.resolve import (
     configure_streaming_for_model,
     reconcile_delegate_builtin_tools,
 )
+from strands_code_cli.policy.monty import fresh_tools_for_delegate
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
 from strands_code_cli.ui.console import RENDER_LOCK, console, sanitize_line
 from strands_code_cli.ui.output import print_plain
@@ -422,30 +424,6 @@ class BtwContext:
         return depth
 
 
-def fresh_tools_for_delegate(tools: Any) -> Any:
-    """Return a delegate tool list with an isolated ``python_repl`` instance.
-
-    When ``tools`` contains no ``python_repl`` tool, the original sequence is
-    returned unchanged (preserving list identity). When ``python_repl`` is
-    present, a shallow copy replaces it with a fresh
-    :class:`MontyPythonInterpreter` so concurrent delegates never share
-    VM session state with the parent.
-    """
-    if not isinstance(tools, (list, tuple)):
-        return tools
-    if not any(getattr(tool, "tool_name", None) == "python_repl" for tool in tools):
-        return tools
-    from strands_code_cli.sandbox.monty import MontyPythonInterpreter
-
-    isolated: list[Any] = []
-    for tool in tools:
-        if getattr(tool, "tool_name", None) == "python_repl":
-            isolated.append(MontyPythonInterpreter().get_tool())
-        else:
-            isolated.append(tool)
-    return isolated
-
-
 def _register_btw_gate(agent: Any, interventions: Any, *, parent: Any = None) -> None:
     """Register the /btw side agent on PolicyGateHandler and inherit read-only."""
     for handler in interventions or ():
@@ -515,8 +493,6 @@ def _rebind_btw_tools(
     ):
         kwargs["tools"] = delegated_tools
         return
-    from strands_code_cli.loop.subagent import build_cli_subagent
-
     kwargs["tools"] = [
         build_cli_subagent(btw_holder, subagent_parent_config)
         if getattr(tool_obj, "tool_name", None) == "subagent"

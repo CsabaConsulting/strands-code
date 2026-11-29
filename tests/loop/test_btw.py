@@ -1539,9 +1539,11 @@ class TestBtwLiveModelBillingAndReplIsolation:
     def test_fresh_tools_for_delegate_and_build_btw_agent_isolate_python_repl(
         self, monkeypatch
     ):
-        from strands_code_cli.loop.btw import fresh_tools_for_delegate
         from strands_code_cli.loop.pump import _teardown_btw_agent
-        from strands_code_cli.policy.monty import MontyPythonInterpreter
+        from strands_code_cli.policy.monty import (
+            MontyPythonInterpreter,
+            fresh_tools_for_delegate,
+        )
         from strands_code_cli.policy.policy_gate import PolicyGateHandler
 
         non_repl = [object()]
@@ -1911,7 +1913,7 @@ class TestBtwTest5Hardening:
         self, monkeypatch
     ):
         import strands_code_cli.loop.btw as btw_mod
-        from strands_code_cli.loop.btw import fresh_tools_for_delegate
+        from strands_code_cli.policy.monty import fresh_tools_for_delegate
 
         assert fresh_tools_for_delegate("not-a-sequence") == "not-a-sequence"
         monkeypatch.setattr(btw_mod, "create_harness", lambda **kw: object())

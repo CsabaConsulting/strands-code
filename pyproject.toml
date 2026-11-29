@@ -113,9 +113,20 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "Entry package is composition-root-only"
 type = "forbidden"
-source_modules = ["strands_code_cli"]
+source_modules = [
+    "strands_code_cli.loop",
+    "strands_code_cli.dispatch",
+    "strands_code_cli.sandbox",
+    "strands_code_cli.routing",
+    "strands_code_cli.model",
+    "strands_code_cli.policy",
+    "strands_code_cli.memory",
+    "strands_code_cli.cost",
+    "strands_code_cli.session",
+    "strands_code_cli.ui",
+    "strands_code_cli.platform_io",
+]
 forbidden_modules = ["strands_code_cli.entry"]
-ignore_imports = ["strands_code_cli -> strands_code_cli.entry.main"]
 
 [[tool.importlinter.contracts]]
 name = "Pure leaves are independent of each other"

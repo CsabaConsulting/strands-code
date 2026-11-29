@@ -400,3 +400,24 @@ def close_agent_repls(agent: Any) -> None:
     for extra in getattr(agent, "_delegate_repl_tools", None) or ():
         close_repl_tool(extra)
         _close_tool_children(extra)
+
+
+def fresh_tools_for_delegate(tools: Any) -> Any:
+    """Return a delegate tool list with an isolated ``python_repl`` instance.
+
+    When ``tools`` contains no ``python_repl`` tool, the original sequence is
+    returned unchanged (preserving list identity). When ``python_repl`` is
+    present, a shallow copy replaces it with a fresh
+    :class:`MontyPythonInterpreter` so concurrent delegates never share
+    VM session state with the parent.
+    """
+    if not isinstance(tools, (list, tuple)):
+        return tools
+    if not any(getattr(tool, "tool_name", None) == "python_repl" for tool in tools):
+        return tools
+    return [
+        MontyPythonInterpreter().get_tool()
+        if getattr(tool, "tool_name", None) == "python_repl"
+        else tool
+        for tool in tools
+    ]

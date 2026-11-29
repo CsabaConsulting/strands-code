@@ -14,6 +14,7 @@ from strands_code_cli.policy.monty import (
     _StdoutCollector,
     close_agent_repls,
     close_repl_tool,
+    fresh_tools_for_delegate,
     shutdown_shared_pool,
 )
 
@@ -29,5 +30,6 @@ __all__ = [
     "_resolve_monty_binary_path",
     "close_agent_repls",
     "close_repl_tool",
+    "fresh_tools_for_delegate",
     "shutdown_shared_pool",
 ]
