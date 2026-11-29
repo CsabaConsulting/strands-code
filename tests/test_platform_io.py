@@ -171,3 +171,22 @@ class TestPlatformIo:
         assert _toml_rule_str("echo\thi", "command") == '"echo\\thi"'
         with pytest.raises(ValueError, match="Disallowed control character"):
             _toml_rule_str("echo\x00hi", "command")
+
+    def test_nyquist_lazy_init_monty_shim_and_missing_dotenv(self, monkeypatch):
+        import sys
+
+        import strands_code_cli
+        import strands_code_cli.policy.monty as policy_monty
+        import strands_code_cli.sandbox.monty as sandbox_monty
+        from strands_code_cli.entry.main import main as entry_main
+        from strands_code_cli.platform_io import disable_cwd_dotenv
+
+        assert strands_code_cli.main is entry_main
+        with pytest.raises(AttributeError, match="no attribute"):
+            _ = getattr(strands_code_cli, "__definitely_missing_attr__")
+
+        for name in sandbox_monty.__all__:
+            assert getattr(sandbox_monty, name) is getattr(policy_monty, name)
+
+        monkeypatch.setitem(sys.modules, "dotenv", None)
+        disable_cwd_dotenv()

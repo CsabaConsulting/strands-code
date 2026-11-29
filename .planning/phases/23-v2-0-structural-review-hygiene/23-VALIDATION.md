@@ -6,6 +6,7 @@ nyquist_compliant: true
 wave_0_complete: true
 created: 2026-11-28
 updated: 2026-11-28
+validated: 2026-11-28
 ---
 
 # Phase 23 — Validation Strategy
@@ -32,6 +33,7 @@ updated: 2026-11-28
 - **After every task commit:** Run targeted `pytest`, `uv run --group dev lint-imports`, `uv run ruff check`, and scoped `xenon --max-absolute B` for modified layers.
 - **After every plan wave:** Run `HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= uv run pytest tests/ -q`, `uv run --group dev lint-imports`, and verify `git diff ee42ea2 -- strands_code_agent/` is empty (`D-24`).
 - **After Wave 6 completion:** Run full pytest + `tests/rig/` + `tests/evals/` + `scripts/evals/driver.py --offline` + all 6 CI gates (`--max-absolute B`).
+- **After `/gsd-verify-work 23` & `/gsd-secure-phase 23`:** Re-audited `sys.monitoring` statement coverage (`7,323/7,739 = 94.6%` across all `39` Phase 23 refactored/split modules; `100.0%` across all `8` newly-authored Phase 23 structural leaves/entry/shims), full test suite (`2189 passed, 20 deselected`), and all 6 CI gates with zero runtime edits.
 
 ---
 
@@ -56,10 +58,44 @@ updated: 2026-11-28
 
 ---
 
+## Nyquist Audit Results (`sys.monitoring`)
+
+Measured with `sys.monitoring.events.LINE` against `tests/` (`2189 passed, 20 deselected`) with zero runtime edits:
+
+### Newly-Authored Phase 23 Structural Modules (`100.0%`)
+
+| Module | Covered / Total Stmts | Coverage | Note |
+|---|---|---|---|
+| `strands_code_cli/__init__.py` | `8 / 8` | `100.0%` | Lazy `main` `__getattr__` + `AttributeError` + `disable_cwd_dotenv()` |
+| `strands_code_cli/platform_io.py` | `125 / 125` | `100.0%` | Closed missing-`dotenv` branch (`225-226`) in `tests/test_platform_io.py` |
+| `strands_code_cli/sandbox/monty.py` | `2 / 2` | `100.0%` | Thin downward re-export shim verified against `policy.monty` |
+| `strands_code_cli/ui/stdin_guard.py` | `26 / 26` | `100.0%` | Layer-7 extracted leaf |
+| `strands_code_cli/ui/output.py` | `18 / 18` | `100.0%` | Consolidated `prompt_inline` + `print_plain` |
+| `strands_code_cli/model/provider_id.py` | `13 / 13` | `100.0%` | Canonical `provider_of()` leaf |
+| `strands_code_cli/model/credentials.py` | `51 / 51` | `100.0%` | Extracted credential-presence predicates |
+| `strands_code_cli/sandbox/cli.py` | `45 / 45` | `100.0%` | Extracted `box_app` Typer CLI wiring |
+
+### Split & Refactored Submodules Summary (`31` modules)
+
+| Package Group | Covered / Total Stmts | Coverage | Scope |
+|---|---|---|---|
+| `model/` (`provider_config`, `model_switch`, `history`, `discovery`, `resolve`) | `1,029 / 1,070` | `96.2%` | Live discovery SDK error/ImportError fallbacks & defensive branches |
+| `memory/` (`marketplace`, `_github`, `_archive`, `_catalog`, `_lock`) | `1,122 / 1,176` | `95.4%` | Defensive archive/catalog edge paths |
+| `routing/` (`core`, `strategy`, `validate`, `questions`) | `986 / 1,047` | `94.2%` | Remaining CLI warning/fallback branches |
+| `sandbox/` (`box`, `providers`, `render`, `doctor`) | `699 / 711` | `98.3%` | Host binary/AppArmor environment branches |
+| `policy/monty.py` | `275 / 278` | `98.9%` | Moved Monty VM core |
+| `dispatch/` (`core`, `route_setup`, `model_picker`, `skills_cmd`, `memory_cmd`, `session_cmd`) | `1,512 / 1,632` | `92.6%` | Interactive TTY prompt fallback branches |
+| `loop/` (`core`, `history`, `routing_hook`, `memory_review`, `metrics`, `subagent`) | `1,360 / 1,461` | `93.1%` | Interactive loop/signal/edge fallback branches |
+| **Total (`39` Phase 23 modules)** | **`7,323 / 7,739`** | **`94.6%`** | **Zero runtime edits required during `/gsd-validate-phase 23`** |
+
+---
+
 ## Validation Sign-Off
 
 - [x] All tasks have `<automated>` verify entries wired across Waves 1–6
 - [x] `D-24` (`strands_code_agent/` untouched) and restricted-module invariants preserved
 - [x] All 5 `import-linter` contracts passing (`lint-imports`)
 - [x] Repo-wide `xenon --max-absolute B strands_code_cli tests scripts` green (`CC <= 10`)
-- [x] `nyquist_compliant: true` updated during Wave 6 completion (`2026-11-28`)
+- [x] `nyquist_compliant: true` updated during Wave 6 completion and re-verified on `2026-11-28`
+
+**Approval:** validated 2026-11-28 (`2189` passed, `20` deselected, `0` runtime edits, `6/6` CI gates green)
