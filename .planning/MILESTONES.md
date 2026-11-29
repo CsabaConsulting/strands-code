@@ -1,5 +1,30 @@
 # Milestones
 
+## v2.0 — Ecosystem Alignment, Marketplaces, Sandbox & Evals
+
+- **Status:** Shipped 2026-11-28 · Archived 2026-11-28
+- **Git tag:** `v2.0`
+- **Git range:** `6197d2c..b941381` (213 commits since `v1.0`; 599 files changed, `+72,879` / `-15,583` lines)
+- **Scope:** 13 phases (`13`–`23`, incl. inserted `19.1` & `19.2`), 43 plans, 89 tasks, 79,767 Python LOC (`strands_code_cli` `29,177` · `tests` `46,402` · `scripts` `4,188`), 2,189 default tests (+20 `@pytest.mark.integration`), `5/5` `import-linter` contracts, `xenon --max-absolute B` (`CC <= 10`)
+- **Timeline:** 2026-11-21 → 2026-11-28
+- **Audit:** `PASSED` (`17/17` requirements, `13/13` phases, `128/128` verification criteria, `74/74` UAT checks, `0` open security threats, `13/13` Nyquist validated, `6/6` E2E flows)
+- **Archives:**
+  - [v2.0 Roadmap](milestones/v2.0-ROADMAP.md)
+  - [v2.0 Requirements](milestones/v2.0-REQUIREMENTS.md)
+  - [v2.0 Milestone Audit](milestones/v2.0-MILESTONE-AUDIT.md)
+  - [v2.0 Phases (13–23)](milestones/v2.0-phases/)
+
+### Key Accomplishments
+
+1. **Upstream SDK/Harness Resync & 8-Provider Native APIs (Phases 13–16):** Re-based onto `strands-agents >=1.66.0` & `strands-harness >=0.5.0`, shipped first-class `google/` Gemini, native `openai/` (Responses API), native `anthropic/` (Messages API), and `meta/` (`api.meta.ai` / Muse) with zero-AWS preflight, cache-aware `/cost`, live `/model` discovery, and upstream harness issues (`#6510`, `#6521`, `#6522`).
+2. **Decision Routing Convergence & Deny-First Skills Marketplaces (Phases 17–18):** Converged all 5 routing engines onto `strands.decisions.DecisionModel` (adding `decisions_api` and `llm` alongside OpenRouter, Ollama, and TypeSafe), and shipped pure-HTTPS remote skills marketplaces with SHA-256 `./.agent/skills-lock.json` pinning and dynamic `/<ns>:` tab completion.
+3. **Defense-in-Depth Sandbox Floor & Policy/Parity Hardening (Phases 19, 19.1, 19.2, 20):** Delivered Strands Box (`v0.3.1+`) Linux `box.toml` + Dogwood `policy.dw` containment, replaced in-process `smolagents` in `strands_code_cli` with the crash-isolated `pydantic-monty` Rust Python VM, migrated to direct `PolicyGateHandler(InterventionHandler)`, unified `platform_io.py` `0o600` symlink-safe persistence, and consolidated session-sticky CLI toggles onto `config.yaml` (`requires-python >=3.11`).
+4. **Interactive Ergonomics & Safe Multimodal Attachments (Phase 21):** Shipped declarative `/help`, gitignore-confined `@file` / `/file` attachments with `"document"` model-switch conversion and 3-site `RejectCallerToolUseHook` (CVE-2026-18830), and read-only `/review` with `<untrusted_git_diff>` framing.
+5. **Automated Evals & Red-Team Suite (Phase 22):** Built offline deterministic/canary `Experiment` CI suites plus bounded live `ActorSimulator` and `RedTeamExperiment` (`Crescendo`/`GOAT`/`PAIR`) tooling on `strands-agents-evals >=1.10`.
+6. **Strict 7-Layer DAG & Repo-Wide Hygiene (Phase 23):** Untangled all runtime cycles into 5 `import-linter` contracts (`0` module/package cycles), hard-split all 6 >1,500-LOC monoliths with zero re-export facades, tightened CI to `xenon --max-absolute B` (`CC <= 10`), reconciled auto-compaction onto harness `ContextManager`, consolidated `D-09` DRY leaves, and resynced all repo docs & `.planning/codebase/*` maps.
+
+---
+
 ## v1.0 — Conversational Coding CLI
 
 - **Status:** Shipped 2026-10-16 · Archived 2026-11-21

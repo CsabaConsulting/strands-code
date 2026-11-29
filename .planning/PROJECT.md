@@ -12,7 +12,7 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 
 **Shipped `v1.0` (2026-10-16, archived 2026-11-21):** All 12 planned phases (41 plans, 129 tasks) shipped end-to-end under GSD Spec-Driven Development (`strands-harness 0.1.2` + `strands-agents 1.58.1`, gated 10-package CLI architecture, 1,549 tests in [RETROSPECTIVE.md](../docs/initial_build/RETROSPECTIVE.md)).
 
-**Shipped `v2.0` (2026-11-28):** All 13 `v2.0` phases (43 plans across Phases 13–23, plus `v1.0` Phases 1–12) shipped end-to-end on `strands-agents >=1.66.0` & `strands-harness >=0.5.0`, delivering native multi-provider APIs (`bedrock`, `bedrock-mantle`, `google`, `openai`, `anthropic`, `meta`, `litellm`), `DecisionModel` routing, deny-first remote skills marketplaces, Strands Box Linux OS containment, crash-isolated Monty Rust Python VM (`pydantic-monty`), `/help` + `@file`/`/file` + `/review`, `strands-agents-evals` red-team & regression suite, and a strict 7-layer DAG (`import-linter` 5/5 contracts, `xenon --max-absolute B` `CC <= 10`). See `.planning/ROADMAP.md`, `.planning/INVARIANTS.md`, and `.planning/codebase/`.
+**Shipped `v2.0` (2026-11-28, archived `v2.0`):** All 13 `v2.0` phases (43 plans across Phases 13–23, plus `v1.0` Phases 1–12) shipped end-to-end on `strands-agents >=1.66.0` & `strands-harness >=0.5.0`, delivering native multi-provider APIs (`bedrock`, `bedrock-mantle`, `google`, `openai`, `anthropic`, `meta`, `litellm`), `DecisionModel` routing, deny-first remote skills marketplaces, Strands Box Linux OS containment, crash-isolated Monty Rust Python VM (`pydantic-monty`), `/help` + `@file`/`/file` + `/review`, `strands-agents-evals` red-team & regression suite, and a strict 7-layer DAG (`import-linter` 5/5 contracts, `xenon --max-absolute B` `CC <= 10`, `2,189` default tests, `PASSED` milestone audit). See `.planning/MILESTONES.md`, `.planning/INVARIANTS.md`, and `.planning/codebase/`.
 
 ## Requirements
 
@@ -40,22 +40,23 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 - ✓ Opt-in CodeAct action interface (`--codeact`, `/codeact`: `tool|code|both`) with whole-block approval — Phase 11
 - ✓ Structural review + 10-package CLI breakup + OKF dead-example removal — Phase 12
 - ✓ GitHub flows via general tool competence (`gh` + shell covers issues/PRs/CI; small `/review` slash deferred to v2) — covered v1.0
+- ✓ **UPSTREAM-01**: `strands-agents >=1.66` & `strands-harness >=0.5` resync, `InjectedBlock` + `Model.model_info` window/token support, `#5166`/`#5158` retirement, `_NO_STREAMING_TOOLS` unary mode — Phase 13 (resynced Phase 16)
+- ✓ **MODEL-06**: First-class `google/` Gemini (`gemini` extra, zero-AWS Box-compatible startup, `reasoningSignature`/`_vendor_family`, `litellm_entry`, Google AI Ultra docs) — Phase 14
+- ✓ **MODEL-07 / MODEL-08**: First-class native `openai/` (Responses API) & `anthropic/` (Messages API) with cache-aware inclusive/exclusive `/cost`, live `/v1/models` discovery, `ProviderConfig.api_mode` & scoped `base_url`, thinking/SummaryBlock isolation, and OpenAI effort guards (`#6522`) — Phase 15 (resynced Phases 16 & 19.2)
+- ✓ **MODEL-09**: First-class Meta Model API (`api.meta.ai` / Muse) thin adapter (`#6521`), `MODEL_API_KEY` preflight, discovery, multimodal `_MEDIA_LESS` fix, contributor cache `/cost` — Phase 16
+- ✓ **UPSTREAM-02**: `routing/` 5-engine convergence onto `strands.decisions.DecisionModel` preserving `apply_model_action`, `0.62`/`0.04` gate, two-call effort flow & `/cost` lanes — Phase 17
+- ✓ **SKILL-03**: Remote skills marketplaces + `./.agent/skills-lock.json` SHA-256 pinning into `./.agent/skills-marketplaces/` under deny-first safeguards — Phase 18
+- ✓ **SANDBOX-01**: Strands Box (`v0.3.1+`) Linux wrapper (`box.toml` + Dogwood `policy.dw`, 8+1 egress profiles, temporal MFOTL rule under scoped `D-05` revisit, `STRANDS_BOX=1` `codeact_shell`) — Phase 19
+- ✓ **HARDEN-01**: Direct `PolicyGateHandler(InterventionHandler)` + `policy/core.py` P0 security hardening, shared `platform_io.py` `0o600`/symlink-safe persistence, `ui/console.py` sanitization, `CurateQueue`/`/btw`/`subagent` fixes — Phase 19.1
+- ✓ **PARITY-01**: Session-sticky toggle unification + `config.yaml` consolidation, `/diff`/`/resume` UX parity, sole `engine.order` 5-engine `/route` & `/cost` parity, `bedrock-mantle`/OpenAI effort parity, `requires-python >=3.11`, hermetic `conftest.py` & CI extras — Phase 19.2
+- ✓ **SANDBOX-02**: Crash-isolated Rust Python VM (`pydantic-monty`) across all 3 CLI REPL/CodeAct sites with host callbacks, resource caps, worker teardown & Box alignment — Phase 20
+- ✓ **LOOP-06 / TOOL-05 / REVIEW-01**: Declarative `/help`, gitignore-confined `@file` / `/file` attachments (`"document"` conversion + 3-site `RejectCallerToolUseHook` CVE-2026-18830 guard), and read-only `/review` (`<untrusted_git_diff>`) — Phase 21
+- ✓ **EVAL-01**: Automated behavioral & Crescendo/GOAT/PAIR red-team suite on `strands-agents-evals >=1.10` under `scripts/evals/` & `tests/evals/` — Phase 22
+- ✓ **STRUCT-02 / CLEANUP-02**: Strict 7-layer DAG (`5` `import-linter` contracts), hard-split of 6 >1,500-LOC monoliths, `xenon --max-absolute B` (`CC <= 10`) repo-wide, `ContextManager` auto-compaction, `D-09` DRY leaves & doc/codebase-map resync — Phase 23
 
-### Active (`v2.0` — Phases 13–23, see `.planning/REQUIREMENTS.md`)
+### Active
 
-- [x] **UPSTREAM-01** (Phase 13): Resync onto `strands-agents >=1.65` & `strands-harness >=0.4`, adapt `InjectedBlock` + `Model.model_info`, retire `#5166`/`#5158` shims, enable `streaming=False` for `_NO_STREAMING_TOOLS`
-- [x] **MODEL-06** (Phase 14): First-class `google/` Gemini (`gemini` extra), Box-compatible provider-aware startup preflight, `reasoningSignature` / `_vendor_family` / `litellm_entry` fixes, AI Studio + Google AI Ultra (\$40–\$100/mo credit) setup docs
-- [x] **MODEL-07 / MODEL-08** (Phase 15): First-class native `openai/` & `anthropic/` APIs (`#17`, `#22` — extras + hints, `ProviderConfig.api_mode` & harness-preserving `base_url`, cache-aware `/cost` & context `%`, `same_provider` thinking & `SummaryBlock` isolation, `configure_openai_for_model` guard + `strands-agents/harness-sdk#6522`, live `/v1/models` discovery & Anthropic metadata cache, live `driver.py o1` `O1 PASS` & `driver.py an1` `AN1 PASS` & `docs/QUICKSTART.md`)
-- [x] **MODEL-09** (Phase 16): First-class Meta Model API (`api.meta.ai` / Muse — `#21`, empirical `/v1/responses` vs `/v1/messages` probe, upstream `strands-agents/harness-sdk` `meta/` proposal + `model_info.json`, thin adapter, `MODEL_API_KEY` preflight, `/model` discovery, multimodal `_MEDIA_LESS` fix, contributor cache `/cost`)
-- [x] **UPSTREAM-02** (Phase 17): Migrate `routing/` engine transports onto `strands.decisions.DecisionModel` while preserving `apply_model_action`, `0.62`/`0.04` gate, two-call effort flow & `/cost` actuals
-- [x] **SKILL-03** (Phase 18): Remote skills marketplaces + `./.agent/skills-lock.json` SHA/hash installer into `./.agent/skills-marketplaces/` under deny-first safeguards
-- [x] **SANDBOX-01** (Phase 19): Strands Box (`v0.3.1+`) Linux wrapper workflow (`box.toml` + Dogwood `policy.dw`, 8-provider + `--allow-github-skills` egress profiles, temporal rule + scoped `D-05` revisit, `STRANDS_BOX=1` `codeact_shell` alignment)
-- [x] **HARDEN-01** (Phase 19.1): `PolicyGateHandler(InterventionHandler)` & `policy/core.py` P0 security hardening, shared atomic `mkstemp`/`0o600`/symlink helper across all writers, `ui/console.py` markup/lock hardening, and `CurateQueue`/`/btw`/`subagent` fixes
-- [x] **PARITY-01** (Phase 19.2): Session-sticky toggle unification + `config.yaml` consolidation, `/diff`/`/resume` UX parity, retiring `engine.primary` + 5-engine `/route` & `/cost` symmetry, 8-provider `bedrock-mantle`/`base_url`/discovery parity, `requires-python >=3.11`, `httpx`/`ollama`/`_SDK_EXTRA_HINTS`, hermetic `conftest.py` & CI extras
-- [x] **SANDBOX-02** (Phase 20): Crash-isolated Rust Python VM (`pydantic-monty`) replacing in-process `smolagents` in `strands_code_cli` with `read`/`write`/`edit`/`shell` callbacks & Strands Box alignment
-- [x] **LOOP-06 / TOOL-05 / REVIEW-01** (Phase 21): Isolated UX modules (`/help`, gitignore-confined `@file` / `/file` attachment picker + `"document"` switch conversion, Python-collected read-only `/review`)
-- [x] **EVAL-01** (Phase 22): `strands-agents-evals >=1.10` regression & Crescendo/GOAT/PAIR red-team suite under `scripts/evals/` + `tests/evals/`
-- [x] **STRUCT-02 / CLEANUP-02** (Phase 23): `v2.0` Structural Review + Hygiene — 7-layer DAG untangling & 5 `import-linter` contracts, breakup of 6 oversized modules & repo-wide `xenon --max-absolute B` (`CC <= 10`), dead `v1.0` shim sweep, DRY consolidation onto `platform_io`, and repo-wide docs resync
+None — run `/gsd-new-milestone` to define next milestone requirements (see `Future (v2.1+)` below and archived [v2.0 Requirements](milestones/v2.0-REQUIREMENTS.md)).
 
 ### Future (`v2.1+`)
 
@@ -111,6 +112,11 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 | D-14 append-back: side exchange lands in main history at boundary | One conversation matches the user mental model; fences + /btw identity preserve attribution | ✓ Good (live-verified, Phase 7) |
 | User-ordered decision engines, native-first when keyed | Fixed priority couldn't express key-absent fallback; ordered list + live-ping validate keeps setup honest | ✓ Good (Phase 9) |
 | Native spend computed code-side at published rate | Native usage carries no cost field; input×$0.042/1M with a computed-rate marker beats silent $0 | ✓ Good (Phase 9) |
+| Direct `PolicyGateHandler(InterventionHandler)` keyed by `id(agent)` | Replaces legacy `PolicyHumanInTheLoop` + `DENY:` smuggling + global `_ACTIVE`; enables per-agent `read_only_agents` and safe `/btw`/`subagent` concurrency | ✓ Good (Phase 19.1) |
+| Crash-isolated `pydantic-monty` Rust Python VM in `strands_code_cli` | Eliminates in-process `smolagents` memory tampering across all 3 CLI REPL sites while keeping `strands_code_agent/` byte-pristine (`D-24`) | ✓ Good (Phase 20) |
+| Scoped `D-05` revisit for external host-side Dogwood inside Strands Box | Allows deterministic OS-level `policy.dw` egress/temporal enforcement underneath Python HITL while keeping in-process CLI rules TOML+Python only | ✓ Good (Phase 19) |
+| Converge routing transports onto `DecisionModel` keeping `apply_model_action` | Reuses upstream `strands.decisions` transports while preserving `convert_history()`, `RichHistory`, `0.62`/`0.04` gating, and hold-on-failure | ✓ Good (Phase 17) |
+| Strict 7-layer DAG (`5` `import-linter` contracts) + `xenon --max-absolute B` | Eliminates inter/intra-package cycles, keeps all 6 monoliths hard-split with zero facades, and enforces `CC <= 10` across CLI, tests, and scripts | ✓ Good (Phase 23) |
 
 ## Evolution
 
@@ -130,4 +136,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-28 — Phase 23 complete (`STRUCT-02`, `CLEANUP-02`; all `v2.0` Phases 13–23 shipped and verified)*
+*Last updated: 2026-11-28 — Milestone v2.0 archived (tag v2.0)*
