@@ -72,7 +72,7 @@ def _reject_control_chars(value: str, label: str) -> str:
 
 def _validate_region(region: str) -> str:
     cleaned = _reject_control_chars(region.strip(), "AWS region")
-    if not REGION_RE.match(cleaned):
+    if not REGION_RE.fullmatch(cleaned):
         raise ValueError(f"Invalid AWS region {region!r}")
     return cleaned
 

@@ -96,7 +96,11 @@ from strands_code_cli.model.model_switch import (
 )
 from strands_code_cli.model.provider_config import ProviderConfig
 from strands_code_cli.model.provider_id import provider_of
-from strands_code_cli.platform_io import ensure_private_dir, refuse_symlink
+from strands_code_cli.platform_io import (
+    APP_CONFIG_DIR_NAME,
+    ensure_private_dir,
+    refuse_symlink,
+)
 from strands_code_cli.policy.codeact import (
     CodeactState,
     CodeactStint,
@@ -137,7 +141,7 @@ def _history() -> History:
         import platformdirs
 
         cache = ensure_private_dir(
-            Path(platformdirs.user_cache_dir("strands-code")),
+            Path(platformdirs.user_cache_dir(APP_CONFIG_DIR_NAME)),
             "cache dir",
             mode=0o700,
             max_ancestors=1,

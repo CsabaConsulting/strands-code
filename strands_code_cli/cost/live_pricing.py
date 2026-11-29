@@ -29,7 +29,12 @@ from typing import Any
 
 import platformdirs
 
-from strands_code_cli.platform_io import atomic_write_text, refuse_symlink
+from strands_code_cli.platform_io import (
+    APP_CONFIG_DIR_NAME,
+    REGION_RE,
+    atomic_write_text,
+    refuse_symlink,
+)
 
 CACHE_TTL_SECONDS = 24 * 3600
 """Disk-cache freshness for both live sources."""
@@ -75,7 +80,7 @@ def _cache_dir() -> Path:
     override = os.environ.get("STRANDS_CODE_CACHE_DIR")
     if override:
         return Path(override)
-    return Path(platformdirs.user_cache_dir("strands-code"))
+    return Path(platformdirs.user_cache_dir(APP_CONFIG_DIR_NAME))
 
 
 _cooldown_until: dict[str, float] = {}
@@ -94,15 +99,12 @@ def _reset_cooldowns() -> None:
     _cooldown_until.clear()
 
 
-_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-\d+$")
-
-
 def _valid_region(region: str | None) -> str | None:
     """Return ``region`` iff it matches a canonical AWS region slug, else None."""
     if not isinstance(region, str):
         return None
     cleaned = region.strip()
-    return cleaned if _REGION_RE.fullmatch(cleaned) else None
+    return cleaned if REGION_RE.fullmatch(cleaned) else None
 
 
 def _read_cache(path: Path) -> dict[str, Any] | None:
