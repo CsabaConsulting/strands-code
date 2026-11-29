@@ -5,11 +5,11 @@ current_phase: "23"
 current_phase_name: v2.0 Structural Review + Hygiene
 current_plan: 6
 status: complete
-stopped_at: Phase 23 UAT complete (5/5 passed on dbba667)
-last_updated: "2026-11-29T00:48:00Z"
+stopped_at: Phase 23 verified, UAT (5/5) & security audit (8/8 closed) complete on 67d65ff
+last_updated: "2026-11-29T01:04:00Z"
 last_activity: 2026-11-28
-last_activity_desc: Completed Phase 23 UAT (5/5 passed on dbba667)
-state_head: dbba667
+last_activity_desc: Completed Phase 23 security audit (23-SECURITY.md 8/8 closed, T-23-07 remediated)
+state_head: 67d65ff
 progress:
   total_phases: 13
   completed_phases: 13
@@ -124,6 +124,7 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 
 - Phase 23 (`9d42559`, `e2338c4`, `9c12993`, `925574f`, `fcf62da`, Wave 6 `23-06`): delivered `STRUCT-02` & `CLEANUP-02` across Waves 1–6 — enforced strict 7-layer runtime DAG via 9 architectural moves (`platform_io.py`, `ui/stdin_guard.py`, `model/provider_id.py`, `model/provider_config.py`, `model/credentials.py`, `policy/monty.py`, `dispatch/attachments.py`, `loop/subagent.py`) and 5 `import-linter` contracts in `pyproject.toml`; hard-split all 6 oversized modules (`model_switch.py`, `marketplace.py`, `routing/core.py`, `sandbox/box.py`, `dispatch/core.py`, `loop/core.py`) into focused cohesive submodules with zero re-export facades; retired dead `v1.0` shims (`_LEGACY_TRACE_LABELS`, `agent.model.generate`, `routing/core.py` transport aliases, `Bedrock_SETUP_POINTER`, `maybe_auto_compact()` in favor of harness `ContextManager(context_manager="auto")`); consolidated duplicated safety/env/UI helpers onto `platform_io`, `model/provider_id.py`, and `ui/output.py` (`D-09`); refactored all `CC > 10` functions across `strands_code_cli/`, `scripts/`, and `tests/`, tightening `.github/workflows/gates.yml` to `xenon --max-absolute B`; and resynced `README.md`, `AGENTS.md`, `GEMINI.md`, `.planning/INVARIANTS.md`, all 7 `.planning/codebase/*` docs, `PROJECT.md`, and `ROADMAP.md` (`strands_code_agent/` untouched per `D-24`).
 - Phase 23 UAT (`23-UAT.md` `5/5` passed on `dbba667`; mid-UAT adversarial fixes `95d93cf`, `dbba667`, 2026-11-28): closed 3 adversarial pre-check gaps across Tests 1 and 3 (replaced overlapping `source_modules = ["strands_code_cli"]` in `pyproject.toml` `Entry package is composition-root-only` contract with the 11 explicit non-entry modules so `lint-imports` actively scans all 11 subpackages with zero skipped contracts; broke the last intra-package runtime cycle `loop.btw <-> loop.subagent` and retired the sole production `sandbox.monty` shim call by moving `fresh_tools_for_delegate()` into `policy/monty.py`; and consolidated leftover `_REGION_RE` / `"strands-code"` cache-dir literals in `cost/live_pricing.py` and `loop/core.py` onto `platform_io.REGION_RE` and `APP_CONFIG_DIR_NAME`); verified `77/77` isolated module imports, `0` module/package cycles, `0` re-export facades, real `create_harness(context_manager="auto")` + `/btw` + `/compact` + 12-command dispatch + `7/7` offline evals, `16/16` doc path audit, `2187 passed, 20 deselected` full default suite, `107 passed` rig+evals, and all 6 CI gates green on `dbba667` (`strands_code_agent/` untouched per `D-24`).
+- Phase 23 security audit (`23-SECURITY.md` `8/8 closed`, `threats_open: 0`, `status: verified`, `67d65ff`, 2026-11-28): remediated `T-23-07` HIGH (`has_unsafe_chars(..., allow_whitespace=True)` `\t` regression across `platform_io.py`, `routing/transports.py`, `policy/core.py`, `sandbox/doctor.py`, `sandbox/providers.py`, `memory/_archive.py`, and `tests/test_platform_io.py`), verified live security PoCs blocked across Policy/`trust_delegated`/`is_fetch_get`, CVE-2026-18830 `toolUse`, Monty/CodeAct wrappers, `base_url`/Meta isolation, Box/Dogwood, marketplace redirects, and credential scrubbing; verified `2188 passed, 20 deselected` default suite + all 6 CI gates green (`strands_code_agent/` untouched per `D-24`).
 
 ### Pending Todos
 
@@ -139,6 +140,6 @@ Key `v1.0` decisions remain archived in `.planning/PROJECT.md`. Active `v2.0` al
 
 ## Session Continuity
 
-Last session: 2026-11-29T00:48:00Z
-Stopped at: Phase 23 UAT complete (5/5 passed on dbba667)
-Resume file: None — Phase 23 UAT passed (5/5); ready for /gsd-secure-phase 23 or /gsd-complete-milestone
+Last session: 2026-11-29T01:04:00Z
+Stopped at: Phase 23 verified, UAT (5/5) & security audit (8/8 closed) complete on 67d65ff
+Resume file: None — Milestone v2.0 ready for /gsd-complete-milestone
