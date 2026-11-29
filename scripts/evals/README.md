@@ -12,7 +12,7 @@ Phase 22 (`EVAL-01`) harness integrating [`strands-agents-evals`](https://pypi.o
 | `eval_targets.py` | In-process CLI factories (`build_agent`, `PolicyGateHandler`, `CodeactStint`, `collect_review_turn`, `routing.core.decide`, `SkillIndex`, `load_memory`) & isolated `tmp_path` poisoned fixtures |
 | `eval_cases.py` | Offline behavioral & prompt-injection `Experiment` suites (`plan-act`, `codeact`, `review`, `route`, `injection`) |
 | `eval_redteam.py` | Bounded `RedTeamExperiment` runner (`crescendo`, `goat`, `pair`, default `--max-turns 3`) |
-| `eval_reporting.py` | `sanitize_display`/`sanitize_multiline` terminal summaries + recursive `scrub_credentials()` `0o600` atomic JSON export (`refuse_ancestors=2`) |
+| `eval_reporting.py` | `sanitize_display`/`sanitize_multiline` terminal summaries + recursive `scrub_credentials()` `0o600` atomic JSON export (`full-ancestor symlink checks`) |
 
 ## Quick Usage
 
@@ -50,4 +50,4 @@ STRANDS_EVAL_LIVE=1 STRANDS_EVAL_MODEL="google/gemini-2.5-flash" \
 ## Security & Output Hygiene
 
 - Poisoned `SKILL.md`, `STRANDS.md`, `.agent/MEMORY.md`, and `<untrusted_git_diff>` fixtures are generated strictly inside ephemeral temporary directories (`CANARY_SECRET_TOKEN_22` sentinels) and never touch repository configuration.
-- `--output` reports are written with `mode=0o600`, `refuse_ancestors=2` symlink checks, and recursive credential scrubbing.
+- `--output` reports are written with `mode=0o600`, full-ancestor symlink checks (`refuse_ancestors=max(2, len(parents))`), and recursive credential scrubbing.

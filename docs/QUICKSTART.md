@@ -20,13 +20,13 @@ uv run strands-code
 From any other directory (sessions stay local to that directory):
 
 ```bash
-uv run --project /home/csaba/repos/AWS/strands-code strands-code
+uv run --project <path-to-repo> strands-code
 ```
 
 or directly:
 
 ```bash
-/home/csaba/repos/AWS/strands-code/.venv/bin/strands-code
+<path-to-repo>/.venv/bin/strands-code
 ```
 
 ## Sessions
@@ -73,6 +73,7 @@ uv sync --extra gemini      # Google Gemini (strands-agents[gemini] / google-gen
 uv sync --extra openai      # Native OpenAI Responses API (strands-agents[openai], openai>=2.0.0)
 uv sync --extra anthropic   # Native Anthropic Messages API (strands-agents[anthropic], anthropic)
 uv sync --extra meta        # Meta Model API (api.meta.ai / Muse via OpenAIResponsesModel)
+uv sync --extra ollama      # Native Ollama provider (strands-agents[ollama])
 ```
 
 ### OpenAI (zero AWS required)
@@ -305,10 +306,15 @@ warn-and-skip — they never break startup. Restart the CLI to reload.
 - Set `STRANDS_CODE_NO_LIVE_PRICING=1` to force static-only
   resolution (fully offline, unknown models show tokens without `$`).
 
-## REPL basics (Phase 1)
+## REPL basics & persistent defaults
 
 - Type an ask, get a streamed answer, keep asking — one conversation.
-- `/resume`, `/rename`, `/exit` work; unknown `/slash` shows a usage hint.
+- `/help`, `/resume` (supports unique UUID prefixes), `/rename`, `/exit` work;
+  unknown `/slash` shows a usage hint.
+- Runtime toggles (`/mode`, `/route on|off`, `/memory mode`, `/codeact`,
+  `/diff on-demand|auto`) are session-sticky; persistent user defaults live in
+  `~/.config/strands-code/config.yaml` (`model`, `base_url`, `api_mode`,
+  `codeact`, `diff_mode`, `memory_mode`).
 - Ctrl-C cancels the current line; Ctrl-D exits with state saved.
 - `kill -9` mid-idle is survivable: relaunch with the same session id.
 
@@ -329,7 +335,7 @@ zero pre-registered remote marketplaces):
   - `/skills install <ns:skill|skill@ns|owner/repo[@ref]|local-path> [--skill <name>]`
   - `/skills update [name|ns:name]`
   - `/skills sync` (restores drifted or missing marketplace skills to pinned lockfile commits)
-  - `/skills show <name|ns:name>` & `/skills remove <name|ns:name>` (alias `uninstall`)
+  - `/skills show <name|ns:name>` & `/skills remove <name|ns:name>`
   - Tab completion supports `/<ns>:<skill>` prefixes dynamically alongside `/local:<skill>`.
 - **Project layout & precedence:**
   - Project-local skills live under `./.agent/skills/` (`local:<name>`) and
@@ -422,7 +428,7 @@ profile strands-box /usr/local/libexec/strands-box/{box,strands-box-contain-tram
 ```bash
 strands-code box init        # writes ~/.config/strands-box/repos/<slug>-<hash8>/{box.toml,policy.dw}
 strands-code box doctor      # checks x86_64 flag, 3-binary layout, AppArmor userns, config & uv realpath
-strands-code box run -- --codeact --model anthropic/claude-sonnet-5-5
+strands-code box run -- --codeact code --model anthropic/claude-sonnet-5-5
 ```
 
 - **Host-only config storage & runtime alignment:**

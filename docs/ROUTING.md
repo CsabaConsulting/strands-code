@@ -26,9 +26,10 @@ exactly as before.
   (`/v1/systemone`, needs Ollama ≥0.35 plus a decision-model pull), and
   the native TypeSafe engine (`POST https://api.typesafe.ai/v1/systemone`,
   keyed by env-only `TYPESAFE_API_KEY`, pinned to `jev-1.13.0`).
-  Config-only opt-in engines add `decisions_api` (`decisionapi.net`,
+  All 5 engines — including `decisions_api` (`decisionapi.net`,
   keyed by `JEV_API_KEY`, defaulting to `~typesafe/jev-latest`) and `llm`
-  (any configured `provider/model` via `engine.llm_model`).
+  (any configured `provider/model` via `engine.llm_model`) — are configurable
+  directly via `/route setup` or `routing.yaml`.
   The chain follows your ordered engines list, then holds the
   current model — no heuristic ever picks a model, and a short ask
   can still mean deep work.
@@ -48,13 +49,14 @@ exactly as before.
 ## Quick start
 
 1. Run `/route setup` and follow the guided flow: scope, an ordered
-   engines list, candidate picks from the live OpenRouter chat catalog,
+   engines list across all 5 engines (`native`, `decisions_api`, `openrouter`,
+   `local`, `llm`), candidate picks from the live OpenRouter chat catalog,
    model ids for the listed engines only (an explicit decision-model
    choice from the separate decisions catalog, your Ollama tag, the
-   pinned Jev list), then your directives. Setup proposes an order
-   from availability — native first when the TypeSafe key is present,
-   else OpenRouter then local — and the native engine stays hidden
-   until the key exists; an empty line accepts the proposal.
+   pinned Jev list, or `llm_model`), then your directives. Setup auto-detects
+   available keys — proposing `native` when `TYPESAFE_API_KEY` is set and
+   `decisions_api` when `JEV_API_KEY` is set, alongside `openrouter` and
+   `local` — and an empty line accepts the proposal.
 2. Run `/route validate` to check the written file.
 3. Ask normally — each ask routes pre-turn. `/route off` disables routing for
    the session; `/route on` re-enables it; `/route status` reports the toggle
@@ -95,17 +97,17 @@ verdict logs the serving snapshot so moves stay visible).
 Minor-only (`jev-1.13`) and prefixed (`typesafe/jev-1.13`) forms are
 invalid on native and 400; use the pin.
 
-## Opt-in `decisions_api` & `llm` engines
+## `decisions_api` & `llm` engines
 
-Both extra `DecisionModel` engines are **config-only opt-in** in
-`routing.yaml` (neither joins `/route setup` or default fallback chains,
-and `/route validate` makes zero network calls for them):
+Both extra `DecisionModel` engines can be configured via `/route setup` or
+manually in `routing.yaml` (`/route validate` makes zero network calls for
+them):
 
 - **`decisions_api` (`decisionapi.net`, `JEV_API_KEY`):** multi-provider
   System One aggregator backed by `DecisionsAPIDecisionModel`,
   defaulting to `~typesafe/jev-latest` (override via
   `engine.decisions_api_model`), participating in `0.62`/`0.04`
-  probability gating, reporting `$0.0000` in `/cost`, and emitting a
+  probability gating, reporting `cost n/a` in `/cost`, and emitting a
   one-line skip note when listed without `JEV_API_KEY`. Use `JEV_API_KEY`
   for `decisionapi.net` and `TYPESAFE_API_KEY` for direct TypeSafe
   (`api.typesafe.ai`) — the keys do not collide. Note: free models such
