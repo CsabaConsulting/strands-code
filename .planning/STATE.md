@@ -5,11 +5,11 @@ current_phase: "25"
 current_phase_name: REPL Loop, Subagent, History, Cost & Session Stabilization
 current_plan: 3
 status: verified
-stopped_at: Phase 25 verified PASSED (25-VERIFICATION.md)
-last_updated: "2026-11-30T15:01:00Z"
+stopped_at: Phase 25 UAT passed (4/4 on 09f3ecc)
+last_updated: "2026-11-30T18:30:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Verified Phase 25 (PASSED, 4/4 criteria, 16/16 findings, 5/5 reqs on 3dae586)
-state_head: 3dae586
+last_activity_desc: Completed Phase 25 UAT (4/4 passed on 09f3ecc; closed 3 adversarial pre-check gaps)
+state_head: 09f3ecc
 progress:
   total_phases: 6
   completed_phases: 2
@@ -24,7 +24,7 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25 verified (`PASSED`) — ready for `/gsd-verify-work 25` (or `/gsd-validate-phase 25`)
+**Current focus:** Phase 25 UAT passed (`4/4` on `09f3ecc`) — ready for `/gsd-secure-phase 25` or `/gsd-validate-phase 25`
 
 ## Current Position
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T15:01:00Z
-Stopped at: Phase 25 verified PASSED (25-VERIFICATION.md)
-Resume file: None — Run /gsd-verify-work 25 next
+Last session: 2026-11-30T18:30:00Z
+Stopped at: Phase 25 UAT passed (4/4 on 09f3ecc)
+Resume file: None — Run /gsd-secure-phase 25 or /gsd-validate-phase 25 next
