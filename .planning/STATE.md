@@ -6,9 +6,9 @@ current_phase_name: v2.0 Structural Review + Hygiene
 current_plan: 6
 status: archived
 stopped_at: Milestone v2.0 archived (tag v2.0)
-last_updated: "2026-11-30T00:45:00Z"
+last_updated: "2026-11-30T01:05:00Z"
 last_activity: 2026-11-29
-last_activity_desc: Captured vSR-inspired routing enhancements and same-model routed effort bug todos
+last_activity_desc: Captured 40 full-codebase audit bugs into 4 pending todos
 state_head: b941381
 progress:
   total_phases: 13
@@ -49,6 +49,10 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ### Pending Todos
 
+- [Fix policy, security, and symlink-boundary bugs (6 findings)](todos/pending/2026-11-29-fix-policy-security-bugs.md) (`policy`, high — `scope.py` parent-dir widen, `git fetch --upload=`, `env -S` deny bypass, symlink root/attachment/scan edge bugs)
+- [Fix routing setup, model validation, and provider endpoint bugs (10 findings)](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (`routing`, high — `/route setup` missing `levels` & unprefixed OpenRouter IDs, `litellm/` custom `base_url` key, `OPENAI_BASE_URL` `api_mode: chat`, chain skip/validation/discovery)
+- [Fix REPL loop, subagent, history, cost, and session bugs (16 findings)](todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md) (`loop`, high — subagent REPL cleanup & `/btw` exit deadlock, `/btw` history/clear loss, memory revise loop, media `bytes` token inflation, `compact_messages` Bedrock alternation, `toolResult` media placeholders, `SessionIndex` clobber)
+- [Fix sandbox box-init, skills, and slash-dispatch bugs (8 findings)](todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (`sandbox`, high — `LITELLM_API_KEY` secret ref & cross-repo venv in `box init`, writable `.venv` tool fallback, uncaught `ValueError` in slash handlers, slash refs & `SkillIndex.remove`)
 - [Fix same-model routed effort not applied to agent.model](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (`routing`, high — `_route_pre_turn`, `_apply_side_pick`, `validate_routed_effort`)
 - [vSR-inspired model routing and thinking effort enhancements](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (`routing`, medium — modality/context pre-filtering, SAAR cache-stickiness, `user_feedback` escalation, 1-RTT joint decision, declarative capability table)
 - Monitor upstream issues `strands-agents/harness-sdk#6510` (`configure_gemini_for_model`), `#6521` (auto-retiring `build_meta_model`), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/resolve.py` once upstream `_openai_levels` releases, keeping `bedrock-mantle/openai.*` until upstream Mantle follow-up).
