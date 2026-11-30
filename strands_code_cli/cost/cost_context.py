@@ -935,6 +935,15 @@ def _tool_result_chars(content: Any) -> int:
     return sum(_tool_result_item_chars(item) for item in content)
 
 
+def _reasoning_block_chars(reasoning: Any) -> int:
+    """Count string text characters inside a ``reasoningContent`` payload safely."""
+    if not isinstance(reasoning, dict):
+        return 0
+    rt = reasoning.get("reasoningText")
+    text = rt.get("text") if isinstance(rt, dict) else None
+    return len(text) if isinstance(text, str) else 0
+
+
 def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
     chars = _extra_block_chars(block, include_injected=include_injected)
     text = block.get("text")
@@ -948,9 +957,7 @@ def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
     tool_result = block.get("toolResult")
     if isinstance(tool_result, dict):
         chars += _tool_result_chars(tool_result.get("content"))
-    reasoning = block.get("reasoningContent")
-    if isinstance(reasoning, dict):
-        chars += len(str(reasoning.get("reasoningText", {}).get("text", "")))
+    chars += _reasoning_block_chars(block.get("reasoningContent"))
     return chars
 
 

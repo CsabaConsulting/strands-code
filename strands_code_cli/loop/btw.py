@@ -374,6 +374,15 @@ class BtwContext:
     live_future: Any = None
     live_question: str | None = None
     approval_announced: bool = False
+    discard_futures: set[int] = field(default_factory=set)
+
+    def drain_spawn_queue(self) -> None:
+        """Discard queued side questions (e.g., on /clear)."""
+        while True:
+            try:
+                self.spawn_queue.get_nowait()
+            except queue.Empty:
+                return
 
     @property
     def has_live(self) -> bool:

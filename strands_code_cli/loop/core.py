@@ -578,14 +578,19 @@ def _emit_skill_match_note(skills: Any, action: str, text: str) -> None:
 
 
 def _reset_btw_on_clear(btw: BtwContext | None) -> None:
-    """Wipe completed and stale side-channel state when /clear resets history."""
+    """Wipe completed, queued, and in-flight side-channel state on /clear."""
     if btw is None:
         return
     btw.pending.clear()
+    btw.drain_spawn_queue()
     btw.done = False
     btw.cancel_targets = ()
     btw.approval_announced = False
-    if not btw.has_live:
+    if btw.has_live:
+        btw.discard_futures.add(id(btw.live_future))
+        btw.cancel_event.set()
+        _cancel_agent_background_tasks(btw.live_agent)
+    else:
         btw.running.clear()
 
 

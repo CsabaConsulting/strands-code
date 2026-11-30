@@ -2248,3 +2248,54 @@ class TestBtwErrorCancelAndClearHygiene:
         assert btw.cancel_targets == ()
         assert btw.approval_announced is False
         assert not btw.running.is_set()
+
+    def test_clear_discards_inflight_outliving_btw_and_drains_spawn_queue(
+        self, tmp_path
+    ):
+        import strands_code_cli.loop.core as loop_mod
+        from strands_code_cli.loop.history import RichHistory
+        from strands_code_cli.policy.mode import ModeState
+        from strands_code_cli.session.session_index import SessionIndex
+
+        _broker, _spawn, btw = _btw_turn_env()
+        gate = threading.Event()
+        btw.submit("queued before clear")
+
+        def _slow_side():
+            gate.wait(timeout=2.0)
+            return "PRE_CLEAR_SIDE_ANSWER"
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(_slow_side)
+            btw.attach_live(object(), fut, "pre-clear question")
+
+            index = SessionIndex(tmp_path / "idx")
+            sid = index.mint()
+            agent = SimpleNamespace(
+                messages=[{"role": "user", "content": [{"text": "old"}]}]
+            )
+            agent.messages.clear()
+            loop_mod._handle_reply_action(
+                agent,
+                "Cleared.",
+                ModeState(),
+                "/clear",
+                sid,
+                index,
+                RichHistory(),
+                tmp_path / "rich.json",
+                btw=btw,
+            )
+            assert btw.cancel_event.is_set()
+            assert btw.spawn_queue.empty()
+
+            gate.set()
+            fut.result(timeout=2.0)
+            turns: list = []
+            loop_mod._drain_idle_btw(
+                agent, btw, None, "anthropic/claude-sonnet-4-5", turns
+            )
+            assert agent.messages == []
+            assert btw.pending == []
+            assert turns == []
+            assert btw.discard_futures == set()

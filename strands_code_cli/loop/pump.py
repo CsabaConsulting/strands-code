@@ -177,13 +177,27 @@ def _result_text(agent: Any, result: Any) -> str:
     return ""
 
 
+def _consume_discarded_btw(future: Any) -> None:
+    """Await a discarded pre-/clear side future quietly without propagating errors."""
+    try:
+        future.result()
+    except Exception:  # noqa: BLE001 — discarded side result is intentionally ignored
+        pass
+
+
 def _finish_btw_turn(
     btw: BtwContext, btw_agent: Any, future: Any, question: str
 ) -> None:
     """Reap one side turn: hold its Q&A for the boundary flush."""
     from strands_code_cli.model.model_switch import model_id_of
 
+    future_id = id(future)
+    discard_futures = getattr(btw, "discard_futures", None)
+    discarded = bool(discard_futures and future_id in discard_futures)
     try:
+        if discarded:
+            _consume_discarded_btw(future)
+            return
         try:
             result = future.result()
         except Exception as exc:  # noqa: BLE001 — side failure must never fail the main turn
@@ -200,6 +214,8 @@ def _finish_btw_turn(
         )
         btw.done = True
     finally:
+        if discard_futures is not None:
+            discard_futures.discard(future_id)
         _teardown_btw_agent(btw_agent)
 
 

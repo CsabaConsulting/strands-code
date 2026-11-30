@@ -150,6 +150,14 @@ def _warn_dropped_reasoning(
     )
 
 
+def _has_redacted_content(payload: dict[str, Any]) -> bool:
+    """True when ``redactedContent`` carries non-empty bytes or non-blank text."""
+    redacted = payload.get("redactedContent")
+    if isinstance(redacted, (bytes, bytearray)):
+        return len(redacted) > 0
+    return isinstance(redacted, str) and bool(redacted.strip())
+
+
 def _convert_reasoning_block(
     block: dict[str, Any], new_id: str, reasoning_ok: bool
 ) -> dict[str, Any] | None:
@@ -172,7 +180,7 @@ def _convert_reasoning_block(
     text = raw_text if isinstance(raw_text, str) else ""
     sig = reasoning_text.get("signature")
     signed = isinstance(sig, str) and bool(sig.strip())
-    if reasoning_ok and (signed or "redactedContent" in payload):
+    if reasoning_ok and (signed or _has_redacted_content(payload)):
         return copy.deepcopy(block)
     _warn_dropped_reasoning(new_id, text, reasoning_ok, signed)
     if text.strip():

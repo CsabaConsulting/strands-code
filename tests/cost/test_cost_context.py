@@ -1987,3 +1987,17 @@ def test_price_table_handles_corrupt_fetched_at_and_negative_slots(
     assert "good/or" in table
     assert "neg/or" not in table
     assert "openrouter/auto" not in table
+
+
+def test_estimate_messages_tokens_handles_null_and_binary_reasoning_blocks():
+    msgs = [
+        {
+            "role": "assistant",
+            "content": [
+                {"reasoningContent": {"reasoningText": None}},
+                {"reasoningContent": {"reasoningText": {"text": None}}},
+                {"reasoningContent": {"redactedContent": b"\x00" * 5000}},
+            ],
+        }
+    ]
+    assert cost_context.estimate_messages_tokens(msgs) == 0

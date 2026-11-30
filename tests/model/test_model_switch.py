@@ -6041,3 +6041,42 @@ class TestHist01NestedToolResultAndReasoningEdges:
             {"role": "user", "content": [{"text": "u1"}, {"text": "u2"}]},
             {"role": "assistant", "content": [{"text": "a2"}]},
         ]
+
+    @pytest.mark.parametrize("redacted", [None, b"", "   "])
+    def test_empty_redacted_content_drops_on_same_vendor_switch(self, redacted):
+        src = [
+            {"role": "user", "content": [{"text": "u1"}]},
+            {
+                "role": "assistant",
+                "content": [{"reasoningContent": {"redactedContent": redacted}}],
+            },
+            {"role": "user", "content": [{"text": "u2"}]},
+            {"role": "assistant", "content": [{"text": "a2"}]},
+        ]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = convert_history(
+                src,
+                "anthropic/claude-sonnet-4-5",
+                "anthropic/claude-opus-4-5",
+            )
+        assert out == [
+            {"role": "user", "content": [{"text": "u1"}, {"text": "u2"}]},
+            {"role": "assistant", "content": [{"text": "a2"}]},
+        ]
+
+        keep_src = [
+            {"role": "user", "content": [{"text": "u1"}]},
+            {
+                "role": "assistant",
+                "content": [{"reasoningContent": {"redactedContent": b"\x01\x02"}}],
+            },
+        ]
+        kept = convert_history(
+            keep_src,
+            "anthropic/claude-sonnet-4-5",
+            "anthropic/claude-opus-4-5",
+        )
+        assert (
+            kept[1]["content"][0]["reasoningContent"]["redactedContent"] == b"\x01\x02"
+        )
