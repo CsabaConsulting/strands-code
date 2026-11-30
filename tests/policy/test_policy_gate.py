@@ -1456,3 +1456,57 @@ class TestWave2HardeningInvariants:
         )
         assert gate._preview_roots(tmp_path, "write") == []
         assert gate._render_mutation_diff("write", {"path": ""}) is None
+
+    def test_register_agent_cancel_tag_propagates_btw_cancel_to_subagent_wait(self):
+        broker = ApprovalBroker()
+        gate = PolicyGateHandler(policy_loader=PolicyConfig.load, broker=broker)
+        main_agent, side_agent, child_agent = _FakeAgent(), _FakeAgent(), _FakeAgent()
+        gate.bind_main_agent(main_agent)
+        gate.register_agent(side_agent, "btw")
+        gate.register_agent(child_agent, "subagent", cancel_tag="btw")
+        assert gate.tag_for(child_agent) == "subagent"
+        assert gate.cancel_tag_for(child_agent) == "btw"
+        assert gate.cancel_tag_for(side_agent) == "btw"
+        assert gate.cancel_tag_for(main_agent) == "main"
+
+        main_cancel, btw_cancel = threading.Event(), threading.Event()
+        broker.register_cancel("main", main_cancel)
+        broker.register_cancel("btw", btw_cancel)
+        result_box = _run_child_gate_abort(
+            gate, broker, child_agent, main_cancel, btw_cancel
+        )
+        assert not main_cancel.is_set()
+        assert len(result_box) == 1
+        assert isinstance(result_box[0], TurnCancelled)
+
+        gate.register_agent(child_agent, "subagent")
+        assert gate.cancel_tag_for(child_agent) == "subagent"
+        gate.register_agent(child_agent, "subagent", cancel_tag="btw")
+        gate.unregister_agent(child_agent)
+        assert gate.cancel_tag_for(child_agent) == "subagent"
+
+
+def _run_child_gate_abort(gate, broker, child_agent, main_cancel, btw_cancel):
+    result_box: list[Any] = []
+    entered = threading.Event()
+    orig_request = broker.request
+
+    def _spy_request(prompt, cancel=None):
+        entered.set()
+        return orig_request(prompt, cancel)
+
+    def _worker():
+        try:
+            _run(gate, _event("shell", {"command": "echo hi"}, agent=child_agent))
+        except BaseException as exc:  # noqa: BLE001
+            result_box.append(exc)
+
+    broker.request = _spy_request
+    with broker.pump(main_cancel):
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        assert entered.wait(timeout=1.0)
+        btw_cancel.set()
+        t.join(timeout=2.0)
+    assert not t.is_alive()
+    return result_box

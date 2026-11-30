@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.1
 current_phase: "25"
 current_phase_name: REPL Loop, Subagent, History, Cost & Session Stabilization
-current_plan: 0
-status: planned
-stopped_at: Phase 25 plans created & verified (25-01..25-03, 25-PLAN-CHECK.md)
-last_updated: "2026-11-30T08:31:00Z"
+current_plan: 3
+status: executed
+stopped_at: Phase 25 executed (25-01..25-03 complete; todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md archived)
+last_updated: "2026-11-30T11:15:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Planned and verified Phase 25 (25-01..25-03, 25-VALIDATION.md, 25-PLAN-CHECK.md)
-state_head: e367baa
+last_activity_desc: Completed Phase 25 Wave 2 (`25-03`: `LOOP-07`, `LOOP-08`) and archived Phase 25 todo
+state_head: ed5041e
 progress:
   total_phases: 6
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 5
-  completed_plans: 2
+  completed_plans: 5
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25 planned & verified (`25-01`..`25-03`, `25-PLAN-CHECK.md` — 0 blockers, 0 warnings) — ready for `/gsd-execute-phase 25`
+**Current focus:** Phase 25 executed (`25-01`..`25-03` complete, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`) — ready for `/gsd-verify-work 25`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Planned (0/3)
-Plan: 0 of 3 in Phase 25
-Status: Planned (`25-01`..`25-03` across Waves 1–2, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`)
-Last activity: 2026-11-30 — Planned & plan-checked Phase 25 (`25-01`, `25-02`, `25-03`, `25-VALIDATION.md`, `25-PLAN-CHECK.md`)
+Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Executed (3/3)
+Plan: 3 of 3 in Phase 25
+Status: Executed (`25-01`..`25-03` complete across Waves 1–2, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`)
+Last activity: 2026-11-30 — Executed Phase 25 (`25-01`..`25-03`) and archived `2026-11-29-fix-loop-history-and-cost-bugs.md`
 
-Progress: [██░░░░░░░░] 17%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
@@ -47,12 +47,11 @@ Progress: [██░░░░░░░░] 17%
 
 All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJECT.md) and [.planning/MILESTONES.md](MILESTONES.md).
 - **Phase 24 (`D-01`..`D-04`):** Closed all 6 policy, security, and symlink-boundary findings (`SEC-01`..`SEC-04`) across `policy/scope.py`, `policy/core.py`, `policy/codeact.py`, `platform_io.py`, `dispatch/attachments.py`, and `memory/memory_file.py`; archived `2026-11-29-fix-policy-security-bugs.md`.
-- **Phase 25 (`D-01`..`D-05`):** Locked per-invocation subagent cleanup & `/btw` cancel/flush ordering, `proposal.body` + accept-only `CurateQueue` removal on boundary `revise`, 0-char binary `toolResult` token estimation + top-summary user replay & fail-soft pricing, nested `toolResult` media conversion + empty-message alternation merge in `convert_history`/`fork_btw_history`, and `fcntl.flock` reload-merge writes for `SessionIndex`.
+- **Phase 25 (`D-01`..`D-05`):** Closed all 16 loop, subagent, `/btw`, memory revise, cost/compaction/pricing, history conversion, and `SessionIndex` findings (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`); archived `2026-11-29-fix-loop-history-and-cost-bugs.md`.
 
 ### Pending Todos
 
 - [Fix routing setup, model validation, and provider endpoint bugs (10 findings)](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (`routing`, high — `/route setup` missing `levels` & unprefixed OpenRouter IDs, `litellm/` custom `base_url` key, `OPENAI_BASE_URL` `api_mode: chat`, chain skip/validation/discovery)
-- [Fix REPL loop, subagent, history, cost, and session bugs (16 findings)](todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md) (`loop`, high — subagent REPL cleanup & `/btw` exit deadlock, `/btw` history/clear loss, memory revise loop, media `bytes` token inflation, `compact_messages` Bedrock alternation, `toolResult` media placeholders, `SessionIndex` clobber)
 - [Fix sandbox box-init, skills, and slash-dispatch bugs (8 findings)](todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (`sandbox`, high — `LITELLM_API_KEY` secret ref & cross-repo venv in `box init`, writable `.venv` tool fallback, uncaught `ValueError` in slash handlers, slash refs & `SkillIndex.remove`)
 - [Fix same-model routed effort not applied to agent.model](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (`routing`, high — `_route_pre_turn`, `_apply_side_pick`, `validate_routed_effort`)
 - [vSR-inspired model routing and thinking effort enhancements](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (`routing`, medium — modality/context pre-filtering, SAAR cache-stickiness, `user_feedback` escalation, 1-RTT joint decision, declarative capability table)
@@ -65,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T08:31:00Z
-Stopped at: Phase 25 plans created & verified (25-01..25-03, 25-PLAN-CHECK.md)
-Resume file: None — Run /gsd-execute-phase 25 next
+Last session: 2026-11-30T11:15:00Z
+Stopped at: Phase 25 executed (25-01..25-03 complete)
+Resume file: None — Run /gsd-verify-work 25 next

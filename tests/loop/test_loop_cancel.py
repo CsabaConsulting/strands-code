@@ -497,3 +497,216 @@ class TestBackgroundCancelAndShutdown:
         assert interp._session is None
         assert stint._interpreter is not None
         assert stint._interpreter._session is None
+
+    def test_close_loop_session_exits_pump_before_side_pool_shutdown_with_btw_subagent(
+        self, tmp_path, monkeypatch
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+
+        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.metrics as loop_metrics_mod
+        from strands_code_cli.policy.core import PolicyConfig, Prompt
+        from strands_code_cli.policy.policy_gate import PolicyGateHandler, TurnCancelled
+        from strands_code_cli.session.session_index import SessionIndex
+
+        monkeypatch.setattr(loop_metrics_mod, "explicit_save", lambda _a: None)
+        monkeypatch.setattr(loop_metrics_mod, "flush_memory", lambda _a: None)
+
+        broker = ApprovalBroker()
+        gate = PolicyGateHandler(policy_loader=PolicyConfig.load, broker=broker)
+        main_agent = type("_Main", (), {"messages": []})()
+        side_agent = type("_Side", (), {"messages": []})()
+        child_agent = type("_Child", (), {"messages": []})()
+        gate.bind_main_agent(main_agent)
+        gate.register_agent(side_agent, "btw")
+        gate.register_agent(child_agent, "subagent", cancel_tag="btw")
+
+        btw = BtwContext(
+            spawn_queue=BtwQueue(),
+            build=lambda q: (None, []),
+            cancel_event=threading.Event(),
+            pending=[],
+        )
+        broker.register_cancel("btw", btw.cancel_event)
+        session_cancel = threading.Event()
+        session_pump = loop_mod._enter_session_pump(broker, session_cancel)
+
+        order: list[str] = []
+        orig_exit = session_pump.__exit__
+
+        def _spy_exit(*args: Any):
+            order.append("pump-exit")
+            return orig_exit(*args)
+
+        monkeypatch.setattr(session_pump, "__exit__", _spy_exit)
+
+        entered = threading.Event()
+        side_errors: list[BaseException] = []
+
+        def _side_worker():
+            entered.set()
+            try:
+                gate._prompt_user(
+                    "subagent",
+                    "shell",
+                    {"command": "echo hi"},
+                    Prompt("ask"),
+                    ("sig",),
+                    False,
+                    cancel_tag=gate.cancel_tag_for(child_agent),
+                )
+            except BaseException as exc:  # noqa: BLE001
+                side_errors.append(exc)
+
+        pool = ThreadPoolExecutor(max_workers=1)
+        orig_shutdown = pool.shutdown
+
+        def _spy_shutdown(*args: Any, **kwargs: Any):
+            order.append("pool-shutdown")
+            return orig_shutdown(*args, **kwargs)
+
+        monkeypatch.setattr(pool, "shutdown", _spy_shutdown)
+
+        fut = pool.submit(_side_worker)
+        btw.attach_live(side_agent, fut, "still running")
+        assert entered.wait(timeout=1.0)
+        # Allow worker thread to enter broker.request before closing session.
+        for _ in range(40):
+            if broker.has_pending:
+                break
+            time.sleep(0.01)
+
+        index = SessionIndex(tmp_path / "index")
+        sid = index.mint()
+        close_done = threading.Event()
+        close_exc: list[BaseException] = []
+
+        def _run_close():
+            try:
+                loop_mod._close_loop_session(
+                    main_agent,
+                    btw,
+                    broker,
+                    "test-model",
+                    [],
+                    pool,
+                    session_pump,
+                    index,
+                    sid,
+                    session_cancel=session_cancel,
+                )
+            except BaseException as exc:  # noqa: BLE001
+                close_exc.append(exc)
+            finally:
+                close_done.set()
+
+        closer = threading.Thread(target=_run_close, daemon=True)
+        closer.start()
+        assert close_done.wait(timeout=2.0), "deadlocked in _close_loop_session"
+        assert not close_exc
+        assert order.index("pump-exit") < order.index("pool-shutdown")
+        assert session_cancel.is_set()
+        assert len(side_errors) == 1 and isinstance(side_errors[0], TurnCancelled)
+
+    def test_single_worker_interrupt_clears_stale_cancel_targets_and_pump_clears_both_running(
+        self, tmp_path, monkeypatch
+    ):
+        from concurrent.futures import Future, ThreadPoolExecutor
+
+        import strands_code_cli.loop.core as loop_mod
+        from strands_code_cli.memory.memory_modes import InitState, ReviseState
+        from strands_code_cli.session.session_index import SessionIndex
+
+        btw = BtwContext(
+            spawn_queue=BtwQueue(),
+            build=lambda q: (None, []),
+            cancel_event=threading.Event(),
+            pending=[],
+            cancel_targets=("btw",),
+        )
+        cancel_event = threading.Event()
+        both_running = threading.Event()
+        both_running.set()
+        action, _ = pump_mod._pump_handle_interrupt(
+            btw,
+            None,
+            cancel_event,
+            both_running,
+            None,
+            None,
+            None,
+            agent=object(),
+        )
+        assert action == pump_mod._PUMP_RAISE
+        assert btw.cancel_targets == ()
+        assert cancel_event.is_set()
+
+        index = SessionIndex(tmp_path / "idx")
+        sid = index.mint()
+        btw_evt_before = btw.cancel_event.is_set()
+        main_evt = threading.Event()
+        loop_mod._handle_turn_cancel_path(
+            object(),
+            sid,
+            index,
+            main_evt,
+            btw,
+            None,
+            ReviseState(),
+            InitState(),
+        )
+        assert main_evt.is_set()
+        assert btw.cancel_event.is_set() == btw_evt_before
+
+        # _pump_parallel clears both_running when main completes while btw outlives.
+        live_fut: Future = Future()
+        btw2 = BtwContext(
+            spawn_queue=BtwQueue(),
+            build=lambda q: (None, []),
+            cancel_event=threading.Event(),
+            pending=[],
+        )
+        btw2.attach_live(object(), live_fut, "slow side")
+        both2 = threading.Event()
+        with ThreadPoolExecutor(max_workers=1) as side_pool:
+            res = pump_mod._invoke_parallel(
+                lambda text, **kw: "main-done",
+                "hi",
+                {},
+                btw2,
+                None,
+                threading.Event(),
+                both_running=both2,
+                side_pool=side_pool,
+            )
+        assert res == "main-done"
+        assert not both2.is_set()
+
+    def test_invoke_single_worker_sets_cancel_event_on_keyboard_interrupt(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.core as loop_mod
+
+        broker = ApprovalBroker()
+        cancel_calls: list[bool] = []
+
+        class _SingleAgent:
+            def cancel(self, *, cancel_background_tasks: bool = False) -> None:
+                cancel_calls.append(cancel_background_tasks)
+
+            def __call__(self, text: str, **kwargs: Any) -> str:
+                time.sleep(0.15)
+                return "done"
+
+        monkeypatch.setattr(
+            loop_mod,
+            "_poll_live",
+            lambda _b: (_ for _ in ()).throw(KeyboardInterrupt()),
+        )
+        cancel_event = threading.Event()
+        with pytest.raises(KeyboardInterrupt):
+            loop_mod._invoke_single_worker(
+                _SingleAgent(), "revise", {}, broker, cancel_event
+            )
+        assert cancel_event.is_set()
+        assert cancel_calls == [True]

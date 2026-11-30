@@ -226,18 +226,23 @@ def _invoke_single_worker(
     with broker.pump(cancel_event):
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(agent, text, **kwargs)
-            while not future.done():
-                req = _poll_live(broker)
-                if req is not None:
-                    req.run_prompt()
             try:
-                return future.result()
-            except TurnCancelled:
-                raise KeyboardInterrupt from None
-            except Exception as exc:
-                if not worker_cancelled(exc):
-                    raise
-                raise KeyboardInterrupt from None
+                while not future.done():
+                    req = _poll_live(broker)
+                    if req is not None:
+                        req.run_prompt()
+                try:
+                    return future.result()
+                except TurnCancelled:
+                    raise KeyboardInterrupt from None
+                except Exception as exc:
+                    if not worker_cancelled(exc):
+                        raise
+                    raise KeyboardInterrupt from None
+            except KeyboardInterrupt:
+                cancel_event.set()
+                _cancel_agent_background_tasks(agent)
+                raise
 
 
 def _invoke_agent(
@@ -572,6 +577,18 @@ def _emit_skill_match_note(skills: Any, action: str, text: str) -> None:
             print_plain(console, match_note)
 
 
+def _reset_btw_on_clear(btw: BtwContext | None) -> None:
+    """Wipe completed and stale side-channel state when /clear resets history."""
+    if btw is None:
+        return
+    btw.pending.clear()
+    btw.done = False
+    btw.cancel_targets = ()
+    btw.approval_announced = False
+    if not btw.has_live:
+        btw.running.clear()
+
+
 def _handle_reply_action(
     agent: Any,
     message: str | None,
@@ -581,6 +598,8 @@ def _handle_reply_action(
     index: SessionIndex,
     rich: RichHistory,
     stash_path: Path | None,
+    *,
+    btw: BtwContext | None = None,
 ) -> None:
     """Serve one router reply: print, re-sync the gate, flush on mutation."""
     if message:
@@ -588,6 +607,8 @@ def _handle_reply_action(
     _set_gate_mode(agent, mode.mode)
     head = text.strip().partition(" ")[0].lower()
     if head in ("/compact", "/clear"):
+        if head == "/clear":
+            _reset_btw_on_clear(btw)
         loop_metrics_mod.explicit_save(agent)
         loop_metrics_mod.flush_memory(agent)
         index.ensure(session_id)
@@ -635,6 +656,42 @@ def _report_turn_error(exc: Exception) -> None:
         )
 
 
+def _flush_pending_btw_usage(
+    btw: BtwContext, current_model: str, session_turns: list
+) -> None:
+    """Record completed btw.pending metrics into session_turns and clear them."""
+    if not btw.pending:
+        return
+    for _, _, btw_result, btw_reported, side_model_id in btw.pending:
+        btw_usage = loop_metrics_mod.record_turn_metrics(
+            btw_result,
+            side_model_id or current_model,
+            session_turns,
+            reported_cost=btw_reported,
+        )
+        if btw_usage is not None:
+            print_plain(console, btw_usage, style="dim")
+    btw.pending.clear()
+
+
+def _handle_turn_attempt_exception(
+    exc: BaseException,
+    btw: BtwContext,
+    current_model: str,
+    session_turns: list,
+) -> None:
+    """Flush completed side usage and re-raise cancellations or report errors."""
+    _flush_pending_btw_usage(btw, current_model, session_turns)
+    if isinstance(exc, (KeyboardInterrupt, TurnCancelled)):
+        raise exc
+    if worker_cancelled(exc):
+        raise KeyboardInterrupt from None
+    if isinstance(exc, Exception):
+        _report_turn_error(exc)
+        return
+    raise exc
+
+
 def _run_turn_attempts(
     agent: Any,
     agent_text: Any,
@@ -665,12 +722,8 @@ def _run_turn_attempts(
                 both_running=both_running,
                 side_pool=side_pool,
             )
-        except (KeyboardInterrupt, TurnCancelled):
-            raise
-        except Exception as exc:
-            if worker_cancelled(exc):
-                raise KeyboardInterrupt from None
-            _report_turn_error(exc)
+        except BaseException as exc:
+            _handle_turn_attempt_exception(exc, btw, current_model, session_turns)
             failed = True
             break
         _announce_turn_usage(
@@ -730,6 +783,7 @@ def _consume_followup_rounds(
             turn_interface=turn_interface,
             turn_interfaces=turn_interfaces,
             invoke_fn=_invoke_agent,
+            curate_queue=curate_queue,
         )
     if init_state.armed:
         init_reply = consume_init_turn(
@@ -916,11 +970,12 @@ def _handle_prefill_or_reply(
     index: SessionIndex,
     rich: RichHistory,
     stash_path: Path | None,
+    btw: BtwContext | None = None,
 ) -> str:
     if action == "prefill":
         return str(message or "")
     _handle_reply_action(
-        agent, message, mode, text, session_id, index, rich, stash_path
+        agent, message, mode, text, session_id, index, rich, stash_path, btw=btw
     )
     return ""
 
@@ -1006,7 +1061,7 @@ def _run_routed_attachment_turn(
     )
     if failed:
         _drop_armed_on_failure(revise_state, init_state)
-        return current_model, True
+        return current_model, False
     _consume_followup_rounds(
         agent,
         result,
@@ -1024,6 +1079,17 @@ def _run_routed_attachment_turn(
     return current_model, True
 
 
+def _exit_session_pump(
+    session_pump: Any, session_cancel: threading.Event | None, broker: Any
+) -> None:
+    """Signal session cancel and exit the session pump before joining side workers."""
+    if session_cancel is not None:
+        session_cancel.set()
+    unregister_btw_cancel(broker)
+    if session_pump is not None:
+        session_pump.__exit__(None, None, None)
+
+
 def _close_loop_session(
     agent: Any,
     btw: BtwContext,
@@ -1035,6 +1101,7 @@ def _close_loop_session(
     index: SessionIndex,
     session_id: str,
     stint: Any = None,
+    session_cancel: threading.Event | None = None,
 ) -> None:
     """Drain side work and persist the session at loop exit."""
     _drain_idle_btw(agent, btw, broker, current_model, session_turns, from_exit=True)
@@ -1043,6 +1110,7 @@ def _close_loop_session(
     if btw.has_live:
         btw.cancel_event.set()
         _cancel_agent_background_tasks(live_btw_agent)
+    _exit_session_pump(session_pump, session_cancel, broker)
     interrupted = False
     try:
         try:
@@ -1052,9 +1120,6 @@ def _close_loop_session(
             side_pool.shutdown(wait=False)
             raise
     finally:
-        unregister_btw_cancel(broker)
-        if session_pump is not None:
-            session_pump.__exit__(None, None, None)
         _cancel_agent_background_tasks(agent)
         loop_metrics_mod.explicit_save(agent)
         loop_metrics_mod.flush_memory(agent)
@@ -1189,7 +1254,8 @@ def _boot_loop_session(
     _set_gate_mode(agent, mode.mode)
     routing_events: list = []
     broker = broker_for(agent)
-    session_pump = _enter_session_pump(broker, threading.Event())
+    session_cancel = threading.Event()
+    session_pump = _enter_session_pump(broker, session_cancel)
     btw_session = _btw_context_for(
         agent, routing=routing, routing_events=routing_events
     )
@@ -1218,6 +1284,7 @@ def _boot_loop_session(
         "rich": rich,
         "slot": _steering_slot_for(agent),
         "broker": broker,
+        "session_cancel": session_cancel,
         "session_pump": session_pump,
         "btw_session": btw_session,
         "side_pool": ThreadPoolExecutor(max_workers=1),
@@ -1309,6 +1376,7 @@ def _next_agent_turn(
                 index=index,
                 rich=st["rich"],
                 stash_path=st["stash_path"],
+                btw=st["btw_session"],
             )
             continue
         if action == "model" and message is not None:
@@ -1448,4 +1516,5 @@ def run_loop(
         index,
         session_id,
         stint=st["stint"],
+        session_cancel=st["session_cancel"],
     )

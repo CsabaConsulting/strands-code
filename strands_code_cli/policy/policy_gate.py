@@ -496,6 +496,7 @@ class PolicyGateHandler(InterventionHandler):
         self._main_agent_id: int | None = None
         self._main_bound = False
         self._agent_tags: dict[int, str] = {}
+        self._cancel_tags: dict[int, str] = {}
         self._read_only_agents: set[int] = set()
         self._finalizers: dict[int, weakref.finalize] = {}
         self._finalizer_tokens: dict[int, object] = {}
@@ -520,6 +521,7 @@ class PolicyGateHandler(InterventionHandler):
             if token is not None and self._finalizer_tokens.get(agent_id) is not token:
                 return
             self._agent_tags.pop(agent_id, None)
+            self._cancel_tags.pop(agent_id, None)
             self._read_only_agents.discard(agent_id)
             self._finalizers.pop(agent_id, None)
             self._finalizer_tokens.pop(agent_id, None)
@@ -550,13 +552,19 @@ class PolicyGateHandler(InterventionHandler):
             self._agent_tags[agent_id] = "main"
             self._attach_finalizer_locked(agent, agent_id)
 
-    def register_agent(self, agent: Any, tag: str) -> None:
-        """Associate an agent object with an explicit tag (e.g. ``"btw"``, ``"subagent"``)."""
+    def register_agent(
+        self, agent: Any, tag: str, *, cancel_tag: str | None = None
+    ) -> None:
+        """Associate an agent with a display tag and optional cancel channel tag."""
         if agent is None:
             return
         agent_id = id(agent)
         with self._state_lock:
             self._agent_tags[agent_id] = tag
+            if cancel_tag is not None:
+                self._cancel_tags[agent_id] = cancel_tag
+            else:
+                self._cancel_tags.pop(agent_id, None)
             self._attach_finalizer_locked(agent, agent_id)
 
     def unregister_agent(self, agent: Any) -> None:
@@ -566,6 +574,7 @@ class PolicyGateHandler(InterventionHandler):
         agent_id = id(agent)
         with self._state_lock:
             self._agent_tags.pop(agent_id, None)
+            self._cancel_tags.pop(agent_id, None)
             self._read_only_agents.discard(agent_id)
             self._finalizer_tokens.pop(agent_id, None)
             fin = self._finalizers.pop(agent_id, None)
@@ -586,6 +595,16 @@ class PolicyGateHandler(InterventionHandler):
             if not self._main_bound or agent_id == self._main_agent_id:
                 return "main"
             return "subagent"
+
+    def cancel_tag_for(self, agent: Any) -> str:
+        """Return the broker cancel tag for ``agent`` (inheriting parent's e.g. ``"btw"``)."""
+        if agent is None:
+            return "main"
+        agent_id = id(agent)
+        with self._state_lock:
+            if agent_id in self._cancel_tags:
+                return self._cancel_tags[agent_id]
+        return self.tag_for(agent)
 
     def is_delegated(self, agent: Any) -> bool:
         """True when ``agent`` is a non-main agent and main agent has been bound."""
@@ -736,6 +755,8 @@ class PolicyGateHandler(InterventionHandler):
         verdict: Prompt,
         signature: tuple[str, ...],
         protected: bool,
+        *,
+        cancel_tag: str | None = None,
     ) -> InterventionProceed | InterventionDeny:
         def render_and_read() -> str:
             self._render_prompt_header(tag, tool_name, tool_input, verdict)
@@ -755,7 +776,9 @@ class PolicyGateHandler(InterventionHandler):
             return input().strip().lower()
 
         with gate_open.hold():
-            answer = self._broker.request(render_and_read, self._broker.cancel_for(tag))
+            answer = self._broker.request(
+                render_and_read, self._broker.cancel_for(cancel_tag or tag)
+            )
         return self._apply_answer(
             answer, tag, tool_name, tool_input, verdict, signature, protected
         )
@@ -929,7 +952,13 @@ class PolicyGateHandler(InterventionHandler):
         if self._batch.is_covered(signature, tag=tag):
             return InterventionProceed(reason="batch-covered")
         return self._prompt_user(
-            tag, tool_name, tool_input, verdict, signature, protected
+            tag,
+            tool_name,
+            tool_input,
+            verdict,
+            signature,
+            protected,
+            cancel_tag=self.cancel_tag_for(agent),
         )
 
 

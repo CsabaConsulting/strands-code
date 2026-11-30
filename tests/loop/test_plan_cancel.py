@@ -149,6 +149,21 @@ class TestPlanTurnPrefix:
         assert CANCEL_FIRST_PRESS in out
         assert APPROVE_EMPTY in out  # cancelled turn proposed nothing
 
+    def test_failed_plan_turn_arms_no_approve(self, tmp_path, monkeypatch, capsys):
+        def _fail_turn(text: str) -> None:
+            raise RuntimeError("provider unavailable")
+
+        agent = _LoopAgent(behavior=_fail_turn)
+        _run_script(
+            ["/mode plan", "doomed plan", "/approve", "/exit"],
+            tmp_path,
+            agent,
+            monkeypatch=monkeypatch,
+        )
+        out = _flat(capsys.readouterr().out)
+        assert APPROVE_EMPTY in out
+        assert len(agent.inputs) == 1  # /approve never ran an execution turn
+
 
 class TestTwoPressCancel:
     def test_first_press_requests_stop_and_flushes(self, tmp_path, monkeypatch, capsys):

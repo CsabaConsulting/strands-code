@@ -293,6 +293,42 @@ class TestCliSubagentWiring:
         assert gate.is_read_only(side_agent) is True
         assert gate.is_read_only(child) is True
 
+    def test_btw_subagent_inherits_btw_cancel_tag_to_depth_2(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.btw import build_btw_agent
+
+        monkeypatch.chdir(tmp_path)
+        main_module = importlib.import_module("strands_code_cli.entry.main")
+        main_agent = main_module.build_agent(
+            str(uuid.uuid4()),
+            tmp_path / "sessions",
+            model=_ReplayModel("anthropic/claude-sonnet-4-5"),
+        )
+        gate = main_agent._policy_gate
+        side_agent, _prompt = build_btw_agent(
+            {**main_agent._harness_kwargs, "_parent_agent": main_agent},
+            [],
+            "check",
+        )
+        sub_tool = next(
+            t
+            for t in side_agent.tool_registry.registry.values()
+            if t.tool_name == "subagent"
+        )
+        child = sub_tool._builder(AgentSpec(task="inspect child"))
+        grandchild_tool = build_cli_subagent(
+            {"agent": child},
+            {**main_agent._harness_kwargs, "interventions": [gate]},
+        )
+        grandchild = grandchild_tool._builder(AgentSpec(task="inspect grandchild"))
+        assert gate.tag_for(side_agent) == "btw"
+        assert gate.cancel_tag_for(side_agent) == "btw"
+        assert gate.tag_for(child) == "subagent"
+        assert gate.cancel_tag_for(child) == "btw"
+        assert gate.tag_for(grandchild) == "subagent"
+        assert gate.cancel_tag_for(grandchild) == "btw"
+
     def test_wave5_subagent_meta_chat_and_cross_provider_signature_hook(
         self, monkeypatch
     ):
@@ -597,3 +633,113 @@ class TestCliSubagentWiring:
             None,
             None,
         )
+
+    def test_subagent_stream_cleanup_isolates_parallel_siblings_and_nested_children(
+        self, monkeypatch
+    ):
+        import asyncio
+
+        import strands_code_cli.loop.subagent as sub_mod
+        from strands_code_cli.policy.monty import MontyPythonInterpreter
+
+        interps: list[MontyPythonInterpreter] = []
+        created: dict[str, Any] = {}
+
+        def fake_create_harness(**kwargs):
+            interp = MontyPythonInterpreter()
+            interp.execute_code(f"slot = {len(interps) + 1}")
+            interps.append(interp)
+            repl = interp.get_tool()
+            return SimpleNamespace(
+                model=kwargs.get("model"),
+                _delegate_repl_tools=[repl],
+                _interp=interp,
+            )
+
+        monkeypatch.setattr(sub_mod, "create_harness", fake_create_harness)
+        monkeypatch.setattr(sub_mod, "register_memory_plugin", lambda *a: None)
+        monkeypatch.setattr(
+            sub_mod, "register_reject_caller_tool_use_hook", lambda *a: None
+        )
+        for attr in (
+            "configure_streaming_for_model",
+            "configure_gemini_for_model",
+            "configure_openai_for_model",
+            "configure_base_url_for_model",
+        ):
+            monkeypatch.setattr(sub_mod, attr, lambda *a, **k: None)
+
+        async def _run_scenario():
+            gate_a = asyncio.Event()
+            gate_b = asyncio.Event()
+            built_a = asyncio.Event()
+            built_b = asyncio.Event()
+            nested_done = asyncio.Event()
+
+            def fake_make_subagent(*, builder, **kwargs):
+                async def _orig_stream(tool_use, invocation_state, **skw):
+                    mode = tool_use["mode"]
+                    child = builder(AgentSpec(task=mode))
+                    created[mode] = child
+                    if mode == "sib_a":
+                        built_a.set()
+                        await gate_a.wait()
+                    elif mode == "sib_b":
+                        built_b.set()
+                        await gate_b.wait()
+                    elif mode == "outer":
+                        inner = [e async for e in tool.stream({"mode": "inner"}, {})]
+                        assert inner == ["inner"]
+                        nested_done.set()
+                        await gate_a.wait()
+                    yield mode
+
+                return SimpleNamespace(
+                    _builder=builder, _pending={}, stream=_orig_stream
+                )
+
+            monkeypatch.setattr(sub_mod, "make_subagent", fake_make_subagent)
+            tool = build_cli_subagent(
+                {
+                    "agent": SimpleNamespace(
+                        model=_ReplayModel("anthropic/claude-sonnet-4-5")
+                    )
+                },
+                {
+                    "model": _ReplayModel("anthropic/claude-sonnet-4-5"),
+                    "tools": [],
+                    "builtin_tools": {"subagent": False},
+                    "memory": False,
+                },
+            )
+
+            async def _drain(mode: str):
+                return [e async for e in tool.stream({"mode": mode}, {})]
+
+            # 1. Parallel siblings: sib_a finishes while sib_b is still running.
+            task_a = asyncio.create_task(_drain("sib_a"))
+            task_b = asyncio.create_task(_drain("sib_b"))
+            await asyncio.gather(built_a.wait(), built_b.wait())
+            gate_a.set()
+            assert await task_a == ["sib_a"]
+            assert created["sib_a"]._interp._session is None
+            assert created["sib_b"]._interp._session is not None
+            _, err = created["sib_b"]._interp.execute_code("assert slot == 2")
+            assert err == ""
+            gate_b.set()
+            assert await task_b == ["sib_b"]
+            assert created["sib_b"]._interp._session is None
+
+            # 2. Depth-2 nested: inner finishes while outer is still running.
+            gate_a.clear()
+            outer_task = asyncio.create_task(_drain("outer"))
+            await nested_done.wait()
+            assert created["inner"]._interp._session is None
+            assert created["outer"]._interp._session is not None
+            _, err = created["outer"]._interp.execute_code("assert slot == 3")
+            assert err == ""
+            gate_a.set()
+            assert await outer_task == ["outer"]
+            assert created["outer"]._interp._session is None
+
+        asyncio.run(_run_scenario())

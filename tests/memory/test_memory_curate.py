@@ -790,7 +790,8 @@ class TestReviseRounds:
         assert "revise=revise_state," in source
         assert "on_revise=_arm_revise_from_review," in source
         assert "_drain_revise_rounds(" in source
-        assert "consume_revise_turn(text, revise_state, writer)" in source
+        assert "consume_revise_turn(" in source
+        assert "curate_queue=curate_queue" in source
 
 
 def _write_repo(root: Path) -> None:
@@ -1271,3 +1272,132 @@ class TestMemoryGapRound:
         )
         queued = CurateQueue().sweep_promotions(fact_dir, set())
         assert [p.body for p in queued] == ["Fact good.\n"]
+
+
+def _pending_ids(queue: CurateQueue) -> list[str]:
+    return [p.id for p in queue.list_pending()]
+
+
+class TestBoundaryReviseAndQueueResolution:
+    def test_boundary_revise_seeds_from_proposal_body_and_combines_existing_section(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.memory_review import _make_arm_revise
+
+        monkeypatch.chdir(tmp_path)
+        revise_state = ReviseState()
+        boundary_revise: dict[str, object] = {"template": None}
+        arm = _make_arm_revise(revise_state, boundary_revise)
+
+        p_new = Proposal("p1", "Notes", "promoted", "Run pytest -q.\n")
+        note = arm(p_new, "mention uv run")
+        assert "Revise armed for 'Notes'" in note
+        assert revise_state.armed is True
+        assert revise_state.previous_text == "Run pytest -q."
+        assert revise_state.proposal_id == "p1"
+        assert "Run pytest -q." in boundary_revise["template"]
+
+        _write_memory(tmp_path, "## Notes\nOld note.\n")
+        p_existing = Proposal("p2", "Notes", "init-shallow", "New draft.\n")
+        arm(p_existing, "merge carefully")
+        assert "Old note." in revise_state.previous_text
+        assert "[Proposed draft (init-shallow)]:" in revise_state.previous_text
+        assert "New draft." in revise_state.previous_text
+        assert revise_state.proposal_id == "p2"
+
+    def test_boundary_revise_rejects_empty_instruction_and_keeps_proposal_pending(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.memory_review import _make_arm_revise
+
+        monkeypatch.chdir(tmp_path)
+        queue = CurateQueue()
+        prop = queue.propose("Build", "promoted", "Run uv build.\n", proposal_id="p1")
+        _non_tty(monkeypatch, "revise", "   ")
+        called: list = []
+        lines = review_memory_queue(
+            queue,
+            MemoryModeState(),
+            lambda p: None,
+            on_revise=lambda p, instr: called.append((p, instr)),
+        )
+        assert called == []
+        assert "Empty revise instruction" in lines[0]
+        assert _pending_ids(queue) == ["p1"]
+
+        revise_state = ReviseState()
+        boundary_revise: dict[str, object] = {"template": None}
+        arm = _make_arm_revise(revise_state, boundary_revise)
+        reply = arm(prop, "  \t ")
+        assert "Empty revise instruction" in reply
+        assert revise_state.armed is False
+        assert boundary_revise["template"] is None
+
+    def test_boundary_revise_iterate_and_revert_keep_proposal_pending(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.memory_review import _make_arm_revise
+
+        monkeypatch.chdir(tmp_path)
+        _write_memory(tmp_path, "## Build\nRun make.\n")
+        queue = CurateQueue()
+        prop = queue.propose("Build", "promoted", "Run uv build.\n", proposal_id="p1")
+        revise_state = ReviseState()
+        arm = _make_arm_revise(revise_state, {"template": None})
+
+        arm(prop, "use uv")
+        assert _pending_ids(queue) == ["p1"]
+        _non_tty(monkeypatch, "iterate", "be concise")
+        reply = consume_revise_turn(
+            "Draft:\n```\nRun uv build.\n```\nFirst draft.",
+            revise_state,
+            apply_memory_section,
+            curate_queue=queue,
+        )
+        assert reply is None
+        assert revise_state.armed is True
+        assert revise_state.proposal_id == "p1"
+        assert _pending_ids(queue) == ["p1"]
+
+        _non_tty(monkeypatch, "revert")
+        consume_revise_turn(
+            "Draft:\n```\nRun uv build.\n```\nSecond draft.",
+            revise_state,
+            apply_memory_section,
+            curate_queue=queue,
+        )
+        assert revise_state.armed is False
+        assert revise_state.proposal_id == ""
+        assert _pending_ids(queue) == ["p1"]
+
+    def test_boundary_revise_accept_removes_proposal_from_curate_queue(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.memory_review import _make_arm_revise
+
+        monkeypatch.chdir(tmp_path)
+        _write_memory(tmp_path, "## Build\nRun make.\n")
+        queue = CurateQueue()
+        prop = queue.propose("Build", "promoted", "Run uv build.\n", proposal_id="p1")
+        revise_state = ReviseState()
+        arm = _make_arm_revise(revise_state, {"template": None})
+
+        arm(prop, "use uv")
+        _non_tty(monkeypatch, "accept")
+        _drain_revise_rounds(
+            lambda t: t,
+            "Final:\n```\nRun uv build --all.\n```\nAccepted.",
+            revise_state,
+            threading.Event(),
+            [],
+            "test-model",
+            MemoryModeState(),
+            apply_fn=apply_memory_section,
+            curate_queue=queue,
+        )
+        assert revise_state.armed is False
+        assert revise_state.proposal_id == ""
+        assert _pending_ids(queue) == []
+        updated = read_memory_section("Build")
+        assert updated is not None
+        assert "Run uv build --all." in updated

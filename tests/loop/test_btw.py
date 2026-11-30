@@ -11,7 +11,7 @@ import os
 import queue
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
@@ -2083,3 +2083,168 @@ class TestBtwMediaConversion:
             "document",
             "video",
         ]
+
+
+def _btw_turn_env():
+    broker = ApprovalBroker()
+    spawn = BtwQueue()
+    btw = BtwContext(
+        spawn_queue=spawn,
+        build=lambda q: (
+            SimpleNamespace(
+                model=SimpleNamespace(config=SimpleNamespace(model_id="haiku-side")),
+                messages=[],
+            ),
+            [{"role": "user", "content": [{"text": q}]}],
+        ),
+        cancel_event=threading.Event(),
+        pending=[],
+    )
+    return broker, spawn, btw
+
+
+class TestBtwErrorCancelAndClearHygiene:
+    def test_btw_pending_flushes_on_main_error(self):
+        import strands_code_cli.loop.core as loop_mod
+
+        broker, spawn, btw = _btw_turn_env()
+        spawn.put("side q?")
+        btw.build = lambda q: (
+            lambda prompt, **kw: _MeteredResult("side-ok", in_tok=120, out_tok=30),
+            [{"role": "user", "content": [{"text": q}]}],
+        )
+
+        class _ErrMain:
+            messages: list = []
+            _approval_broker = broker
+
+            def __call__(self, text, **kw):
+                time.sleep(0.05)
+                raise RuntimeError("api down")
+
+        agent = _ErrMain()
+        turns: list = []
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            _res, failed, _attempts, _before = loop_mod._run_turn_attempts(
+                agent,
+                "hi",
+                "t1",
+                threading.Event(),
+                btw,
+                None,
+                pool,
+                "main-model",
+                turns,
+                "tool",
+                [],
+            )
+        assert failed is True
+        assert btw.pending == []
+        assert agent.messages == [
+            {"role": "user", "content": [{"text": "/btw side q?"}]},
+            {"role": "assistant", "content": [{"text": "side-ok"}]},
+        ]
+        assert len(turns) == 1
+        assert turns[0]["input_tokens"] == 120
+
+    def test_btw_pending_flushes_on_main_cancel_and_second_drain_interrupt(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.pump as pump_mod
+
+        broker, _spawn, btw = _btw_turn_env()
+        btw.pending.append(
+            ("early q?", "early-ans", _MeteredResult("early-ans", 50, 10), None, "s1")
+        )
+        side_release = threading.Event()
+
+        class _LiveSide:
+            messages: list = []
+            model = SimpleNamespace(config=SimpleNamespace(model_id="s2"))
+
+            def __call__(self, prompt, **kw):
+                side_release.wait(timeout=1.0)
+                return _MeteredResult("late-ans", 10, 5)
+
+        with ThreadPoolExecutor(max_workers=1) as side_pool:
+            btw.attach_live(_LiveSide(), side_pool.submit(_LiveSide(), "q2"), "q2")
+
+            class _SlowMain:
+                messages: list = []
+                _approval_broker = broker
+
+                def __call__(self, text, **kw):
+                    time.sleep(0.08)
+                    return "never"
+
+            calls = {"n": 0}
+            orig_poll = broker.poll
+
+            def _interrupt_twice(timeout=0.05):
+                calls["n"] += 1
+                if calls["n"] in (1, 2):
+                    raise KeyboardInterrupt()
+                return orig_poll(timeout=timeout)
+
+            monkeypatch.setattr(broker, "poll", _interrupt_twice)
+            monkeypatch.setattr(pump_mod, "_choose_cancel_targets", lambda: ("main",))
+            agent = _SlowMain()
+            turns: list = []
+            try:
+                with pytest.raises(KeyboardInterrupt):
+                    loop_mod._run_turn_attempts(
+                        agent,
+                        "hi",
+                        "t2",
+                        threading.Event(),
+                        btw,
+                        None,
+                        side_pool,
+                        "main-model",
+                        turns,
+                        "tool",
+                        [],
+                    )
+            finally:
+                side_release.set()
+            assert btw.pending == []
+            assert agent.messages == [
+                {"role": "user", "content": [{"text": "/btw early q?"}]},
+                {"role": "assistant", "content": [{"text": "early-ans"}]},
+            ]
+            assert len(turns) == 1
+            assert turns[0]["input_tokens"] == 50
+
+    def test_clear_reply_wipes_btw_pending_and_stale_side_state(self, tmp_path):
+        import strands_code_cli.loop.core as loop_mod
+        from strands_code_cli.loop.history import RichHistory
+        from strands_code_cli.policy.mode import ModeState
+        from strands_code_cli.session.session_index import SessionIndex
+
+        _broker, _spawn, btw = _btw_turn_env()
+        btw.pending.append(("old q", "old a", None, None, ""))
+        btw.done = True
+        btw.cancel_targets = ("btw",)
+        btw.approval_announced = True
+        btw.running.set()
+
+        index = SessionIndex(tmp_path / "idx")
+        sid = index.mint()
+        agent = SimpleNamespace(messages=[])
+        loop_mod._handle_reply_action(
+            agent,
+            "Cleared.",
+            ModeState(),
+            "/clear",
+            sid,
+            index,
+            RichHistory(),
+            tmp_path / "rich.json",
+            btw=btw,
+        )
+        assert btw.pending == []
+        assert btw.done is False
+        assert btw.cancel_targets == ()
+        assert btw.approval_announced is False
+        assert not btw.running.is_set()

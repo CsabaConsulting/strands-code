@@ -472,6 +472,87 @@ def _pump_drain_side_for_cancel(
         raise
 
 
+def flush_btw_history(agent: Any, btw: Any) -> None:
+    """Idempotently append completed ``btw.pending`` Q&A turns into ``agent.messages``."""
+    history = getattr(agent, "messages", None)
+    pending = getattr(btw, "pending", None)
+    if not isinstance(history, list) or not pending:
+        return
+    live_ids = {id(entry) for entry in pending}
+    seen = getattr(btw, "_flushed_history_ids", None)
+    if seen is None:
+        seen = set()
+        try:
+            btw._flushed_history_ids = seen
+        except (AttributeError, TypeError):
+            pass
+    else:
+        seen.intersection_update(live_ids)
+    for entry in pending:
+        entry_id = id(entry)
+        if entry_id in seen:
+            continue
+        question, answer, *_ = entry
+        append_btw_turn(history, question, answer)
+        seen.add(entry_id)
+
+
+def _handle_single_worker_interrupt(
+    btw: BtwContext,
+    broker: Any,
+    cancel_event: threading.Event,
+    btw_agent: Any,
+    btw_future: Any,
+    btw_question: str | None,
+    agent: Any,
+) -> tuple[str, tuple[Any, Any, str | None]]:
+    """Single-worker interrupt: clear stale targets and cancel both events."""
+    btw.cancel_targets = ()
+    cancel_event.set()
+    _cancel_agent_background_tasks(agent)
+    btw.cancel_event.set()
+    _cancel_agent_background_tasks(btw_agent)
+    unregister_btw_cancel(broker)
+    return _PUMP_RAISE, (btw_agent, btw_future, btw_question)
+
+
+def _apply_chosen_cancel_targets(
+    targets: tuple[str, ...],
+    btw: BtwContext,
+    broker: Any,
+    cancel_event: threading.Event,
+    both_running: threading.Event | None,
+    btw_agent: Any,
+    btw_future: Any,
+    btw_question: str | None,
+    agent: Any,
+) -> tuple[str, tuple[Any, Any, str | None]]:
+    """Apply cancel-chooser targets and drain or attach the side run."""
+    btw.cancel_targets = targets
+    if "main" in targets:
+        cancel_event.set()
+        _cancel_agent_background_tasks(agent)
+    if "btw" in targets:
+        btw.cancel_event.set()
+        _cancel_agent_background_tasks(btw_agent)
+        unregister_btw_cancel(broker)
+    if "main" not in targets:
+        return _PUMP_RESUME, (btw_agent, btw_future, btw_question)
+    if "btw" not in targets:
+        _pump_drain_side_for_cancel(
+            btw, broker, both_running, btw_agent, btw_future, btw_question
+        )
+        btw_agent, btw_future, btw_question = _pump_reap_side(
+            btw, broker, btw_agent, btw_future, btw_question, both_running
+        )
+    else:
+        if btw_future is not None:
+            _pump_attach_live(btw, btw_agent, btw_future, btw_question)
+        if both_running is not None:
+            both_running.clear()
+    return _PUMP_RAISE, (btw_agent, btw_future, btw_question)
+
+
 def _pump_handle_interrupt(
     btw: BtwContext,
     broker: Any,
@@ -482,70 +563,25 @@ def _pump_handle_interrupt(
     btw_question: str | None,
     agent: Any = None,
 ) -> tuple[str, tuple[Any, Any, str | None]]:
-    """Route one pump-loop KeyboardInterrupt; the caller acts on the verdict.
-
-    Single worker (or side already reaped): legacy path — both
-    events set (idempotent; a stale ``both_running`` flag may have
-    suppressed the SIGINT handler) and the turn always stops.
-    Otherwise the cancel chooser names the targets: no choice, or a
-    side-only pick, resumes the pump; a main pick unwinds after the
-    cancel-path hold drains the side answer; a both pick attaches
-    the aborting side for the next turn's reap.
-
-    Returns:
-        ``(_PUMP_RESUME, triple)`` to continue the pump, or
-        ``(_PUMP_RAISE, triple)`` to ack and unwind. A second
-        interrupt during the cancel-path hold raises instead of
-        returning.
-    """
+    """Route one pump-loop KeyboardInterrupt; the caller acts on the verdict."""
     if btw_future is None or btw_future.done():
-        # Single worker (or side already reaped):
-        # legacy path, the main event is normally set
-        # by the turn SIGINT handler — but a stale
-        # both_running flag may have suppressed it, so
-        # set here too (idempotent) and the turn always
-        # stops.
-        cancel_event.set()
-        _cancel_agent_background_tasks(agent)
-        btw.cancel_event.set()
-        _cancel_agent_background_tasks(btw_agent)
-        unregister_btw_cancel(broker)
-        return _PUMP_RAISE, (btw_agent, btw_future, btw_question)
+        return _handle_single_worker_interrupt(
+            btw, broker, cancel_event, btw_agent, btw_future, btw_question, agent
+        )
     targets = _choose_cancel_targets()
     if not targets:
-        # No choice: cancel nothing, the turn continues.
         return _PUMP_RESUME, (btw_agent, btw_future, btw_question)
-    btw.cancel_targets = targets
-    if "main" in targets:
-        cancel_event.set()
-        _cancel_agent_background_tasks(agent)
-    if "btw" in targets:
-        btw.cancel_event.set()
-        _cancel_agent_background_tasks(btw_agent)
-        unregister_btw_cancel(broker)
-    if "main" not in targets:
-        # Side aborts on its event, the main turn continues.
-        return _PUMP_RESUME, (btw_agent, btw_future, btw_question)
-    if "btw" not in targets:
-        # Main aborts; hold the pump until the side
-        # answer lands (cancel-path hold only — normal
-        # completion never joins since D-11 outliving),
-        # then unwind for the cancel UX.
-        _pump_drain_side_for_cancel(
-            btw, broker, both_running, btw_agent, btw_future, btw_question
-        )
-        btw_agent, btw_future, btw_question = _pump_reap_side(
-            btw, broker, btw_agent, btw_future, btw_question, both_running
-        )
-    else:
-        # Both picked: the side aborts on its event; it
-        # stays attached so the next turn reaps the
-        # abort (fenced cancel note, flag hygiene).
-        if btw_future is not None:
-            _pump_attach_live(btw, btw_agent, btw_future, btw_question)
-        if both_running is not None:
-            both_running.clear()
-    return _PUMP_RAISE, (btw_agent, btw_future, btw_question)
+    return _apply_chosen_cancel_targets(
+        targets,
+        btw,
+        broker,
+        cancel_event,
+        both_running,
+        btw_agent,
+        btw_future,
+        btw_question,
+        agent,
+    )
 
 
 def _pump_collect_result(
@@ -553,34 +589,82 @@ def _pump_collect_result(
 ) -> Any:
     """Collect the main result, mapping worker cancels onto KeyboardInterrupt.
 
-    A worker that aborted on cancel without a main-thread interrupt
-    (bare or SDK-wrapped) takes the same cancel path. Completed side
-    Q&A flushes to history on the main thread before returning.
+    Completed side Q&A flushes idempotently to history on the main thread
+    even when the main turn raises or cancels.
     """
     try:
-        result = main_future.result()
-    except TurnCancelled:
-        # Worker aborted on cancel without a main-thread
-        # KeyboardInterrupt reaching us: same cancel path.
-        _cancel_agent_background_tasks(agent)
-        btw.cancel_event.set()
-        _cancel_agent_background_tasks(btw.live_agent)
-        unregister_btw_cancel(broker)
-        raise KeyboardInterrupt from None
-    except Exception as exc:
-        if not worker_cancelled(exc):
+        try:
+            result = main_future.result()
+        except TurnCancelled:
+            _cancel_agent_background_tasks(agent)
+            btw.cancel_event.set()
+            _cancel_agent_background_tasks(btw.live_agent)
+            unregister_btw_cancel(broker)
+            raise KeyboardInterrupt from None
+        except Exception as exc:
+            if not worker_cancelled(exc):
+                raise
+            _cancel_agent_background_tasks(agent)
+            btw.cancel_event.set()
+            _cancel_agent_background_tasks(btw.live_agent)
+            unregister_btw_cancel(broker)
+            raise KeyboardInterrupt from None
+        return result
+    finally:
+        flush_btw_history(agent, btw)
+
+
+def _pump_until_main_done(
+    agent: Any,
+    main_future: Any,
+    btw: BtwContext,
+    broker: Any,
+    cancel_event: threading.Event,
+    both_running: threading.Event | None,
+    side_pool: ThreadPoolExecutor,
+    btw_agent: Any,
+    btw_future: Any,
+    btw_question: str | None,
+) -> tuple[Any, Any, str | None]:
+    """Service approvals and side spawns until ``main_future`` completes."""
+    while True:
+        try:
+            if main_future.done():
+                if btw_future is None and btw.spawn_queue.empty():
+                    return btw_agent, btw_future, btw_question
+                return _pump_on_main_done(
+                    btw,
+                    broker,
+                    side_pool,
+                    both_running,
+                    btw_agent,
+                    btw_future,
+                    btw_question,
+                )
+            btw_agent, btw_future, btw_question = _pump_service_side(
+                btw,
+                broker,
+                side_pool,
+                both_running,
+                btw_agent,
+                btw_future,
+                btw_question,
+            )
+        except KeyboardInterrupt:
+            action, (btw_agent, btw_future, btw_question) = _pump_handle_interrupt(
+                btw,
+                broker,
+                cancel_event,
+                both_running,
+                btw_agent,
+                btw_future,
+                btw_question,
+                agent=agent,
+            )
+            if action == _PUMP_RESUME:
+                continue
+            print_plain(console, CANCEL_FIRST_PRESS, style="yellow")
             raise
-        # SDK-wrapped cancel (EventLoopException): same path.
-        _cancel_agent_background_tasks(agent)
-        btw.cancel_event.set()
-        _cancel_agent_background_tasks(btw.live_agent)
-        unregister_btw_cancel(broker)
-        raise KeyboardInterrupt from None
-    history = getattr(agent, "messages", None)
-    if isinstance(history, list):
-        for question, answer, *_ in btw.pending:
-            append_btw_turn(history, question, answer)
-    return result
 
 
 def _pump_parallel(
@@ -601,52 +685,26 @@ def _pump_parallel(
     with pump:
         with ThreadPoolExecutor(max_workers=1) as turn_pool:
             main_future = turn_pool.submit(agent, text, **kwargs)
-
-            while True:
-                try:
-                    if main_future.done():
-                        if btw_future is None and btw.spawn_queue.empty():
-                            break
-                        btw_agent, btw_future, btw_question = _pump_on_main_done(
-                            btw,
-                            broker,
-                            side_pool,
-                            both_running,
-                            btw_agent,
-                            btw_future,
-                            btw_question,
-                        )
-                        break
-                    btw_agent, btw_future, btw_question = _pump_service_side(
-                        btw,
-                        broker,
-                        side_pool,
-                        both_running,
-                        btw_agent,
-                        btw_future,
-                        btw_question,
-                    )
-                except KeyboardInterrupt:
-                    action, (btw_agent, btw_future, btw_question) = (
-                        _pump_handle_interrupt(
-                            btw,
-                            broker,
-                            cancel_event,
-                            both_running,
-                            btw_agent,
-                            btw_future,
-                            btw_question,
-                            agent=agent,
-                        )
-                    )
-                    if action == _PUMP_RESUME:
-                        continue
-                    # Ack before the pool-exit join waits out the step.
-                    print_plain(console, CANCEL_FIRST_PRESS, style="yellow")
-                    raise
-            if btw_future is not None:
-                # Outliving-main: the side keeps running past the turn
-                # boundary; the idle drain and the next turn's pump
-                # reap it from the session context.
-                _pump_attach_live(btw, btw_agent, btw_future, btw_question)
-            return _pump_collect_result(agent, btw, broker, main_future)
+            try:
+                btw_agent, btw_future, btw_question = _pump_until_main_done(
+                    agent,
+                    main_future,
+                    btw,
+                    broker,
+                    cancel_event,
+                    both_running,
+                    side_pool,
+                    btw_agent,
+                    btw_future,
+                    btw_question,
+                )
+                if btw_future is not None:
+                    # Outliving-main: the side keeps running past the turn
+                    # boundary; the idle drain and the next turn's pump
+                    # reap it from the session context.
+                    _pump_attach_live(btw, btw_agent, btw_future, btw_question)
+                return _pump_collect_result(agent, btw, broker, main_future)
+            finally:
+                flush_btw_history(agent, btw)
+                if both_running is not None:
+                    both_running.clear()

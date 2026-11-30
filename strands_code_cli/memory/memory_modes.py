@@ -136,13 +136,22 @@ class ReviseState:
         self.section = ""
         self.previous_text = ""
         self.instruction = ""
+        self.proposal_id = ""
 
-    def arm(self, section: str, previous_text: str, instruction: str) -> None:
+    def arm(
+        self,
+        section: str,
+        previous_text: str,
+        instruction: str,
+        *,
+        proposal_id: str = "",
+    ) -> None:
         """Arm a round for one section plus its NL instruction."""
         self.armed = True
         self.section = section
         self.previous_text = previous_text
         self.instruction = instruction
+        self.proposal_id = proposal_id
 
     def disarm(self) -> None:
         """Clear the round (accept, revert, abort, or missing fence)."""
@@ -150,6 +159,7 @@ class ReviseState:
         self.section = ""
         self.previous_text = ""
         self.instruction = ""
+        self.proposal_id = ""
 
 
 def format_revise_prompt(section: str, current: str, instruction: str) -> str:
@@ -323,6 +333,14 @@ class CurateQueue:
             f"Denied {sanitize_display(proposal_id)}"
             " — skipped, will not re-ask this session."
         )
+
+    def resolve_revised(self, proposal_id: str) -> bool:
+        """Remove a pending proposal once its revised replacement is accepted."""
+        if not proposal_id or proposal_id not in self._pending:
+            return False
+        del self._pending[proposal_id]
+        self._approved.add(proposal_id)
+        return True
 
     def sweep_promotions(
         self,

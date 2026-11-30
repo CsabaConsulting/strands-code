@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextvars
 from collections.abc import Mapping
 from typing import Any
 
@@ -184,6 +185,36 @@ def _strip_foreign_signatures_hook(parent_id: str, target_id: str):
     return _on_before_model
 
 
+def _resolve_child_cancel_tag(gate: Any, parent: Any) -> str | None:
+    """Inherit ``"btw"`` cancel channel when a child is spawned under a side parent."""
+    if parent is None:
+        return None
+    cancel_tag_fn = getattr(gate, "cancel_tag_for", None)
+    tag_fn = (
+        cancel_tag_fn if callable(cancel_tag_fn) else getattr(gate, "tag_for", None)
+    )
+    if callable(tag_fn) and tag_fn(parent) == "btw":
+        return "btw"
+    return None
+
+
+def _attach_child_gate_state(gate: Any, child: Any, parent: Any) -> None:
+    """Register child tag/cancel-tag on ``gate`` and inherit read-only state."""
+    cancel_tag = _resolve_child_cancel_tag(gate, parent)
+    if cancel_tag is not None:
+        try:
+            gate.register_agent(child, "subagent", cancel_tag=cancel_tag)
+        except TypeError:
+            gate.register_agent(child, cancel_tag)
+    else:
+        gate.register_agent(child, "subagent")
+    child._policy_gate = gate
+    is_ro = getattr(gate, "is_read_only", None)
+    enter_ro = getattr(gate, "enter_read_only", None)
+    if parent is not None and callable(is_ro) and callable(enter_ro) and is_ro(parent):
+        enter_ro(child)
+
+
 def _attach_child_gate(
     child: Any, parent: Any, child_config: Mapping[str, Any]
 ) -> None:
@@ -195,12 +226,7 @@ def _attach_child_gate(
             break
     if gate is None or not callable(getattr(gate, "register_agent", None)):
         return
-    gate.register_agent(child, "subagent")
-    child._policy_gate = gate
-    is_ro = getattr(gate, "is_read_only", None)
-    enter_ro = getattr(gate, "enter_read_only", None)
-    if parent is not None and callable(is_ro) and callable(enter_ro) and is_ro(parent):
-        enter_ro(child)
+    _attach_child_gate_state(gate, child, parent)
 
 
 def _attach_delegate_repl_tools(child: Any, child_config: Mapping[str, Any]) -> None:
@@ -267,6 +293,10 @@ def build_cli_subagent(
     }
 
     built_children: list[Any] = []
+    in_flight_ids: set[int] = set()
+    active_slot: contextvars.ContextVar[set[int] | None] = contextvars.ContextVar(
+        "subagent_active_children", default=None
+    )
 
     def builder(spec: AgentSpec) -> Any:
         child_config = dict(parent_config)
@@ -315,6 +345,10 @@ def build_cli_subagent(
         child = create_harness(**child_config)
         _configure_child_agent(child, parent, child_config, base_url, base_url_provider)
         built_children.append(child)
+        slot = active_slot.get()
+        if slot is not None:
+            slot.add(id(child))
+            in_flight_ids.add(id(child))
         return child
 
     builtin_names = [
@@ -333,30 +367,65 @@ def build_cli_subagent(
         max_depth=max_depth,
         context=Choice(list(_CONTEXT_MODES)),
     )
-    _wrap_subagent_cleanup(tool, built_children)
+    _wrap_subagent_cleanup(tool, built_children, in_flight_ids, active_slot)
     consumer_by_name["subagent"] = tool
     return tool
 
 
-def _wrap_subagent_cleanup(tool: Any, built_children: list[Any]) -> None:
+def _track_resumed_child(
+    tool: Any, tool_use: Any, own_ids: set[int], in_flight: set[int]
+) -> None:
+    """Keep a resumed pending child protected for the duration of this stream()."""
+    if not isinstance(tool_use, Mapping):
+        return
+    pending_map = getattr(tool, "_pending", None)
+    if not isinstance(pending_map, Mapping):
+        return
+    resumed = pending_map.get(tool_use.get("toolUseId"))
+    if resumed is not None:
+        own_ids.add(id(resumed))
+        in_flight.add(id(resumed))
+
+
+def _close_finished_children(
+    tool: Any, built_children: list[Any], in_flight: set[int]
+) -> None:
+    """Close completed non-pending, non-in-flight child REPLs cleanly."""
+    pending_map = getattr(tool, "_pending", None) or {}
+    keep_ids = {id(c) for c in pending_map.values()} | in_flight
+    remaining: list[Any] = []
+    for child in built_children:
+        if id(child) in keep_ids:
+            remaining.append(child)
+        else:
+            close_agent_repls(child)
+    built_children[:] = remaining
+
+
+def _wrap_subagent_cleanup(
+    tool: Any,
+    built_children: list[Any],
+    in_flight_ids: set[int] | None = None,
+    active_slot: contextvars.ContextVar[set[int] | None] | None = None,
+) -> None:
     """Deterministically close finished child REPL sessions after stream completes."""
     orig_stream = tool.stream
+    in_flight = in_flight_ids if in_flight_ids is not None else set()
 
     async def _closing_stream(
         tool_use: Any, invocation_state: dict[str, Any], **kwargs: Any
     ):
+        own_ids: set[int] = set()
+        _track_resumed_child(tool, tool_use, own_ids, in_flight)
+        token = active_slot.set(own_ids) if active_slot is not None else None
         try:
             async for event in orig_stream(tool_use, invocation_state, **kwargs):
                 yield event
         finally:
-            pending_ids = {id(c) for c in getattr(tool, "_pending", {}).values()}
-            remaining: list[Any] = []
-            for child in built_children:
-                if id(child) in pending_ids:
-                    remaining.append(child)
-                else:
-                    close_agent_repls(child)
-            built_children[:] = remaining
+            if token is not None and active_slot is not None:
+                active_slot.reset(token)
+            in_flight.difference_update(own_ids)
+            _close_finished_children(tool, built_children, in_flight)
 
     def _close_all_children() -> None:
         for child in list(built_children):

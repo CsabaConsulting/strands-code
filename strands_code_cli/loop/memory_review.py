@@ -103,6 +103,32 @@ def _prompt_one_proposal(proposal: Any) -> tuple[str, str] | None:
         return None
 
 
+def _handle_review_decision(
+    queue: CurateQueue,
+    proposal: Any,
+    answer: str,
+    instruction: str,
+    apply_fn: Any,
+    on_revise: Any,
+) -> tuple[str | None, bool]:
+    """Execute one curate review decision; return ``(transcript_line, stop_loop)``."""
+    if answer == "approve":
+        return queue.approve(proposal.id, apply_fn), False
+    if answer == "revise":
+        if not instruction.strip():
+            return (
+                f"Empty revise instruction — {sanitize_display(proposal.id)} kept pending.",
+                False,
+            )
+        note = (
+            on_revise(proposal, instruction)
+            if on_revise is not None
+            else f"Revise for {sanitize_display(proposal.id)} noted — proposal kept pending."
+        )
+        return note, on_revise is not None
+    return queue.deny(proposal.id), False
+
+
 def review_memory_queue(
     queue: CurateQueue,
     mode_state: MemoryModeState,
@@ -119,21 +145,13 @@ def review_memory_queue(
         if decision is None:
             break
         answer, instruction = decision
-        if answer == "approve":
-            lines.append(queue.approve(proposal.id, apply_fn))
-            continue
-        if answer == "revise":
-            note = (
-                on_revise(proposal, instruction)
-                if on_revise is not None
-                else f"Revise for {sanitize_display(proposal.id)} noted — proposal kept pending."
-            )
-            if note:
-                lines.append(note)
-            if on_revise is not None:
-                break  # one revise turn per boundary; rest stay pending
-            continue
-        lines.append(queue.deny(proposal.id))
+        note, stop = _handle_review_decision(
+            queue, proposal, answer, instruction, apply_fn, on_revise
+        )
+        if note:
+            lines.append(note)
+        if stop:
+            break  # one revise turn per boundary; rest stay pending
     return lines
 
 
@@ -195,10 +213,27 @@ def _prompt_revise_choice(block: str, summary: str) -> tuple[str, str]:
         return answer, instruction
 
 
+def _apply_accepted_revision(
+    section: str,
+    block: str,
+    revise_state: ReviseState,
+    apply_fn: Any,
+    curate_queue: CurateQueue | None,
+) -> str:
+    """Apply an accepted revise block, resolve any source proposal, and disarm."""
+    apply_fn(section, block)
+    if curate_queue is not None and revise_state.proposal_id:
+        curate_queue.resolve_revised(revise_state.proposal_id)
+    revise_state.disarm()
+    return f"Memory section '{sanitize_display(section)}' updated."
+
+
 def consume_revise_turn(
     result_text: str,
     revise_state: ReviseState,
     apply_fn: Any,
+    *,
+    curate_queue: CurateQueue | None = None,
 ) -> str | None:
     """Consume one armed revise round; None means iterate (still armed)."""
     section = revise_state.section
@@ -218,11 +253,16 @@ def consume_revise_turn(
         revise_state.disarm()
         return f"Reverted — '{safe_section}' unchanged."
     if answer == "accept":
-        apply_fn(section, block)
-        revise_state.disarm()
-        return f"Memory section '{safe_section}' updated."
+        return _apply_accepted_revision(
+            section, block, revise_state, apply_fn, curate_queue
+        )
     if answer == "iterate" and instruction:
-        revise_state.arm(section, revise_state.previous_text, instruction)
+        revise_state.arm(
+            section,
+            revise_state.previous_text,
+            instruction,
+            proposal_id=revise_state.proposal_id,
+        )
         return None
     revise_state.disarm()
     return f"Reverted — '{safe_section}' unchanged."
@@ -292,12 +332,15 @@ def _drain_revise_rounds(
     turn_interface: str = "tool",
     turn_interfaces: list | None = None,
     invoke_fn: Any = None,
+    curate_queue: CurateQueue | None = None,
 ) -> None:
     """Consume armed revise rounds, re-invoking while the user iterates."""
     writer = apply_fn if apply_fn is not None else apply_memory_section
     text = _result_text(agent, result)
     while revise_state.armed:
-        reply = consume_revise_turn(text, revise_state, writer)
+        reply = consume_revise_turn(
+            text, revise_state, writer, curate_queue=curate_queue
+        )
         if reply is not None:
             print_plain(console, reply)
         if not revise_state.armed:
@@ -358,16 +401,32 @@ def _print_review_lines(review_lines: list[str]) -> None:
         print_plain(console, review_line)
 
 
+def _boundary_revise_seed(proposal: Any) -> str:
+    """Build seed text from existing MEMORY.md section and/or proposal body."""
+    existing = (read_memory_section(proposal.section) or "").strip()
+    draft = (getattr(proposal, "body", "") or "").strip()
+    if not existing:
+        return draft
+    if not draft:
+        return existing
+    source = sanitize_display(getattr(proposal, "source", "proposal") or "proposal")
+    return f"{existing}\n\n[Proposed draft ({source})]:\n{draft}"
+
+
 def _make_arm_revise(
     revise_state: ReviseState, boundary_revise: dict[str, Any]
 ) -> Callable[[Any, str], str]:
     """Build callback arming one boundary revise round from a curate proposal."""
 
     def _arm_revise_from_review(proposal: Any, instruction: str) -> str:
-        current = read_memory_section(proposal.section) or ""
-        revise_state.arm(proposal.section, current, instruction)
+        cleaned = instruction.strip()
+        pid = str(getattr(proposal, "id", "") or "")
+        if not cleaned:
+            return f"Empty revise instruction — {sanitize_display(pid)} kept pending."
+        seed = _boundary_revise_seed(proposal)
+        revise_state.arm(proposal.section, seed, cleaned, proposal_id=pid)
         boundary_revise["template"] = format_revise_prompt(
-            proposal.section, current, instruction
+            proposal.section, seed, cleaned
         )
         return f"Revise armed for '{proposal.section}' — running."
 
