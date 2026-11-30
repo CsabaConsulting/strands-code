@@ -38,7 +38,16 @@
   3. `codeact_shell` `[[deny]]` candidate unwrapping handles glued `env -S<payload>` and continues stripping `env` flags and `KEY=VALUE` assignments after splitting `-S`.
   4. `refuse_symlink_under_roots`, `@<path>` attachment traversal under a symlinked `cwd`/macOS `/tmp`, and `scan_repo()` reading `.agent/policy.toml` handle workspace root vs intermediate symlinks consistently and pass all new + existing tests cleanly under `ruff`, `xenon`, and `lint-imports`.
 
-**Plans**: TBD — run `/gsd-discuss-phase 24` or `/gsd-plan-phase 24`
+**Plans**: 2 plans
+
+Plans:
+**Wave 1**
+
+- [ ] `24-01-PLAN.md` — Tracer: policy exact-file scope (`SEC-01`), strict `git fetch` allowlist (`SEC-02`), and `env -S` + shell `[[deny]]` unwrapping (`SEC-03`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] `24-02-PLAN.md` — Symlink-boundary symmetry across `platform_io`, `attachments`, and `scan_repo` (`SEC-04`), inline hygiene gates & todo archival
 
 ---
 
@@ -124,7 +133,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 24. Policy, Security & Symlink-Boundary Hardening | 0/? | Not started | - |
+| 24. Policy, Security & Symlink-Boundary Hardening | 0/2 | Planned | - |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 0/? | Not started | - |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |

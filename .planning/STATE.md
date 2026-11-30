@@ -5,15 +5,15 @@ current_phase: "24"
 current_phase_name: Policy, Security & Symlink-Boundary Hardening
 current_plan: 0
 status: planning
-stopped_at: Phase 24 context gathered (24-CONTEXT.md)
-last_updated: "2026-11-30T01:49:00Z"
+stopped_at: Phase 24 planned (24-01 & 24-02, plan-check PASSED)
+last_updated: "2026-11-30T02:03:00Z"
 last_activity: 2026-11-29
-last_activity_desc: Completed Phase 24 discussion (24-CONTEXT.md locked D-01..D-04)
-state_head: c3d7d3e
+last_activity_desc: Planned Phase 24 (24-01 & 24-02, plan-check PASSED, 0 blockers)
+state_head: e32eda0
 progress:
   total_phases: 6
   completed_phases: 0
-  total_plans: 0
+  total_plans: 2
   completed_plans: 0
 ---
 
@@ -29,10 +29,10 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Ready to discuss/plan
-Plan: 0 of TBD
-Status: Planning (`v2.1` initialized)
-Last activity: 2026-11-29 — Initialized Milestone `v2.1` (`Phases 24–29`, `20` requirements from 6 pending todos)
+Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Planned
+Plan: 0 of 2 in Phase 24
+Status: Planned (`24-01`, `24-02`, `24-VALIDATION.md`, `24-PLAN-CHECK.md`)
+Last activity: 2026-11-29 — Planned Phase 24 (`24-01`, `24-02`, plan-check `PASSED`)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T01:49:00Z
-Stopped at: Phase 24 context gathered (24-CONTEXT.md)
-Resume file: None — Run /gsd-plan-phase 24 next
+Last session: 2026-11-30T02:03:00Z
+Stopped at: Phase 24 planned (24-01 & 24-02, plan-check PASSED)
+Resume file: None — Run /gsd-execute-phase 24 next
