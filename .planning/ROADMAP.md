@@ -1,10 +1,132 @@
 # Roadmaps & Milestones
 
-## Milestones
+## Completed Milestones
 
 - ✅ **v1.0 Conversational Coding CLI** — Phases 1–12 (shipped 2026-10-16) — [Archive](milestones/v1.0-ROADMAP.md)
 - ✅ **v2.0 Ecosystem Alignment, Marketplaces, Sandbox & Evals** — Phases 13–23 (shipped 2026-11-28) — [Archive](milestones/v2.0-ROADMAP.md)
 
 ---
 
-*No active milestone. Run `/gsd-new-milestone` to define the next milestone.*
+# Roadmap: Strands Code (`v2.1` — Stabilization & Smart Routing)
+
+## Overview (`v2.1`)
+
+`v2.1` resolves all **41** verified bugs surfaced by the post-`v2.0` full-codebase audit (`strands_code_cli/`) and delivers **5** `vllm-project/semantic-router`-inspired routing & effort upgrades across **6 phases (Phases 24–29)** and **20 requirements**. Each phase enforces inline hygiene (`ruff check`, `ruff format --check`, `xenon --max-absolute B`, `lint-imports` 5/5, `tests/cost/test_cost_context.py` restricted-module checks, user-doc updates where behavior changes, and archiving resolved todos to `.planning/todos/done/`).
+
+## Phases
+
+- [ ] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs)
+- [ ] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs)
+- [ ] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs)
+- [ ] **Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes** — Make `/route setup` work out of the box, apply same-model routed effort live, and align custom `base_url`/`api_mode`/discovery across providers (`ROUTE-04`, `ROUTE-05`, `MODEL-10`, 11 bugs)
+- [ ] **Phase 28: Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)** — Unify per-family capability metadata and deterministically pre-filter routing candidates by attachment modality and context fit (`ROUTE-06`, `ROUTE-07`, 2 enhancements)
+- [ ] **Phase 29: Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)** — Add cache-sticky SAAR economics, privacy-safe multi-turn escalation metadata, and 1-RTT joint model+effort routing (`ROUTE-08`, `ROUTE-09`, `ROUTE-10`, 3 enhancements)
+
+---
+
+## Phase Details
+
+### Phase 24: Policy, Security & Symlink-Boundary Hardening
+
+**Goal**: Eliminate the 3 HIGH policy/shell/RCE bypasses and fix 3 symlink-boundary false refusals/leaks without breaking any existing policy or attachment contracts.
+**Depends on**: Milestone `v2.0`
+**Requirements**: `SEC-01`, `SEC-02`, `SEC-03`, `SEC-04`
+**Source Todos**: [.planning/todos/pending/2026-11-29-fix-policy-security-bugs.md](todos/pending/2026-11-29-fix-policy-security-bugs.md) (6 bugs: 3 HIGH, 2 MEDIUM, 1 LOW)
+**Success Criteria** (what must be TRUE):
+  1. Allowing a single file via `read("~/notes.txt")` (`_rule_base_dir`) never unlocks unrelated files or subdirectories under `Path.home()`, and single-file `write`/`edit` allow rules do not widen `diff_gate` or `_decide_file_tool` confinement to sibling paths.
+  2. `is_fetch_get` uses a strict read-only `git fetch` allowlist rejecting abbreviated `--upload=` prefixes, mutating short flags (`-p`, `-P`), bundled short flags (`-af`, `-pf`, `-fu`), and forced `+` refspecs while keeping `git fetch origin` auto-allowed.
+  3. `codeact_shell` `[[deny]]` candidate unwrapping handles glued `env -S<payload>` and continues stripping `env` flags and `KEY=VALUE` assignments after splitting `-S`.
+  4. `refuse_symlink_under_roots`, `@<path>` attachment traversal under a symlinked `cwd`/macOS `/tmp`, and `scan_repo()` reading `.agent/policy.toml` handle workspace root vs intermediate symlinks consistently and pass all new + existing tests cleanly under `ruff`, `xenon`, and `lint-imports`.
+
+**Plans**: TBD — run `/gsd-discuss-phase 24` or `/gsd-plan-phase 24`
+
+---
+
+### Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization
+
+**Goal**: Eliminate REPL concurrency/deadlock/loss bugs, fix media `bytes` token inflation & Bedrock compaction alternation, repair nested/forked history conversion, and make `SessionIndex` concurrency-safe.
+**Depends on**: Phase 24
+**Requirements**: `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`
+**Source Todos**: [.planning/todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md](todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md) (16 bugs: 7 HIGH, 8 MEDIUM, 1 LOW)
+**Success Criteria** (what must be TRUE):
+  1. Parallel sibling and depth-2 nested subagents keep isolated Monty REPL lifetimes (`_wrap_subagent_cleanup` never tears down still-running siblings/parents); `/btw`-spawned `subagent` approvals abort cleanly on side-only Ctrl-C and session exit never deadlocks `side_pool`; completed `/btw` turns flush on main-turn error/cancel and wipe on `/clear`; stale `btw.cancel_targets` and `both_running` reset properly.
+  2. Turn-boundary memory `revise` seeds from `proposal.body` and removes accepted proposals from `CurateQueue`; failed Plan-mode turns leave `mode.pending_plan = False`.
+  3. `estimate_messages_tokens()` ignores raw binary `bytes` inside `toolResult["content"]`, `compact_messages()` never produces consecutive `role: "user"` messages or dangling idle user turns for Bedrock Converse, and `live_pricing` / `cost_context` fail soft on non-numeric `fetched_at` and ignore negative `"-1"` sentinel prices.
+  4. `convert_history()` converts nested `image`/`document`/`video` blocks inside `toolResult["content"]` and `fork_btw_history()` converts media blocks when switching/routing to media-less targets; reasoning edge cases (`signature: None`, `text: None`, empty `content: []`) are handled cleanly; `SessionIndex` reloads & merges under lock on mutating writes and tolerates corrupt `updated_at` in `list_recent()`.
+
+**Plans**: TBD — run `/gsd-discuss-phase 25` or `/gsd-plan-phase 25`
+
+---
+
+### Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening
+
+**Goal**: Fix Strands Box config generation for `LITELLM_API_KEY`, cross-repo CLI virtualenvs, and writable `.venv` tool fallbacks, resolve skill ref/removal mismatches, and prevent uncaught `ValueError` crashes in slash dispatch.
+**Depends on**: Phase 24
+**Requirements**: `SANDBOX-03`, `SKILL-05`, `DISP-01`
+**Source Todos**: [.planning/todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md](todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (8 bugs: 2 HIGH, 4 MEDIUM, 2 LOW)
+**Success Criteria** (what must be TRUE):
+  1. `init_box_config` emits `secret.ref = "env://LITELLM_API_KEY"` when `LITELLM_API_KEY` supplies `openrouter` (without `OPENROUTER_API_KEY`), includes the CLI's own venv in `[agent.filesystem].read` when targeting a separate repo with its own `.venv`, and `_first_non_writable_tool` continues searching `PATH` when a binary exists in writable `ws/.venv/bin`.
+  2. `parse_github_spec("owner/repo@feature/foo")` parses slash-containing git refs cleanly, `SkillIndex.remove()` deletes by `entry.path.name` rather than `entry.name`, and `_lock.py` drift warnings never tell users to run `/skills remove` on a symlink.
+  3. Bare `/skills marketplace`, `/init`, and `/memory revise` catch `ValueError` fail-soft without crashing `run_loop()`, and `/memory revise  Section  instr` parses with arbitrary whitespace.
+
+**Plans**: TBD — run `/gsd-discuss-phase 26` or `/gsd-plan-phase 26`
+
+---
+
+### Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes
+
+**Goal**: Fix all 11 routing & endpoint resolution bugs so `/route setup` generates working strategies out of the box, same-model routed effort actually updates `agent.model`, and custom `base_url` / `api_mode` / discovery behave consistently across providers.
+**Depends on**: Phase 25
+**Requirements**: `ROUTE-04`, `ROUTE-05`, `MODEL-10`
+**Source Todos**: [.planning/todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (10 bugs) + [.planning/todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (1 bug)
+**Success Criteria** (what must be TRUE):
+  1. Same-model routed effort shifts (including single-candidate strategies and `/btw` side spawns) validate `pick.effort` via `validate_routed_effort()` and re-resolve `agent.model` whenever `pick.effort != current_effort` without cross-model history conversion churn.
+  2. `/route setup` emits default `levels` and `litellm/openrouter/` IDs for OpenRouter selections; `/route validate` rejects empty/missing `levels`, unresolvable providers, and duplicate candidates/levels; `_openrouter_attempt` skips cleanly when `OPENROUTER_API_KEY` is unset (preserving prior engine failure diagnostics), and `chain_skip_notes` skips warning when `decision_model` is unset.
+  3. `litellm/` custom `base_url` forwards resolved `LITELLM_API_KEY` / `OPENROUTER_API_KEY` into `client_args["api_key"]`; `api_mode: chat` with `OPENAI_BASE_URL` works across launch, `/model`, `/btw`, routing, and `subagent`; `/model litellm/<id>` validates via `resolve_harness_model()`; `first_run` accepts `litellm/openrouter/...` under `LITELLM_BASE_URL`; `model_capabilities.py` ignores falsy non-dict `match` entries; `discovery.py` lists custom OpenAI-compatible models and checks `ANTHROPIC_BASE_URL`/`META_BASE_URL`.
+
+**Plans**: TBD — run `/gsd-discuss-phase 27` or `/gsd-plan-phase 27`
+
+---
+
+### Phase 28: Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)
+
+**Goal**: Consolidate fragmented model capabilities into one declarative `reasoning_families` capability table and deterministically pre-filter routing candidates by attachment modality and context-window fit before querying `DecisionModel`.
+**Depends on**: Phase 27
+**Requirements**: `ROUTE-06`, `ROUTE-07`
+**Source Todos**: [.planning/todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (#5, #1)
+**Success Criteria** (what must be TRUE):
+  1. A single declarative capability/`reasoning_families` source drives effort level validation (eliminating Meta effort bypass and OpenAI family drift across `resolve.py` and `cost_context.py`), splits image vs document capability checks, and aligns streaming-tool flags and context windows.
+  2. Zero-file-read `inspect_turn_attachments()` in `dispatch/attachments.py` detects image/document tokens and estimates `@file` text tokens via extension + `os.stat` without altering `ask_text` or weakening post-routing `prepare_turn_prompt()` enforcement.
+  3. Before building `pick_model`, candidates unable to serve detected attachment modalities or fit `estimate_messages_tokens(agent.messages) + ask/attachment estimate` within `window_for()` are excluded deterministically (holding cleanly with a clear reason if zero candidates remain viable).
+
+**Plans**: TBD — run `/gsd-discuss-phase 28` or `/gsd-plan-phase 28`
+
+---
+
+### Phase 29: Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)
+
+**Goal**: Make routing session-aware via prefix-cache SAAR economics and privacy-safe multi-turn escalation metadata, and collapse model + effort selection into a single 1-RTT decision call while honoring all `docs/ROUTING.md` / vSR guardrails.
+**Depends on**: Phase 28
+**Requirements**: `ROUTE-08`, `ROUTE-09`, `ROUTE-10`
+**Source Todos**: [.planning/todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (#2, #3, #4)
+**Success Criteria** (what must be TRUE):
+  1. `gate_model()` and `route_cost_delta()` incorporate prefix-cache locality (`cache_prices_for()`, accumulated `agent.messages` token count, and prompt-cache TTL decay via `last_turn_monotonic`), favoring `current_model` on near-ties and applying optional `switch_margin` hysteresis on warm contexts without violating restricted-module hygiene.
+  2. `build_decision_state()` carries lightweight non-history turn-outcome signals (`prev_model`, `prev_effort`, `prev_turn_failed`, `consecutive_failures`) so short correction/retry asks escalate appropriately without sending conversation transcripts, tool results, or file contents.
+  3. Multi-candidate routing sends `pick_model` + canonical `pick_effort` in 1 RTT across all 5 `DecisionModel` engines (snapping/validating against the picked candidate's `levels`, falling back to a 2nd call only when needed for non-standard level sets, and handling per-question uncertainty on `llm` so uncertain effort does not discard a confident model pick), with `docs/ROUTING.md` and `README.md` resynced and all `v2.1` todos archived.
+
+**Plans**: TBD — run `/gsd-discuss-phase 29` or `/gsd-plan-phase 29`
+
+---
+
+## Progress
+
+**Execution Order:** 24 → 25 → 26 → 27 → 28 → 29
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 24. Policy, Security & Symlink-Boundary Hardening | 0/? | Not started | - |
+| 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 0/? | Not started | - |
+| 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
+| 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
+| 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
+| 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/? | Not started | - |

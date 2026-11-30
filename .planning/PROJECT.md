@@ -56,9 +56,12 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 
 ### Active
 
-None — run `/gsd-new-milestone` to define next milestone requirements (see `Future (v2.1+)` below and archived [v2.0 Requirements](milestones/v2.0-REQUIREMENTS.md)).
+**Milestone `v2.1 — Stabilization & Smart Routing` (Phases 24–29):**
+- Burn down all 41 verified codebase bugs across policy/security/symlinks (`Phase 24`), REPL/subagent/history/cost/session (`Phase 25`), Strands Box/skills/slash-dispatch (`Phase 26`), and `/route setup`/same-model effort/provider endpoints (`Phase 27`)
+- Add 5 vSR-inspired routing & effort intelligence upgrades: declarative capability/`reasoning_families` table & deterministic attachment/context pre-filtering (`Phase 28`), plus SAAR prefix-cache economics, privacy-safe multi-turn escalation metadata, and 1-RTT joint model+effort decisions (`Phase 29`)
+- See [.planning/REQUIREMENTS.md](REQUIREMENTS.md) and [.planning/ROADMAP.md](ROADMAP.md)
 
-### Future (`v2.1+`)
+### Future (`v2.2+`)
 
 - **SKILL-04**: MCP server config via `create_harness(mcp_servers=...)`
 - **LOOP-05**: Non-interactive headless / JSON output mode for scripts and CI
@@ -71,7 +74,10 @@ None — run `/gsd-new-milestone` to define next milestone requirements (see `Fu
 - Enforced token budgets — display only; halting on cost is deferred
 - Fully automatic model routing with no override — Phase 8 routing proposes, manual switching + explicit override always win
 - AgentCore as a required path — stays an opt-in backend; defaults are local
-- Consumer OAuth piggybacking on Gemini CLI / Code Assist — violates Google ToS; personal Google AI Pro/Ultra plans already include monthly Google Developer Program credits ($10–$100/mo) usable via a standard AI Studio API key
+- Consumer OAuth piggybacking on Gemini CLI / Code Assist — violates Google ToS; personal Google AI Pro/Ultra plans already include monthly Google Developer Program credits (\$10–\$100/mo) usable via a standard AI Studio API key
+- Semantic response cache (HNSW / Redis, vSR) — coding sessions mutate local files; cached answers to paraphrased asks go stale
+- Envoy `ExtProc` / proxy sidecar / `HaluGate` (vSR) — server-side multi-tenant infra; out of scope for a `uv`-installed local CLI with `PolicyGateHandler`, `DiffGate`, and `ToolUseGuard`
+- Keyword or prompt-length heuristics for model selection (vSR) — violates `docs/ROUTING.md` ("short asks can still mean deep work"); deterministic filters apply strictly to hard capability/context limits
 
 ## Context
 
@@ -136,4 +142,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-28 — Milestone v2.0 archived (tag v2.0)*
+*Last updated: 2026-11-29 — Milestone v2.1 initialized (Phases 24–29)*

@@ -1,20 +1,20 @@
 ---
 gsd_state_version: "1.0"
-milestone: v2.0
-current_phase: "23"
-current_phase_name: v2.0 Structural Review + Hygiene
-current_plan: 6
-status: archived
-stopped_at: Milestone v2.0 archived (tag v2.0)
-last_updated: "2026-11-30T01:05:00Z"
+milestone: v2.1
+current_phase: "24"
+current_phase_name: Policy, Security & Symlink-Boundary Hardening
+current_plan: 0
+status: planning
+stopped_at: Milestone v2.1 initialized (Phases 24-29)
+last_updated: "2026-11-30T01:25:00Z"
 last_activity: 2026-11-29
-last_activity_desc: Captured 40 full-codebase audit bugs into 4 pending todos
-state_head: b941381
+last_activity_desc: Initialized Milestone v2.1 (Stabilization & Smart Routing, Phases 24-29, 20 requirements)
+state_head: c3d7d3e
 progress:
-  total_phases: 13
-  completed_phases: 13
-  total_plans: 43
-  completed_plans: 43
+  total_phases: 6
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Milestone `v2.0` complete & archived — ready for `/gsd-new-milestone`
+**Current focus:** Milestone `v2.1` (Stabilization & Smart Routing) — Phase 24 next
 
 ## Current Position
 
-Milestone: `v2.0` (Ecosystem Alignment, Marketplaces, Sandbox & Evals) — Archived (`v2.0`)
-Phase: 23 of 23 (v2.0 Structural Review + Hygiene) — Complete
-Plan: 6 of 6 in Phase 23
-Status: Archived
-Last activity: 2026-11-28 — Archived Milestone `v2.0` (`43/43` plans, `17/17` requirements, audit `PASSED`)
+Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
+Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Ready to discuss/plan
+Plan: 0 of TBD
+Status: Planning (`v2.1` initialized)
+Last activity: 2026-11-29 — Initialized Milestone `v2.1` (`Phases 24–29`, `20` requirements from 6 pending todos)
 
-Progress: [██████████] 100%
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-29T01:28:00Z
-Stopped at: Milestone v2.0 archived (tag v2.0)
-Resume file: None — Milestone v2.0 archived; run /gsd-new-milestone to start next milestone
+Last session: 2026-11-30T01:25:00Z
+Stopped at: Milestone v2.1 initialized (Phases 24–29)
+Resume file: None — Run /gsd-discuss-phase 24 or /gsd-plan-phase 24 next
