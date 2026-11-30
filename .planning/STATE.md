@@ -1,14 +1,14 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.1
-current_phase: "24"
-current_phase_name: Policy, Security & Symlink-Boundary Hardening
+current_phase: "25"
+current_phase_name: REPL Loop, Subagent, History, Cost & Session Stabilization
 current_plan: 0
-status: verified
-stopped_at: Phase 24 Nyquist validated (24-VALIDATION.md, 0 runtime edits)
-last_updated: "2026-11-30T07:48:00Z"
-last_activity: 2026-11-29
-last_activity_desc: Completed Phase 24 Nyquist validation audit (24-VALIDATION.md validated, 0 runtime edits)
+status: discussing
+stopped_at: Phase 25 context gathered (25-CONTEXT.md)
+last_updated: "2026-11-30T08:15:00Z"
+last_activity: 2026-11-30
+last_activity_desc: Captured Phase 25 context and locked decisions (D-01..D-05)
 state_head: a2d115f
 progress:
   total_phases: 6
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 24 complete (verified, UAT 4/4, SECURED, Nyquist validated) — ready for `/gsd-discuss-phase 25`
+**Current focus:** Phase 25 context locked (`25-CONTEXT.md`, `D-01`..`D-05`) — ready for `/gsd-plan-phase 25`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Validated (`nyquist_compliant: true`)
-Plan: 2 of 2 in Phase 24
-Status: Validated (`24-VALIDATION.md` validated, `SEC-01`..`SEC-04` complete)
-Last activity: 2026-11-29 — Validated Phase 24 Nyquist coverage (`1,657/1,787 = 92.7%` across 6 modules, `2,204` tests + `53` rig tests)
+Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Context Gathered
+Plan: 0 of TBD in Phase 25
+Status: Context Gathered (`25-CONTEXT.md`, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`)
+Last activity: 2026-11-30 — Gathered Phase 25 decisions (`D-01`..`D-05`) covering all 16 loop/subagent/history/cost/session findings
 
 Progress: [██░░░░░░░░] 17%
 
@@ -47,6 +47,7 @@ Progress: [██░░░░░░░░] 17%
 
 All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJECT.md) and [.planning/MILESTONES.md](MILESTONES.md).
 - **Phase 24 (`D-01`..`D-04`):** Closed all 6 policy, security, and symlink-boundary findings (`SEC-01`..`SEC-04`) across `policy/scope.py`, `policy/core.py`, `policy/codeact.py`, `platform_io.py`, `dispatch/attachments.py`, and `memory/memory_file.py`; archived `2026-11-29-fix-policy-security-bugs.md`.
+- **Phase 25 (`D-01`..`D-05`):** Locked per-invocation subagent cleanup & `/btw` cancel/flush ordering, `proposal.body` + accept-only `CurateQueue` removal on boundary `revise`, 0-char binary `toolResult` token estimation + top-summary user replay & fail-soft pricing, nested `toolResult` media conversion + empty-message alternation merge in `convert_history`/`fork_btw_history`, and `fcntl.flock` reload-merge writes for `SessionIndex`.
 
 ### Pending Todos
 
@@ -64,6 +65,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T07:48:00Z
-Stopped at: Phase 24 Nyquist validated (24-VALIDATION.md, 0 runtime edits)
-Resume file: None — Run /gsd-discuss-phase 25 next
+Last session: 2026-11-30T08:15:00Z
+Stopped at: Phase 25 context gathered (25-CONTEXT.md)
+Resume file: None — Run /gsd-plan-phase 25 next
