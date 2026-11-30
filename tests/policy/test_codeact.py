@@ -1520,3 +1520,40 @@ class TestCodeactSwitchingCoherence:
             stint.reset()  # the loop's post-switch reset (D-17)
         assert len(agent.messages) == len(before)
         assert agent.messages == before
+
+    def test_sec03_env_split_glued_recursive_and_codeact_shell_deny(self, tmp_path):
+        from strands_code_cli.policy.codeact import _unwrap_env_wrapper, codeact_shell
+
+        assert _unwrap_env_wrapper(["env", "-Scurl https://x"]) == ["curl", "https://x"]
+        assert _unwrap_env_wrapper(["env", "-SFOO=1 curl https://x"]) == [
+            "curl",
+            "https://x",
+        ]
+        assert _unwrap_env_wrapper(
+            ["env", "-S", "-i -u PATH FOO=1 nice -n 5 curl https://x"]
+        ) == ["nice", "-n", "5", "curl", "https://x"]
+        assert _unwrap_env_wrapper(
+            ["env", "--split-string=-i -u PATH FOO=1 curl https://x"]
+        ) == ["curl", "https://x"]
+        assert _unwrap_env_wrapper(["env", "-S", "-S 'FOO=1 curl https://x'"]) == [
+            "curl",
+            "https://x",
+        ]
+        deep = _unwrap_env_wrapper(["env", "-S", "-S \"-S '-S FOO=1 curl'\""])
+        assert isinstance(deep, list)
+
+        (tmp_path / ".agent").mkdir()
+        (tmp_path / ".agent" / "policy.toml").write_text(
+            '[[deny]]\ntool = "shell"\ncommand = "curl"\n',
+            encoding="utf-8",
+        )
+        for argv in (
+            ["env", "-S", "FOO=1 curl https://evil.com"],
+            ["env", "-Scurl https://evil.com"],
+            ["env", "--split-string=-i -u PATH FOO=1 curl https://evil.com"],
+            ["env", "-S", "FOO=1 nice -n 5 curl https://evil.com"],
+        ):
+            out = codeact_shell(tmp_path, argv)
+            assert "Denied by policy rule" in out, (
+                f"expected Deny for {argv!r}, got {out!r}"
+            )

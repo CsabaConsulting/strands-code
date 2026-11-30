@@ -198,3 +198,46 @@ class TestScopePolicyOrdering:
             str(tmp_path),
             "/tmp",
         ]
+
+    def test_exact_file_and_prefix_glob_rule_base_dir(self, tmp_path, monkeypatch):
+        from strands_code_cli.policy.scope import _rule_base_dir
+
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        cases = (
+            ("~/notes.txt", home / "notes.txt"),
+            ("/opt/granted", Path("/opt/granted")),
+            ("/opt/granted/*.md", Path("/opt/granted")),
+            ("~/notes/**", home / "notes"),
+            (f"{tmp_path}/extra/*", tmp_path / "extra"),
+            (f"{home}/notes*", None),
+            ("/tmp*", None),
+            ("/", None),
+        )
+        for pattern, expected in cases:
+            assert _rule_base_dir(pattern) == expected
+
+    def test_exact_file_and_root_symlink_effective_roots(self, tmp_path, monkeypatch):
+        from strands_code_cli.policy.core import PolicyConfig, Rule
+        from strands_code_cli.policy.scope import effective_roots
+
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        root_link = tmp_path / "root_link"
+        root_link.symlink_to("/")
+        roots = effective_roots(
+            tmp_path,
+            PolicyConfig(allow=[Rule(tool="read", path=f"{root_link}/*")]),
+            tool_name="read",
+        )
+        assert Path("/") not in roots
+
+        file_roots = effective_roots(
+            tmp_path,
+            PolicyConfig(allow=[Rule(tool="write", path=str(home / "notes.txt"))]),
+            tool_name="write",
+        )
+        assert (home / "notes.txt").resolve() in file_roots
+        assert home.resolve() not in file_roots

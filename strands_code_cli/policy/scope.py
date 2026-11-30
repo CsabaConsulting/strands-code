@@ -58,24 +58,30 @@ def confine(
     raise ValueError(f"Path {canonical} is outside the allowed roots: {allowed}")
 
 
+def _first_glob_index(text: str) -> int:
+    """Return earliest index of ``*``, ``?``, or ``[`` in ``text``, or ``len(text)``."""
+    cut = len(text)
+    for char in ("*", "?", "["):
+        pos = text.find(char)
+        if pos != -1:
+            cut = min(cut, pos)
+    return cut
+
+
 def _rule_base_dir(pattern: str) -> Path | None:
-    """Base dir of an absolute (or tilde) path-glob: text before the first glob char."""
+    """Base path of an absolute/tilde allow rule, never widening exact files or prefix globs."""
     expanded = os.path.expanduser(pattern)
     if not Path(expanded).is_absolute():
         return None
-    cut = len(expanded)
-    for char in ("*", "?", "["):
-        pos = expanded.find(char)
-        if pos != -1:
-            cut = min(cut, pos)
-    head = expanded[:cut]
-    if not head or head.endswith("/"):
-        base = Path(head or "/")
+    cut = _first_glob_index(expanded)
+    if cut == len(expanded):
+        base = Path(expanded)
     else:
-        base = Path(head).parent
-    if base == Path("/"):
-        return None
-    return base
+        head = expanded[:cut]
+        if not head.endswith("/"):
+            return None
+        base = Path(head)
+    return None if base == Path("/") else base
 
 
 def _canon_root_path(path: str | Path) -> Path:
@@ -84,6 +90,16 @@ def _canon_root_path(path: str | Path) -> Path:
         return Path(os.path.realpath(path))
     except OSError:
         return Path(path)
+
+
+def default_roots(cwd: str | Path) -> list[Path]:
+    """Return deduplicated canonical default roots ``(cwd, /tmp)``."""
+    roots: list[Path] = []
+    for default_root in (cwd, "/tmp"):
+        canon = _canon_root_path(default_root)
+        if canon not in roots:
+            roots.append(canon)
+    return roots
 
 
 def _rule_root_dir(rule: Any, tool_name: str | None) -> Path | None:
@@ -111,11 +127,7 @@ def effective_roots(
     ``tool_name`` is provided, only ``*`` or matching-tool allow rules expand
     roots, preventing ``read`` rules from widening ``write``/``edit`` scope.
     """
-    roots: list[Path] = []
-    for default_root in (cwd, "/tmp"):
-        canon = _canon_root_path(default_root)
-        if canon not in roots:
-            roots.append(canon)
+    roots = default_roots(cwd)
     for rule in getattr(policy, "allow", []) or []:
         real = _rule_root_dir(rule, tool_name)
         if real is not None and real not in roots:

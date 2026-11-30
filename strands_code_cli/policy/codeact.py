@@ -29,6 +29,13 @@ from strands_code_cli.platform_io import (
     is_in_strands_box,
     refuse_symlink_under_roots,
 )
+from strands_code_cli.policy.core import (
+    _unwrap_env_wrapper as _unwrap_env_wrapper,
+)
+from strands_code_cli.policy.core import (
+    _unwrap_exec_wrapper as _unwrap_exec_wrapper,
+)
+from strands_code_cli.policy.core import shell_deny_candidates
 from strands_code_cli.policy.monty import MontyPythonInterpreter
 from strands_code_cli.policy.scope import confine, resolve
 
@@ -370,102 +377,7 @@ def _codeact_shell_cmd(argv: list[str] | tuple[str, ...]) -> list[str]:
     return cmd
 
 
-_ENV_ARG_FLAGS = frozenset(
-    {
-        "-u",
-        "--unset",
-        "-C",
-        "--chdir",
-        "--argv0",
-        "--block-signal",
-        "--default-signal",
-        "--ignore-signal",
-    }
-)
-_EXEC_WRAPPER_ARG_FLAGS: dict[str, frozenset[str]] = {
-    "nice": frozenset({"-n", "--adjustment"}),
-    "timeout": frozenset({"-k", "--kill-after", "-s", "--signal"}),
-    "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
-    "nohup": frozenset(),
-    "command": frozenset(),
-    "exec": frozenset(),
-}
-
-
-def _split_env_inline(arg: str, rest: list[str], fallback: list[str]) -> list[str]:
-    """Split ``env -S`` / ``--split-string`` payload without crashing on bad quotes."""
-    try:
-        return [*shlex.split(arg), *rest]
-    except ValueError:
-        return list(fallback)
-
-
-def _unwrap_env_wrapper(parts: list[str]) -> list[str] | None:
-    idx = 1
-    while idx < len(parts):
-        tok = parts[idx]
-        if tok == "--":
-            idx += 1
-            break
-        if tok in ("-S", "--split-string") and idx + 1 < len(parts):
-            return _split_env_inline(parts[idx + 1], parts[idx + 2 :], parts[idx + 1 :])
-        if tok.startswith("--split-string="):
-            return _split_env_inline(
-                tok.split("=", 1)[1], parts[idx + 1 :], parts[idx + 1 :]
-            )
-        if tok in _ENV_ARG_FLAGS:
-            idx += 2
-            continue
-        if tok.startswith("-") or "=" in tok:
-            idx += 1
-            continue
-        break
-    return parts[idx:] if idx < len(parts) else None
-
-
-def _unwrap_exec_wrapper(head: str, parts: list[str]) -> list[str] | None:
-    arg_flags = _EXEC_WRAPPER_ARG_FLAGS.get(head)
-    if arg_flags is None:
-        return None
-    idx = 1
-    while idx < len(parts):
-        tok = parts[idx]
-        if tok == "--":
-            idx += 1
-            break
-        if tok in arg_flags:
-            idx += 2
-            continue
-        if tok.startswith("-"):
-            idx += 1
-            continue
-        break
-    if head == "timeout" and idx < len(parts):
-        idx += 1
-    return parts[idx:] if idx < len(parts) else None
-
-
-def _codeact_shell_deny_candidates(cmd_parts: list[str]) -> list[str]:
-    cands: list[str] = []
-    cur = list(cmd_parts)
-    for _ in range(4):
-        joined = shlex.join(cur)
-        if joined not in cands:
-            cands.append(joined)
-        head_base = os.path.basename(cur[0])
-        if head_base and head_base != cur[0]:
-            base_joined = shlex.join([head_base, *cur[1:]])
-            if base_joined not in cands:
-                cands.append(base_joined)
-        nxt = (
-            _unwrap_env_wrapper(cur)
-            if head_base == "env"
-            else _unwrap_exec_wrapper(head_base, cur)
-        )
-        if not nxt or nxt == cur:
-            break
-        cur = nxt
-    return cands
+_codeact_shell_deny_candidates = shell_deny_candidates
 
 
 def _cap_shell_output(

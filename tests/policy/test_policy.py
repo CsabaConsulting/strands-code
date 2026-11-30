@@ -1040,3 +1040,166 @@ class TestHardeningD02ThroughD05:
         )
         roots = effective_roots(tmp_path, cfg, tool_name="read")
         assert Path(tmp_path) in roots
+
+
+class TestPhase24SecurityHardening:
+    def test_sec01_exact_file_and_glob_allow_rules_do_not_widen_fallback(
+        self, monkeypatch
+    ):
+        import os
+
+        from strands_code_cli.policy.scope import confine, effective_roots
+
+        home = Path("/opt/sec01-home")
+        repo = Path("/opt/sec01-repo")
+        monkeypatch.setenv("HOME", str(home))
+
+        read_file_policy = PolicyConfig(allow=[Rule(tool="read", path="~/notes.txt")])
+        assert isinstance(
+            decide(
+                "read", {"path": str(home / "notes.txt")}, read_file_policy, cwd=repo
+            ),
+            Allow,
+        )
+        assert isinstance(
+            decide(
+                "read", {"path": str(home / ".kube/config")}, read_file_policy, cwd=repo
+            ),
+            Prompt,
+        )
+        assert isinstance(
+            decide(
+                "read", {"path": str(home / "other.txt")}, read_file_policy, cwd=repo
+            ),
+            Prompt,
+        )
+
+        read_glob_policy = PolicyConfig(
+            allow=[Rule(tool="read", path="/opt/granted/*.md")]
+        )
+        assert isinstance(
+            decide(
+                "read", {"path": "/opt/granted/notes.md"}, read_glob_policy, cwd=repo
+            ),
+            Allow,
+        )
+        assert isinstance(
+            decide(
+                "read", {"path": "/opt/granted/evil.sh"}, read_glob_policy, cwd=repo
+            ),
+            Prompt,
+        )
+
+        write_file_policy = PolicyConfig(
+            allow=[Rule(tool="write", path="/opt/granted/notes.md")]
+        )
+        assert isinstance(
+            decide(
+                "write", {"path": "/opt/granted/notes.md"}, write_file_policy, cwd=repo
+            ),
+            Allow,
+        )
+        assert isinstance(
+            decide(
+                "write", {"path": "/opt/granted/evil.sh"}, write_file_policy, cwd=repo
+            ),
+            Deny,
+        )
+        extra = effective_roots(repo, write_file_policy, tool_name="write")
+        assert confine("/opt/granted/notes.md", repo, extra) == Path(
+            os.path.realpath("/opt/granted/notes.md")
+        )
+        with pytest.raises(ValueError, match="allowed roots"):
+            confine("/opt/granted/evil.sh", repo, extra)
+
+    def test_sec02_git_fetch_strict_safe_allowlist(self):
+        cfg = PolicyConfig()
+        safe_cmds = (
+            "git fetch",
+            "git fetch origin",
+            "git fetch origin main",
+            "git fetch --dry-run -q origin main",
+            "git fetch --quiet -v --tags --no-tags --all --no-recurse-submodules origin",
+            "git fetch --depth=1 --jobs 2 origin",
+            "git fetch --depth 5 --jobs=4 -- origin main",
+        )
+        for cmd in safe_cmds:
+            assert is_fetch_get(cmd) is True, f"expected True for {cmd!r}"
+            assert isinstance(decide("shell", {"command": cmd}, cfg), Allow), cmd
+
+        unsafe_flags = (
+            "git fetch --upload=id",
+            "git fetch --upload=\"sh -c 'echo x'\"",
+            "git fetch --upload-pack=evil",
+            "git fetch --for",
+            "git fetch --pru",
+            "git fetch --upd",
+            "git fetch --rec",
+            "git fetch -p",
+            "git fetch -P",
+            "git fetch -f",
+            "git fetch -u",
+            "git fetch -c core.sshCommand=evil",
+            "git fetch -af",
+            "git fetch -pf",
+            "git fetch -fu",
+            "git fetch --depth=0",
+            "git fetch --depth=-1",
+            "git fetch --depth 0",
+            "git fetch --depth",
+            "git fetch --jobs=0",
+            "git fetch --jobs foo",
+            "git fetch --jobs",
+            "git fetch -- --upload-pack=id",
+        )
+        for cmd in unsafe_flags:
+            assert is_fetch_get(cmd) is False, f"expected False for {cmd!r}"
+            assert isinstance(decide("shell", {"command": cmd}, cfg), Prompt), cmd
+
+        unsafe_positionals = (
+            "git fetch +main:main",
+            "git fetch https://evil.com/repo",
+            "git fetch http://evil.com/repo",
+            "git fetch ssh://host/repo",
+            "git fetch file:///repo",
+            "git fetch FILE:///repo",
+            "git fetch 'ext::sh -c id'",
+            "git fetch fd::3",
+        )
+        for cmd in unsafe_positionals:
+            assert is_fetch_get(cmd) is False, f"expected False for {cmd!r}"
+            assert isinstance(decide("shell", {"command": cmd}, cfg), Prompt), cmd
+
+    def test_sec03_shell_deny_unwraps_wrappers_without_widening_allow(self):
+        deny_cfg = PolicyConfig(deny=[Rule(tool="shell", command="curl")])
+        for cmd in (
+            'env -S "FOO=1 curl https://x"',
+            "env -Scurl https://x",
+            'env -S "-i -u PATH FOO=1 nice -n 5 curl https://x"',
+            'sh -c "env FOO=1 curl https://x"',
+            "nice -n 5 env FOO=1 curl https://x",
+        ):
+            verdict = decide("shell", {"command": cmd}, deny_cfg)
+            assert isinstance(verdict, Deny), (
+                f"expected Deny for {cmd!r}, got {verdict!r}"
+            )
+
+        # Unclosed quote in shell deny command fails safely without crashing.
+        assert isinstance(
+            decide("shell", {"command": "env 'unclosed"}, deny_cfg), Prompt
+        )
+
+        # Non-shell python_repl deny still matches prefix directly.
+        py_deny = PolicyConfig(deny=[Rule(tool="python_repl", command="import os")])
+        assert isinstance(
+            decide("python_repl", {"code": "import os\nos.system('id')"}, py_deny), Deny
+        )
+
+        # Allow rules are NEVER widened by env/wrapper unwrapping.
+        allow_cfg = PolicyConfig(allow=[Rule(tool="shell", command="curl")])
+        for cmd in (
+            "env curl https://x",
+            "env -S 'FOO=1 curl https://x'",
+        ):
+            verdict = decide("shell", {"command": cmd}, allow_cfg)
+            assert isinstance(verdict, Prompt), f"allow must NOT match {cmd!r}"

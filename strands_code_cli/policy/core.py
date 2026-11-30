@@ -192,19 +192,40 @@ _CURL_UNSAFE_SHORT_CHARS = frozenset(
     {"F", "T", "d", "o", "O", "I", "K", "c", "D", ":", "b", "w", "Q", "E", "n"}
 )
 _SHELL_RAW_META_CHARS = frozenset({";", "|", "&", "`", "\n", "\r", ">", "<"})
-_FETCH_DISALLOWED_GIT_FLAGS = (
-    "--upload-pack",
-    "--exec",
-    "-u",
-    "--update-head-ok",
-    "-f",
-    "--force",
-    "--prune",
-    "--prune-tags",
-    "--config",
-    "-c",
-    "--recurse-submodules",
+_ENV_ARG_FLAGS = frozenset(
+    {
+        "-u",
+        "--unset",
+        "-C",
+        "--chdir",
+        "--argv0",
+        "--block-signal",
+        "--default-signal",
+        "--ignore-signal",
+    }
 )
+_EXEC_WRAPPER_ARG_FLAGS: dict[str, frozenset[str]] = {
+    "nice": frozenset({"-n", "--adjustment"}),
+    "timeout": frozenset({"-k", "--kill-after", "-s", "--signal"}),
+    "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
+    "nohup": frozenset(),
+    "command": frozenset(),
+    "exec": frozenset(),
+}
+_FETCH_SAFE_STANDALONE_FLAGS = frozenset(
+    {
+        "--dry-run",
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--tags",
+        "--no-tags",
+        "--all",
+        "--no-recurse-submodules",
+    }
+)
+_FETCH_SAFE_VALUE_FLAGS = ("--depth", "--jobs")
 
 # `sh -c "..."` / `bash -c '...'` / `sh -lc "..."` one-level unwrap (resolved item 3).
 _SHELL_PATTERN = re.compile(r"^(sh|bash)\s+(.*)$", re.DOTALL)
@@ -685,12 +706,122 @@ def _match_path_rule(
     return any(fnmatch.fnmatch(cand, target_pattern) for cand in candidates)
 
 
+def _split_env_inline(arg: str, rest: list[str], fallback: list[str]) -> list[str]:
+    """Split ``env -S`` / ``--split-string`` payload without crashing on bad quotes."""
+    try:
+        return [*shlex.split(arg), *rest]
+    except ValueError:
+        return list(fallback)
+
+
+def _extract_env_split_payload(
+    tok: str, parts: list[str], idx: int
+) -> tuple[str, list[str], list[str]] | None:
+    """Extract ``(arg, rest, fallback)`` for ``-S``/``--split-string`` forms."""
+    if tok in ("-S", "--split-string") and idx + 1 < len(parts):
+        return parts[idx + 1], parts[idx + 2 :], parts[idx + 1 :]
+    if tok.startswith("--split-string="):
+        return tok.split("=", 1)[1], parts[idx + 1 :], parts[idx + 1 :]
+    if tok.startswith("-S") and len(tok) > 2:
+        return tok[2:], parts[idx + 1 :], parts[idx + 1 :]
+    return None
+
+
+def _unwrap_env_wrapper(parts: list[str], _depth: int = 0) -> list[str] | None:
+    """Strip ``env`` flags, ``-S`` split payloads, and ``KEY=VALUE`` assignments."""
+    idx = 1
+    while idx < len(parts):
+        tok = parts[idx]
+        if tok == "--":
+            idx += 1
+            break
+        split_payload = _extract_env_split_payload(tok, parts, idx)
+        if split_payload is not None:
+            split_tokens = _split_env_inline(*split_payload)
+            if not split_tokens or _depth >= 4:
+                return split_tokens
+            return _unwrap_env_wrapper(["env", *split_tokens], _depth=_depth + 1)
+        if tok in _ENV_ARG_FLAGS:
+            idx += 2
+        elif tok.startswith("-") or "=" in tok:
+            idx += 1
+        else:
+            break
+    return parts[idx:] if idx < len(parts) else None
+
+
+def _unwrap_exec_wrapper(head: str, parts: list[str]) -> list[str] | None:
+    """Strip flags (and timeout duration) from known exec-wrapper commands."""
+    arg_flags = _EXEC_WRAPPER_ARG_FLAGS.get(head)
+    if arg_flags is None:
+        return None
+    idx = 1
+    while idx < len(parts):
+        tok = parts[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if tok in arg_flags:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        break
+    if head == "timeout" and idx < len(parts):
+        idx += 1
+    return parts[idx:] if idx < len(parts) else None
+
+
+def shell_deny_candidates(cmd_parts: list[str]) -> list[str]:
+    """Generate unwrapped command candidates for ``[[deny]]`` shell matching."""
+    cands: list[str] = []
+    cur = list(cmd_parts)
+    for _ in range(4):
+        joined = shlex.join(cur)
+        if joined not in cands:
+            cands.append(joined)
+        head_base = os.path.basename(cur[0])
+        if head_base and head_base != cur[0]:
+            base_joined = shlex.join([head_base, *cur[1:]])
+            if base_joined not in cands:
+                cands.append(base_joined)
+        nxt = (
+            _unwrap_env_wrapper(cur)
+            if head_base == "env"
+            else _unwrap_exec_wrapper(head_base, cur)
+        )
+        if not nxt or nxt == cur:
+            break
+        cur = nxt
+    return cands
+
+
+def _match_shell_deny_rule(prefix: str, norm: str) -> bool:
+    """Match shell ``[[deny]]`` prefix directly or after unwrapping exec wrappers."""
+    if norm.startswith(prefix):
+        return True
+    try:
+        tokens = shlex.split(norm)
+    except ValueError:
+        return False
+    return bool(tokens) and any(
+        cand.startswith(prefix) for cand in shell_deny_candidates(tokens)
+    )
+
+
 def _match_command_rule(
     prefix: str, tool_name: str, tool_input: dict[str, Any], *, is_allow: bool
 ) -> bool:
     raw = _tool_input_text(tool_name, tool_input)
     norm = normalise_command(raw)
-    if not is_allow or tool_name != "shell":
+    if not is_allow:
+        return (
+            _match_shell_deny_rule(prefix, norm)
+            if tool_name == "shell"
+            else norm.startswith(prefix)
+        )
+    if tool_name != "shell":
         return norm.startswith(prefix)
     if _has_shell_metachars(raw, allow_quoted=True) or _has_shell_metachars(
         norm, allow_quoted=True
@@ -809,16 +940,57 @@ def _is_safe_curl_args(args: Sequence[str]) -> bool:
     return True
 
 
+def _is_positive_ascii_int(val: str) -> bool:
+    return bool(val) and val.isascii() and val.isdigit() and int(val) > 0
+
+
+def _is_safe_git_fetch_positional(tok: str) -> bool:
+    """True when a ``git fetch`` positional remote/ref has no unsafe prefix or transport."""
+    if not tok or tok.startswith(("-", "+")):
+        return False
+    return "::" not in tok and "://" not in tok and not tok.lower().startswith("file:")
+
+
+def _advance_git_fetch_flag(args: Sequence[str], idx: int) -> int | None:
+    """Advance past one allowlisted ``git fetch`` flag, or return None if disallowed."""
+    tok = args[idx]
+    if tok in _FETCH_SAFE_STANDALONE_FLAGS:
+        return idx + 1
+    if tok in _FETCH_SAFE_VALUE_FLAGS:
+        if idx + 1 >= len(args) or not _is_positive_ascii_int(args[idx + 1]):
+            return None
+        return idx + 2
+    for flag in _FETCH_SAFE_VALUE_FLAGS:
+        prefix = flag + "="
+        if tok.startswith(prefix):
+            return idx + 1 if _is_positive_ascii_int(tok[len(prefix) :]) else None
+    return None
+
+
 def _is_safe_git_fetch_args(args: Sequence[str]) -> bool:
-    """True when ``git fetch`` args carry no remote-helper RCE or mutating flags."""
-    for tok in args:
-        low = tok.lower()
-        if "::" in tok or low.startswith("file:"):
+    """True when ``git fetch`` args use only strict read-only flags and safe positionals."""
+    idx = 0
+    positional_only = False
+    while idx < len(args):
+        tok = args[idx]
+        if positional_only:
+            if not _is_safe_git_fetch_positional(tok):
+                return False
+            idx += 1
+            continue
+        if tok == "--":
+            positional_only = True
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            nxt = _advance_git_fetch_flag(args, idx)
+            if nxt is None:
+                return False
+            idx = nxt
+            continue
+        if not _is_safe_git_fetch_positional(tok):
             return False
-        if any(
-            low == f or low.startswith(f + "=") for f in _FETCH_DISALLOWED_GIT_FLAGS
-        ):
-            return False
+        idx += 1
     return True
 
 
@@ -900,14 +1072,21 @@ def _decide_shell(tool_input: dict[str, Any]) -> Allow | Prompt:
     return Prompt(reason=f"Shell command: {normalise_command(command)[:200]}")
 
 
+def _default_scope_roots(base: Path) -> list[Path]:
+    """Canonical default roots ``(base, /tmp)`` for ungranted fallback checks."""
+    from strands_code_cli.policy.scope import default_roots
+
+    return default_roots(base)
+
+
 def _decide_file_tool(
-    tool_name: str, tool_input: dict[str, Any], base: Path, policy: PolicyConfig
+    tool_name: str, tool_input: dict[str, Any], base: Path
 ) -> Prompt | Deny:
     """Verdict for write/edit file tools: outside-scope paths deny, else prompt."""
     raw = tool_input.get("path", "")
-    from strands_code_cli.policy.scope import effective_roots, resolve
+    from strands_code_cli.policy.scope import resolve
 
-    roots = effective_roots(base, policy, tool_name=tool_name)
+    roots = _default_scope_roots(base)
     if isinstance(raw, str) and raw:
         canonical = Path(os.path.realpath(resolve(raw, base)))
         if not any(canonical == r or r in canonical.parents for r in roots):
@@ -935,7 +1114,6 @@ def _decide_read_or_search_tool(
     tool_name: str,
     tool_input: dict[str, Any],
     base: Path,
-    policy: PolicyConfig,
 ) -> Allow | Prompt:
     """Unboxed read/search check: sensitive secret paths & outside-scope targets prompt (D-03)."""
     sensitive = _sensitive_read_or_search_prompt(tool_name, tool_input, base)
@@ -943,9 +1121,9 @@ def _decide_read_or_search_tool(
         return sensitive
     raw = tool_input.get("path", "")
     if isinstance(raw, str) and raw:
-        from strands_code_cli.policy.scope import effective_roots, resolve
+        from strands_code_cli.policy.scope import resolve
 
-        roots = effective_roots(base, policy, tool_name=tool_name)
+        roots = _default_scope_roots(base)
         canonical = Path(os.path.realpath(resolve(raw, base)))
         if not any(canonical == r or r in canonical.parents for r in roots):
             allowed = ", ".join(str(r) for r in roots)
@@ -1173,7 +1351,7 @@ def _decide_fallback(
 ) -> Allow | Prompt | Deny:
     """Built-in fallback decision when no explicit deny/allow policy rule matches."""
     if tool_name in ("read", "search"):
-        return _decide_read_or_search_tool(tool_name, tool_input, base, policy)
+        return _decide_read_or_search_tool(tool_name, tool_input, base)
     if tool_name in BUILTIN_ALLOWED_TOOLS or tool_name in ("web_fetch", "web_search"):
         return Allow()  # D-16: pre-allowed fetches may hit any host
     if tool_name == "shell":
@@ -1182,7 +1360,7 @@ def _decide_fallback(
         code = _tool_input_text("python_repl", tool_input)
         return Prompt(reason=f"Python execution: {code[:200]}")
     if tool_name in FILE_TOOLS:
-        return _decide_file_tool(tool_name, tool_input, base, policy)
+        return _decide_file_tool(tool_name, tool_input, base)
     if tool_name == "subagent":
         return Prompt(reason="Delegated subtask inherits the gate (D-12)")
     return Prompt(reason=f"Tool {tool_name} is not pre-allowed")

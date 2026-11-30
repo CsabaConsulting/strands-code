@@ -771,3 +771,46 @@ class TestGateSubsumption:
             Path, "resolve", lambda self: (_ for _ in ()).throw(OSError("broken"))
         )
         assert _resolve_pending_key({"other": {}}, "rel.txt", real_repo) == "rel.txt"
+
+    def test_exact_file_write_allow_rule_confines_gate_and_stash_to_target_only(
+        self, tmp_path, monkeypatch
+    ):
+        from pathlib import Path
+
+        from strands_code_cli.policy.core import PolicyConfig, Rule
+        from strands_code_cli.policy.diff_gate import _validate_stashed_target
+
+        outside_dir = Path("/opt/sec01-outside")
+        granted = outside_dir / "notes.md"
+        sibling = outside_dir / "evil.sh"
+        repo = tmp_path / "repo"
+        (repo / ".agent").mkdir(parents=True)
+        (repo / ".agent" / "policy.toml").write_text(
+            f'[[allow]]\ntool = "write"\npath = "{granted}"\n',
+            encoding="utf-8",
+        )
+
+        monkeypatch.setattr(
+            PolicyConfig,
+            "load",
+            classmethod(
+                lambda cls, **kw: cls(allow=[Rule(tool="write", path=str(granted))])
+            ),
+        )
+        written: list[tuple[str, str]] = []
+
+        async def _fake_write(path: str, content: str) -> None:
+            written.append((path, content))
+
+        gated_write = make_gated_write(
+            cwd=repo, get_mode=lambda: "auto", writer=_fake_write
+        )
+        assert "Applied" in _run(gated_write(path=str(granted), content="ok\n"))
+        assert written == [(str(granted), "ok\n")]
+        with pytest.raises(ValueError, match="allowed roots"):
+            _run(gated_write(path=str(sibling), content="bad\n"))
+
+        _, ok_err = _validate_stashed_target(str(granted), repo, "write")
+        assert ok_err is None
+        _, bad_err = _validate_stashed_target(str(sibling), repo, "write")
+        assert bad_err is not None and "outside the allowed roots" in bad_err
