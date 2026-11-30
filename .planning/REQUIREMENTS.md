@@ -16,11 +16,11 @@
 
 ### REPL Loop, Subagent, History, Cost & Session (`Phase 25`)
 
-- [ ] **LOOP-07**: Per-invocation Monty REPL cleanup in `loop/subagent.py` (safe under parallel siblings and depth-2 nested subagents), `/btw`-spawned `subagent` inheriting the `"btw"` cancel signal with deadlock-free `_close_loop_session` exit ordering, completed `/btw` turns flushing to `agent.messages` & `/cost` on main-turn error/cancel (and wiped on `/clear`), and clearing stale `btw.cancel_targets` & `both_running` on side-only cancel / post-parallel exit (`loop/pump.py`, `loop/core.py`, `policy/policy_gate.py`)
-- [ ] **LOOP-08**: Turn-boundary memory review `revise` (`loop/memory_review.py`) seeding from `proposal.body`, rejecting empty revise instructions, and removing resolved proposals from `CurateQueue`; failed Plan-mode turns (`loop/core.py`) not arming `mode.pending_plan = True`
-- [ ] **COST-03**: `cost/cost_context.py:estimate_messages_tokens` excluding raw binary `bytes` inside `toolResult["content"]`; `compact_messages` maintaining strict `user`/`assistant` alternation for Bedrock Converse; `cost/live_pricing.py` & `cost/cost_context.py` failing soft on non-numeric `fetched_at` and rejecting OpenRouter negative `"-1"` sentinel pricing
-- [ ] **HIST-01**: `model/history.py` converting nested `image`/`document`/`video` blocks inside `toolResult["content"]` to placeholders on media-less targets (with `canonical_prefix_hash` parity), fixing reasoning conversion edge bugs (`signature: None`, `text: None`, empty `content: []` rejected by Gemini), and `loop/btw.py` converting media blocks in forked history when routed to a media-less candidate
-- [ ] **SESS-02**: `session/session_index.py` reloading and merging `index.json` under lock on mutating writes (preventing concurrent-terminal session/rename/forget clobber) and coercing non-string `updated_at` safely in `list_recent()`
+- [x] **LOOP-07**: Per-invocation Monty REPL cleanup in `loop/subagent.py` (safe under parallel siblings and depth-2 nested subagents), `/btw`-spawned `subagent` inheriting the `"btw"` cancel signal with deadlock-free `_close_loop_session` exit ordering, completed `/btw` turns flushing to `agent.messages` & `/cost` on main-turn error/cancel (and wiped on `/clear`), and clearing stale `btw.cancel_targets` & `both_running` on side-only cancel / post-parallel exit (`loop/pump.py`, `loop/core.py`, `policy/policy_gate.py`) — *Verified Phase 25 (`3dae586`)*
+- [x] **LOOP-08**: Turn-boundary memory review `revise` (`loop/memory_review.py`) seeding from `proposal.body`, rejecting empty revise instructions, and removing resolved proposals from `CurateQueue`; failed Plan-mode turns (`loop/core.py`) not arming `mode.pending_plan = True` — *Verified Phase 25 (`3dae586`)*
+- [x] **COST-03**: `cost/cost_context.py:estimate_messages_tokens` excluding raw binary `bytes` inside `toolResult["content"]`; `compact_messages` maintaining strict `user`/`assistant` alternation for Bedrock Converse; `cost/live_pricing.py` & `cost/cost_context.py` failing soft on non-numeric `fetched_at` and rejecting OpenRouter negative `"-1"` sentinel pricing — *Verified Phase 25 (`d54a566`)*
+- [x] **HIST-01**: `model/history.py` converting nested `image`/`document`/`video` blocks inside `toolResult["content"]` to placeholders on media-less targets (with `canonical_prefix_hash` parity), fixing reasoning conversion edge bugs (`signature: None`, `text: None`, empty `content: []` rejected by Gemini), and `loop/btw.py` converting media blocks in forked history when routed to a media-less candidate — *Verified Phase 25 (`ed5041e`)*
+- [x] **SESS-02**: `session/session_index.py` reloading and merging `index.json` under lock on mutating writes (preventing concurrent-terminal session/rename/forget clobber) and coercing non-string `updated_at` safely in `list_recent()` — *Verified Phase 25 (`d54a566`)*
 
 ### Sandbox, Skills & Slash Dispatch (`Phase 26`)
 
@@ -80,11 +80,11 @@
 | SEC-02 | Phase 24 | Complete |
 | SEC-03 | Phase 24 | Complete |
 | SEC-04 | Phase 24 | Complete |
-| LOOP-07 | Phase 25 | Pending |
-| LOOP-08 | Phase 25 | Pending |
-| COST-03 | Phase 25 | Pending |
-| HIST-01 | Phase 25 | Pending |
-| SESS-02 | Phase 25 | Pending |
+| LOOP-07 | Phase 25 | Complete |
+| LOOP-08 | Phase 25 | Complete |
+| COST-03 | Phase 25 | Complete |
+| HIST-01 | Phase 25 | Complete |
+| SESS-02 | Phase 25 | Complete |
 | SANDBOX-03 | Phase 26 | Pending |
 | SKILL-05 | Phase 26 | Pending |
 | DISP-01 | Phase 26 | Pending |

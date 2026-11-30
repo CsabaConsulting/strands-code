@@ -4,12 +4,12 @@ milestone: v2.1
 current_phase: "25"
 current_phase_name: REPL Loop, Subagent, History, Cost & Session Stabilization
 current_plan: 3
-status: executed
-stopped_at: Phase 25 executed (25-01..25-03 complete; todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md archived)
-last_updated: "2026-11-30T11:15:00Z"
+status: verified
+stopped_at: Phase 25 verified PASSED (25-VERIFICATION.md)
+last_updated: "2026-11-30T15:01:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Completed Phase 25 Wave 2 (`25-03`: `LOOP-07`, `LOOP-08`) and archived Phase 25 todo
-state_head: ed5041e
+last_activity_desc: Verified Phase 25 (PASSED, 4/4 criteria, 16/16 findings, 5/5 reqs on 3dae586)
+state_head: 3dae586
 progress:
   total_phases: 6
   completed_phases: 2
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25 executed (`25-01`..`25-03` complete, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`) — ready for `/gsd-verify-work 25`
+**Current focus:** Phase 25 verified (`PASSED`) — ready for `/gsd-verify-work 25` (or `/gsd-validate-phase 25`)
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Executed (3/3)
+Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Verified (`PASSED`)
 Plan: 3 of 3 in Phase 25
-Status: Executed (`25-01`..`25-03` complete across Waves 1–2, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`)
-Last activity: 2026-11-30 — Executed Phase 25 (`25-01`..`25-03`) and archived `2026-11-29-fix-loop-history-and-cost-bugs.md`
+Status: Verified (`25-VERIFICATION.md` `PASSED`, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02` complete)
+Last activity: 2026-11-30 — Verified Phase 25 (`4/4` criteria, `16/16` findings, `2,243` tests + `53` rig tests)
 
 Progress: [███░░░░░░░] 33%
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T11:15:00Z
-Stopped at: Phase 25 executed (25-01..25-03 complete)
+Last session: 2026-11-30T15:01:00Z
+Stopped at: Phase 25 verified PASSED (25-VERIFICATION.md)
 Resume file: None — Run /gsd-verify-work 25 next

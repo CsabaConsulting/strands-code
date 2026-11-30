@@ -16,7 +16,7 @@
 ## Phases
 
 - [x] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs, completed 2026-11-29)
-- [ ] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs)
+- [x] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs, completed 2026-11-30)
 - [ ] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs)
 - [ ] **Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes** — Make `/route setup` work out of the box, apply same-model routed effort live, and align custom `base_url`/`api_mode`/discovery across providers (`ROUTE-04`, `ROUTE-05`, `MODEL-10`, 11 bugs)
 - [ ] **Phase 28: Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)** — Unify per-family capability metadata and deterministically pre-filter routing candidates by attachment modality and context fit (`ROUTE-06`, `ROUTE-07`, 2 enhancements)
@@ -56,7 +56,7 @@ Plans:
 **Goal**: Eliminate REPL concurrency/deadlock/loss bugs, fix media `bytes` token inflation & Bedrock compaction alternation, repair nested/forked history conversion, and make `SessionIndex` concurrency-safe.
 **Depends on**: Phase 24
 **Requirements**: `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`
-**Source Todos**: [.planning/todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md](todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md) (16 bugs: 7 HIGH, 8 MEDIUM, 1 LOW)
+**Source Todos**: [.planning/todos/done/2026-11-29-fix-loop-history-and-cost-bugs.md](todos/done/2026-11-29-fix-loop-history-and-cost-bugs.md) (16 bugs: 7 HIGH, 8 MEDIUM, 1 LOW — resolved)
 **Success Criteria** (what must be TRUE):
   1. Parallel sibling and depth-2 nested subagents keep isolated Monty REPL lifetimes (`_wrap_subagent_cleanup` never tears down still-running siblings/parents); `/btw`-spawned `subagent` approvals abort cleanly on side-only Ctrl-C and session exit never deadlocks `side_pool`; completed `/btw` turns flush on main-turn error/cancel and wipe on `/clear`; stale `btw.cancel_targets` and `both_running` reset properly.
   2. Turn-boundary memory `revise` seeds from `proposal.body` and removes accepted proposals from `CurateQueue`; failed Plan-mode turns leave `mode.pending_plan = False`.
@@ -68,12 +68,12 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] `25-01-PLAN.md` — Tracer: binary-safe `estimate_messages_tokens`, Bedrock-safe `compact_messages`, fail-soft pricing caches, and `fcntl.flock` `SessionIndex` (`COST-03`, `SESS-02`)
-- [ ] `25-02-PLAN.md` — Tracer: nested `toolResult` media conversion & `canonical_prefix_hash` parity, reasoning edge fixes, alternation merge, and `/btw` fork media stripping (`HIST-01`)
+- [x] `25-01-PLAN.md` — Tracer: binary-safe `estimate_messages_tokens`, Bedrock-safe `compact_messages`, fail-soft pricing caches, and `fcntl.flock` `SessionIndex` (`COST-03`, `SESS-02`) (`d54a566`)
+- [x] `25-02-PLAN.md` — Tracer: nested `toolResult` media conversion & `canonical_prefix_hash` parity, reasoning edge fixes, alternation merge, and `/btw` fork media stripping (`HIST-01`) (`ed5041e`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] `25-03-PLAN.md` — Tracer: per-invocation subagent Monty cleanup, `/btw` subagent cancel & exit ordering, `btw.pending` flush/wipe, boundary memory `revise` + Plan failure guard, and full gate verification (`LOOP-07`, `LOOP-08`)
+- [x] `25-03-PLAN.md` — Tracer: per-invocation subagent Monty cleanup, `/btw` subagent cancel & exit ordering, `btw.pending` flush/wipe, boundary memory `revise` + Plan failure guard, and full gate verification (`LOOP-07`, `LOOP-08`) (`3dae586`)
 
 ---
 
@@ -144,7 +144,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
-| 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 0/3 | Planned | - |
+| 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
