@@ -6,9 +6,9 @@ current_phase_name: v2.0 Structural Review + Hygiene
 current_plan: 6
 status: archived
 stopped_at: Milestone v2.0 archived (tag v2.0)
-last_updated: "2026-11-29T01:28:00Z"
-last_activity: 2026-11-28
-last_activity_desc: Archived Milestone v2.0 (Phases 13-23, 43/43 plans, 17/17 requirements, audit PASSED)
+last_updated: "2026-11-30T00:45:00Z"
+last_activity: 2026-11-29
+last_activity_desc: Captured vSR-inspired routing enhancements and same-model routed effort bug todos
 state_head: b941381
 progress:
   total_phases: 13
@@ -49,6 +49,8 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ### Pending Todos
 
+- [Fix same-model routed effort not applied to agent.model](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (`routing`, high — `_route_pre_turn`, `_apply_side_pick`, `validate_routed_effort`)
+- [vSR-inspired model routing and thinking effort enhancements](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (`routing`, medium — modality/context pre-filtering, SAAR cache-stickiness, `user_feedback` escalation, 1-RTT joint decision, declarative capability table)
 - Monitor upstream issues `strands-agents/harness-sdk#6510` (`configure_gemini_for_model`), `#6521` (auto-retiring `build_meta_model`), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/resolve.py` once upstream `_openai_levels` releases, keeping `bedrock-mantle/openai.*` until upstream Mantle follow-up).
 - Track retireable bridge `strands_code_cli/loop/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement) and `strands_code_cli/policy/diff_gate.py:make_safe_search_tool` (`aws-samples/sample-strands-code-agent`).
 
