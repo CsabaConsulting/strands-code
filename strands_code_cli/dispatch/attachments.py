@@ -298,25 +298,46 @@ def sanitize_document_name(path: Path) -> str:
     return collapsed[:64]
 
 
+def _walk_root_pairs(
+    real_base: Path, roots: tuple[Path, ...], raw_cwd: Path | None
+) -> list[tuple[Path, Path]]:
+    """Return ``(match_root, start_root)`` pairs for raw/canonical root matching."""
+    pairs: list[tuple[Path, Path]] = []
+    if raw_cwd is not None:
+        pairs.append((raw_cwd, real_base))
+    pairs.append((Path("/tmp"), Path(os.path.realpath("/tmp"))))
+    for root in roots:
+        pairs.append((root, root))
+        pairs.append((Path(os.path.normpath(str(root))), root))
+    return pairs
+
+
 def _initial_symlink_walk_cursor(
-    expanded: Path, real_base: Path, roots: tuple[Path, ...]
+    expanded: Path,
+    real_base: Path,
+    roots: tuple[Path, ...],
+    *,
+    raw_cwd: Path | None = None,
 ) -> tuple[Path, tuple[str, ...]]:
     if not expanded.is_absolute():
         return real_base, expanded.parts
-    for root in roots:
-        raw_root = Path(os.path.normpath(str(root)))
-        if expanded == root or root in expanded.parents:
-            return root, expanded.parts[len(root.parts) :]
-        if expanded == raw_root or raw_root in expanded.parents:
-            return root, expanded.parts[len(raw_root.parts) :]
+    for match_root, start_root in _walk_root_pairs(real_base, roots, raw_cwd):
+        if expanded == match_root or match_root in expanded.parents:
+            return start_root, expanded.parts[len(match_root.parts) :]
     return Path(expanded.anchor), expanded.parts[1:]
 
 
 def _refuse_token_symlinks(
-    expanded: Path, real_base: Path, roots: tuple[Path, ...]
+    expanded: Path,
+    real_base: Path,
+    roots: tuple[Path, ...],
+    *,
+    raw_cwd: Path | None = None,
 ) -> None:
     """Walk un-collapsed segments of ``expanded`` and reject symlinks before confine."""
-    cur, parts = _initial_symlink_walk_cursor(expanded, real_base, roots)
+    cur, parts = _initial_symlink_walk_cursor(
+        expanded, real_base, roots, raw_cwd=raw_cwd
+    )
     for part in parts:
         if part in ("", "."):
             continue
@@ -358,6 +379,7 @@ def _resolve_attachment_target(
     roots: tuple[Path, ...],
     extra_roots: tuple[Path, ...],
     policy: PolicyConfig,
+    raw_cwd: Path | None = None,
 ) -> tuple[Path | None, str | None]:
     """Resolve one `@token` to `(target_path, None)` or `(None, error)`."""
     if "\x00" in raw_token:
@@ -371,7 +393,7 @@ def _resolve_attachment_target(
         return (None, None)
 
     try:
-        _refuse_token_symlinks(expanded, real_base, roots)
+        _refuse_token_symlinks(expanded, real_base, roots, raw_cwd=raw_cwd)
         target = confine(
             resolve(expanded, real_base), real_base, extra_roots=extra_roots
         )
@@ -524,7 +546,11 @@ def _append_attachment(
 
 
 def _collect_attachments(
-    tokens: list[str], real_base: Path, policy: PolicyConfig
+    tokens: list[str],
+    real_base: Path,
+    policy: PolicyConfig,
+    *,
+    raw_cwd: Path | None = None,
 ) -> tuple[list[str], list[dict[str, Any]], list[str], str | None]:
     """Resolve, validate, read, and classify all attachment tokens for one turn."""
     roots = tuple(effective_roots(real_base, policy, tool_name="read"))
@@ -542,6 +568,7 @@ def _collect_attachments(
             roots=roots,
             extra_roots=extra_roots,
             policy=policy,
+            raw_cwd=raw_cwd,
         )
         if err is not None:
             return ([], [], [], err)
@@ -597,13 +624,14 @@ def prepare_turn_prompt(
     if not tokens:
         return (agent_text, None)
 
-    real_base = Path(os.path.realpath(Path(cwd or Path.cwd())))
+    raw_cwd = Path(cwd or Path.cwd())
+    real_base = Path(os.path.realpath(raw_cwd))
     policy, pol_err = _load_read_policy(real_base)
     if pol_err is not None or policy is None:
         return (None, pol_err or "Refused by policy")
 
     text_blocks, binary_blocks, binary_names, col_err = _collect_attachments(
-        tokens, real_base, policy
+        tokens, real_base, policy, raw_cwd=raw_cwd
     )
     if col_err is not None:
         return (None, col_err)

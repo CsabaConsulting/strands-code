@@ -46,10 +46,10 @@ Progress: [░░░░░░░░░░] 0%
 ### Decisions
 
 All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJECT.md) and [.planning/MILESTONES.md](MILESTONES.md).
+- **Phase 24 (`D-01`..`D-04`):** Closed all 6 policy, security, and symlink-boundary findings (`SEC-01`..`SEC-04`) across `policy/scope.py`, `policy/core.py`, `policy/codeact.py`, `platform_io.py`, `dispatch/attachments.py`, and `memory/memory_file.py`; archived `2026-11-29-fix-policy-security-bugs.md`.
 
 ### Pending Todos
 
-- [Fix policy, security, and symlink-boundary bugs (6 findings)](todos/pending/2026-11-29-fix-policy-security-bugs.md) (`policy`, high — `scope.py` parent-dir widen, `git fetch --upload=`, `env -S` deny bypass, symlink root/attachment/scan edge bugs)
 - [Fix routing setup, model validation, and provider endpoint bugs (10 findings)](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (`routing`, high — `/route setup` missing `levels` & unprefixed OpenRouter IDs, `litellm/` custom `base_url` key, `OPENAI_BASE_URL` `api_mode: chat`, chain skip/validation/discovery)
 - [Fix REPL loop, subagent, history, cost, and session bugs (16 findings)](todos/pending/2026-11-29-fix-loop-history-and-cost-bugs.md) (`loop`, high — subagent REPL cleanup & `/btw` exit deadlock, `/btw` history/clear loss, memory revise loop, media `bytes` token inflation, `compact_messages` Bedrock alternation, `toolResult` media placeholders, `SessionIndex` clobber)
 - [Fix sandbox box-init, skills, and slash-dispatch bugs (8 findings)](todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (`sandbox`, high — `LITELLM_API_KEY` secret ref & cross-repo venv in `box init`, writable `.venv` tool fallback, uncaught `ValueError` in slash handlers, slash refs & `SkillIndex.remove`)

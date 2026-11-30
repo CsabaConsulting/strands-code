@@ -190,3 +190,42 @@ class TestPlatformIo:
 
         monkeypatch.setitem(sys.modules, "dotenv", None)
         disable_cwd_dotenv()
+
+    def test_refuse_symlink_under_roots_direct_child_of_symlinked_root(
+        self, tmp_path, monkeypatch
+    ):
+        import strands_code_cli.platform_io as pio
+
+        real_root = tmp_path / "real_root"
+        real_root.mkdir()
+        (real_root / "README.md").write_text("hi\n", encoding="utf-8")
+        outside = tmp_path / "outside.txt"
+        outside.write_text("secret\n", encoding="utf-8")
+        (real_root / "leaf_link.txt").symlink_to(outside)
+        (real_root / "sub_link").symlink_to(tmp_path)
+        sym_root = tmp_path / "sym_root"
+        sym_root.symlink_to(real_root)
+
+        pio.refuse_symlink_under_roots(sym_root / "README.md", (sym_root,), "target")
+
+        with pytest.raises(ValueError, match="Refusing symlink target"):
+            pio.refuse_symlink_under_roots(
+                sym_root / "leaf_link.txt", (sym_root,), "target"
+            )
+        with pytest.raises(ValueError, match="Refusing symlink parent"):
+            pio.refuse_symlink_under_roots(
+                sym_root / "sub_link" / "child.txt", (sym_root,), "target"
+            )
+
+        fallback_calls: list[tuple[Path | str, str, int]] = []
+        orig_refuse = pio.refuse_symlink
+
+        def _spy_refuse(path, label="path", *, max_ancestors=1):
+            fallback_calls.append((path, label, max_ancestors))
+            return orig_refuse(path, label, max_ancestors=max_ancestors)
+
+        monkeypatch.setattr(pio, "refuse_symlink", _spy_refuse)
+        pio.refuse_symlink_under_roots(
+            Path("/root_child.txt"), (tmp_path / "other",), "root-child"
+        )
+        assert fallback_calls == [(Path("/root_child.txt"), "root-child", 1)]

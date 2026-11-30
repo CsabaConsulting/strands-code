@@ -553,3 +553,96 @@ class TestTokenResolutionAndSecurityFloor:
             cwd=repo,
         )
         assert p_tot is None and e_tot is not None and "Total @file" in e_tot
+
+    def test_sec04_symlinked_cwd_attachments_vs_inner_symlinks(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        real_ws = tmp_path / "real_ws"
+        real_ws.mkdir()
+        (real_ws / "hello.txt").write_text("hello from ws\n", encoding="utf-8")
+        (real_ws / "real.txt").write_text("ok\n", encoding="utf-8")
+
+        outside_dir = tmp_path / "outside_dir"
+        outside_dir.mkdir()
+        (outside_dir / "secret.txt").write_text("secret\n", encoding="utf-8")
+        (real_ws / "sub_link").symlink_to(outside_dir / "secret.txt")
+        (real_ws / "dlink").symlink_to(outside_dir)
+
+        sym_ws = tmp_path / "sym_ws"
+        sym_ws.symlink_to(real_ws)
+
+        out, err = attachments.prepare_turn_prompt(
+            f"read @{sym_ws}/hello.txt",
+            f"read @{sym_ws}/hello.txt",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=sym_ws,
+        )
+        assert err is None and isinstance(out, str) and "hello from ws" in out
+
+        out_sub, err_sub = attachments.prepare_turn_prompt(
+            f"read @{sym_ws}/sub_link",
+            f"read @{sym_ws}/sub_link",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=sym_ws,
+        )
+        assert out_sub is None and err_sub is not None and "symlink" in err_sub.lower()
+
+        out_trav, err_trav = attachments.prepare_turn_prompt(
+            "read @dlink/../real.txt",
+            "read @dlink/../real.txt",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=sym_ws,
+        )
+        assert (
+            out_trav is None and err_trav is not None and "symlink" in err_trav.lower()
+        )
+
+    def test_sec04_mocked_symlinked_tmp_attachment(self, tmp_path, monkeypatch):
+        import os
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        real_tmp = tmp_path / "private_tmp"
+        real_tmp.mkdir()
+        (real_tmp / "note.txt").write_text("mac tmp ok\n", encoding="utf-8")
+        outside = tmp_path / "outside.txt"
+        outside.write_text("no\n", encoding="utf-8")
+        (real_tmp / "bad_link.txt").symlink_to(outside)
+
+        work = tmp_path / "work"
+        work.mkdir()
+
+        orig_realpath = os.path.realpath
+        orig_is_symlink = Path.is_symlink
+
+        def _fake_realpath(p):
+            s = str(p)
+            if s == "/tmp":
+                return str(real_tmp)
+            if s.startswith("/tmp/"):
+                return str(real_tmp / s[len("/tmp/") :])
+            return orig_realpath(p)
+
+        def _fake_is_symlink(self: Path) -> bool:
+            if self == Path("/tmp"):
+                return True
+            return orig_is_symlink(self)
+
+        monkeypatch.setattr(os.path, "realpath", _fake_realpath)
+        monkeypatch.setattr(Path, "is_symlink", _fake_is_symlink)
+
+        out, err = attachments.prepare_turn_prompt(
+            "read @/tmp/note.txt",
+            "read @/tmp/note.txt",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=work,
+        )
+        assert err is None and isinstance(out, str) and "mac tmp ok" in out
+
+        out_bad, err_bad = attachments.prepare_turn_prompt(
+            "read @/tmp/bad_link.txt",
+            "read @/tmp/bad_link.txt",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=work,
+        )
+        assert out_bad is None and err_bad is not None and "symlink" in err_bad.lower()

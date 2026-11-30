@@ -63,6 +63,19 @@ def refuse_symlink(
         cur = cur.parent
 
 
+def _root_stop_set(roots: Iterable[Path | str]) -> set[Path]:
+    """Collect raw and realpath-resolved stop boundaries for ``roots``."""
+    stop: set[Path] = set()
+    for root in roots:
+        rpath = Path(root)
+        stop.add(rpath)
+        try:
+            stop.add(Path(os.path.realpath(rpath)))
+        except OSError:
+            pass
+    return stop
+
+
 def refuse_symlink_under_roots(
     path: Path | str,
     roots: Iterable[Path | str],
@@ -72,18 +85,13 @@ def refuse_symlink_under_roots(
     target = Path(path)
     if target.is_symlink():
         raise ValueError(f"Refusing symlink {label}: {target}")
-    stop: set[Path] = set()
-    for root in roots:
-        rpath = Path(root)
-        stop.add(rpath)
-        try:
-            stop.add(Path(os.path.realpath(rpath)))
-        except OSError:
-            pass
+    stop = _root_stop_set(roots)
     cur = target.parent
     checked_parent = False
+    hit_stop = False
     while cur != cur.parent:
         if cur in stop:
+            hit_stop = True
             break
         if cur.is_symlink():
             raise ValueError(f"Refusing symlink parent for {label}: {cur}")
@@ -91,7 +99,7 @@ def refuse_symlink_under_roots(
         if cur in _REFUSED_ROOTS:
             break
         cur = cur.parent
-    if not checked_parent:
+    if not checked_parent and not hit_stop:
         refuse_symlink(target, label, max_ancestors=1)
 
 

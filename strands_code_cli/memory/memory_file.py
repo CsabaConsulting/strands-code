@@ -24,7 +24,11 @@ from typing import Any, Callable
 
 import yaml
 
-from strands_code_cli.platform_io import atomic_write_text, refuse_symlink
+from strands_code_cli.platform_io import (
+    atomic_write_text,
+    refuse_symlink,
+    refuse_symlink_under_roots,
+)
 from strands_code_cli.ui.console import console
 from strands_code_cli.ui.output import print_plain
 
@@ -398,6 +402,17 @@ def _slice(text: str, cap: int = _SCAN_INCLUDE_CHARS) -> str:
     return text[:cap] + "\n… (truncated)"
 
 
+def _is_scan_forbidden(path: Path, root: Path) -> bool:
+    """True when ``path`` is key-shaped or crosses a symlink below ``root``."""
+    if _looks_key_shaped(path):
+        return True
+    try:
+        refuse_symlink_under_roots(path, (root,), "repo scan file")
+    except ValueError:
+        return True
+    return False
+
+
 class _ScanReader:
     """Budgeted scan reads: caps, sessions/key skips, no symlink follows."""
 
@@ -419,7 +434,7 @@ class _ScanReader:
             return None
         if rel.parts[:2] == (".agent", "sessions"):
             return None
-        if path.is_symlink() or _looks_key_shaped(path):
+        if _is_scan_forbidden(path, self._root):
             return None
         try:
             data = path.read_bytes()

@@ -894,6 +894,38 @@ class TestInitScan:
         with pytest.raises(ValueError):
             scan_repo(tmp_path, "sideways")
 
+    def test_scan_skips_symlinked_agent_dir_and_allows_symlinked_workspace_root(
+        self, tmp_path
+    ):
+        ext_cfg = tmp_path / "ext_cfg"
+        ext_cfg.mkdir()
+        (ext_cfg / "policy.toml").write_text(
+            "[allow]\ntools = ['shell']\n", encoding="utf-8"
+        )
+        ext_src = tmp_path / "ext_src.py"
+        ext_src.write_text('"""External."""\n', encoding="utf-8")
+
+        real_repo = tmp_path / "real_repo"
+        real_repo.mkdir()
+        (real_repo / "README.md").write_text("# Sym Repo\n", encoding="utf-8")
+        (real_repo / ".agent").symlink_to(ext_cfg)
+        (real_repo / "STRANDS.md").symlink_to(ext_src)
+        (real_repo / "link_src.py").symlink_to(ext_src)
+
+        sym_repo = tmp_path / "sym_repo"
+        sym_repo.symlink_to(real_repo)
+
+        for depth in ("shallow", "deep"):
+            report = scan_repo(sym_repo, depth)
+            assert "README.md" in report.sources_read
+            assert ".agent/policy.toml" not in report.sources_read
+            assert "Policy: (no .agent/policy.toml)" in report.outline
+            assert "tools = ['shell']" not in report.outline
+            assert "link_src.py" not in report.sources_read
+
+        with pytest.raises(ValueError, match="Refusing symlink"):
+            load_memory(real_repo / "STRANDS.md", real_repo / ".agent" / "MEMORY.md")
+
     def test_diff_sections_flags_missing_unmarked_and_stale(self):
         from strands_code_cli.memory.memory_file import MemorySnapshot
 
