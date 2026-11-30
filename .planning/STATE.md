@@ -5,10 +5,10 @@ current_phase: "24"
 current_phase_name: Policy, Security & Symlink-Boundary Hardening
 current_plan: 0
 status: planning
-stopped_at: Milestone v2.1 initialized (Phases 24-29)
-last_updated: "2026-11-30T01:25:00Z"
+stopped_at: Phase 24 context gathered (24-CONTEXT.md)
+last_updated: "2026-11-30T01:49:00Z"
 last_activity: 2026-11-29
-last_activity_desc: Initialized Milestone v2.1 (Stabilization & Smart Routing, Phases 24-29, 20 requirements)
+last_activity_desc: Completed Phase 24 discussion (24-CONTEXT.md locked D-01..D-04)
 state_head: c3d7d3e
 progress:
   total_phases: 6
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T01:25:00Z
-Stopped at: Milestone v2.1 initialized (Phases 24–29)
-Resume file: None — Run /gsd-discuss-phase 24 or /gsd-plan-phase 24 next
+Last session: 2026-11-30T01:49:00Z
+Stopped at: Phase 24 context gathered (24-CONTEXT.md)
+Resume file: None — Run /gsd-plan-phase 24 next
