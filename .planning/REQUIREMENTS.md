@@ -9,10 +9,10 @@
 
 ### Policy, Security & Symlink Boundaries (`Phase 24`)
 
-- [ ] **SEC-01**: Exact-file allow rules in `policy/scope.py:_rule_base_dir` (and filename-prefix globs without directory wildcards) do not promote parent directories into `effective_roots()`, closing unprompted parent-tree `read` and `write`/`edit`/`diff_gate` widening (`policy/core.py`, `policy/policy_gate.py`, `policy/diff_gate.py`)
-- [ ] **SEC-02**: `policy/core.py:_is_safe_git_fetch_args` enforces a strict safe read-only flag allowlist (blocking abbreviated long options such as `--upload=`, mutating short flags `-p`/`-P`, bundled short flags `-af`/`-pf`/`-fu`, and forced `+` refspecs) while preserving plain `git fetch origin` auto-allow
-- [ ] **SEC-03**: `policy/codeact.py:_unwrap_env_wrapper` unwraps glued `-S<payload>` and continues stripping `env` flags and `KEY=VALUE` assignments inside `-S` payloads so `[[deny]]` rules cannot be bypassed via `env -S`
-- [ ] **SEC-04**: Symlink-boundary parity across `platform_io.py:refuse_symlink_under_roots` (direct child of a symlinked workspace root), `dispatch/attachments.py` (absolute `@<path>` under a symlinked `cwd` or macOS `/tmp`), and `memory/memory_file.py:scan_repo` (refusing an intermediate `.agent/` symlink when reading `.agent/policy.toml`)
+- [x] **SEC-01**: Exact-file allow rules in `policy/scope.py:_rule_base_dir` (and filename-prefix globs without directory wildcards) do not promote parent directories into `effective_roots()`, closing unprompted parent-tree `read` and `write`/`edit`/`diff_gate` widening (`policy/core.py`, `policy/policy_gate.py`, `policy/diff_gate.py`) — *Verified Phase 24 (`def4ef2`)*
+- [x] **SEC-02**: `policy/core.py:_is_safe_git_fetch_args` enforces a strict safe read-only flag allowlist (blocking abbreviated long options such as `--upload=`, mutating short flags `-p`/`-P`, bundled short flags `-af`/`-pf`/`-fu`, and forced `+` refspecs) while preserving plain `git fetch origin` auto-allow — *Verified Phase 24 (`def4ef2`)*
+- [x] **SEC-03**: `policy/codeact.py:_unwrap_env_wrapper` unwraps glued `-S<payload>` and continues stripping `env` flags and `KEY=VALUE` assignments inside `-S` payloads so `[[deny]]` rules cannot be bypassed via `env -S` (plus horizontal backport into `policy/core.py` `shell` `[[deny]]` rules) — *Verified Phase 24 (`def4ef2`)*
+- [x] **SEC-04**: Symlink-boundary parity across `platform_io.py:refuse_symlink_under_roots` (direct child of a symlinked workspace root), `dispatch/attachments.py` (absolute `@<path>` under a symlinked `cwd` or macOS `/tmp`), and `memory/memory_file.py:scan_repo` (refusing an intermediate `.agent/` symlink when reading `.agent/policy.toml`) — *Verified Phase 24 (`6eacff7`)*
 
 ### REPL Loop, Subagent, History, Cost & Session (`Phase 25`)
 
@@ -76,10 +76,10 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SEC-01 | Phase 24 | Pending |
-| SEC-02 | Phase 24 | Pending |
-| SEC-03 | Phase 24 | Pending |
-| SEC-04 | Phase 24 | Pending |
+| SEC-01 | Phase 24 | Complete |
+| SEC-02 | Phase 24 | Complete |
+| SEC-03 | Phase 24 | Complete |
+| SEC-04 | Phase 24 | Complete |
 | LOOP-07 | Phase 25 | Pending |
 | LOOP-08 | Phase 25 | Pending |
 | COST-03 | Phase 25 | Pending |

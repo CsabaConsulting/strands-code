@@ -4,17 +4,17 @@ milestone: v2.1
 current_phase: "24"
 current_phase_name: Policy, Security & Symlink-Boundary Hardening
 current_plan: 0
-status: planning
-stopped_at: Phase 24 planned (24-01 & 24-02, plan-check PASSED)
-last_updated: "2026-11-30T02:03:00Z"
+status: verified
+stopped_at: Phase 24 executed & verified (PASSED, 24-VERIFICATION.md)
+last_updated: "2026-11-30T06:41:00Z"
 last_activity: 2026-11-29
-last_activity_desc: Planned Phase 24 (24-01 & 24-02, plan-check PASSED, 0 blockers)
-state_head: e32eda0
+last_activity_desc: Executed & verified Phase 24 (24-01 + 24-02, 24-VERIFICATION.md PASSED, 2202 tests + 53 rig)
+state_head: 6eacff7
 progress:
   total_phases: 6
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 2
-  completed_plans: 0
+  completed_plans: 2
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Milestone `v2.1` (Stabilization & Smart Routing) — Phase 24 next
+**Current focus:** Phase 24 verified (`PASSED`) — ready for `/gsd-verify-work 24` / `/gsd-secure-phase 24` or Phase 25
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Planned
-Plan: 0 of 2 in Phase 24
-Status: Planned (`24-01`, `24-02`, `24-VALIDATION.md`, `24-PLAN-CHECK.md`)
-Last activity: 2026-11-29 — Planned Phase 24 (`24-01`, `24-02`, plan-check `PASSED`)
+Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Verified (`PASSED`)
+Plan: 2 of 2 in Phase 24
+Status: Verified (`24-VERIFICATION.md` `PASSED`, `SEC-01`..`SEC-04` complete)
+Last activity: 2026-11-29 — Verified Phase 24 (`4/4` criteria, `7/7` STRIDE threats, `2,202` tests + `53` rig tests)
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██░░░░░░░░] 17%
 
 ## Performance Metrics
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T02:03:00Z
-Stopped at: Phase 24 planned (24-01 & 24-02, plan-check PASSED)
-Resume file: None — Run /gsd-execute-phase 24 next
+Last session: 2026-11-30T06:41:00Z
+Stopped at: Phase 24 executed & verified (PASSED)
+Resume file: None — Run /gsd-verify-work 24 or /gsd-secure-phase 24 next

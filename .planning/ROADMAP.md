@@ -15,7 +15,7 @@
 
 ## Phases
 
-- [ ] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs)
+- [x] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs, completed 2026-11-29)
 - [ ] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs)
 - [ ] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs)
 - [ ] **Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes** — Make `/route setup` work out of the box, apply same-model routed effort live, and align custom `base_url`/`api_mode`/discovery across providers (`ROUTE-04`, `ROUTE-05`, `MODEL-10`, 11 bugs)
@@ -31,7 +31,7 @@
 **Goal**: Eliminate the 3 HIGH policy/shell/RCE bypasses and fix 3 symlink-boundary false refusals/leaks without breaking any existing policy or attachment contracts.
 **Depends on**: Milestone `v2.0`
 **Requirements**: `SEC-01`, `SEC-02`, `SEC-03`, `SEC-04`
-**Source Todos**: [.planning/todos/pending/2026-11-29-fix-policy-security-bugs.md](todos/pending/2026-11-29-fix-policy-security-bugs.md) (6 bugs: 3 HIGH, 2 MEDIUM, 1 LOW)
+**Source Todos**: [.planning/todos/done/2026-11-29-fix-policy-security-bugs.md](todos/done/2026-11-29-fix-policy-security-bugs.md) (6 bugs: 3 HIGH, 2 MEDIUM, 1 LOW — resolved)
 **Success Criteria** (what must be TRUE):
   1. Allowing a single file via `read("~/notes.txt")` (`_rule_base_dir`) never unlocks unrelated files or subdirectories under `Path.home()`, and single-file `write`/`edit` allow rules do not widen `diff_gate` or `_decide_file_tool` confinement to sibling paths.
   2. `is_fetch_get` uses a strict read-only `git fetch` allowlist rejecting abbreviated `--upload=` prefixes, mutating short flags (`-p`, `-P`), bundled short flags (`-af`, `-pf`, `-fu`), and forced `+` refspecs while keeping `git fetch origin` auto-allowed.
@@ -43,11 +43,11 @@
 Plans:
 **Wave 1**
 
-- [ ] `24-01-PLAN.md` — Tracer: policy exact-file scope (`SEC-01`), strict `git fetch` allowlist (`SEC-02`), and `env -S` + shell `[[deny]]` unwrapping (`SEC-03`)
+- [x] `24-01-PLAN.md` — Tracer: policy exact-file scope (`SEC-01`), strict `git fetch` allowlist (`SEC-02`), and `env -S` + shell `[[deny]]` unwrapping (`SEC-03`) (`def4ef2`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] `24-02-PLAN.md` — Symlink-boundary symmetry across `platform_io`, `attachments`, and `scan_repo` (`SEC-04`), inline hygiene gates & todo archival
+- [x] `24-02-PLAN.md` — Symlink-boundary symmetry across `platform_io`, `attachments`, and `scan_repo` (`SEC-04`), inline hygiene gates & todo archival (`6eacff7`)
 
 ---
 
@@ -133,7 +133,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 24. Policy, Security & Symlink-Boundary Hardening | 0/2 | Planned | - |
+| 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 0/? | Not started | - |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
