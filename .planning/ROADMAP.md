@@ -11,12 +11,13 @@
 
 ## Overview (`v2.1`)
 
-`v2.1` resolves all **41** verified bugs surfaced by the post-`v2.0` full-codebase audit (`strands_code_cli/`) and delivers **5** `vllm-project/semantic-router`-inspired routing & effort upgrades across **6 phases (Phases 24–29)** and **20 requirements**. Each phase enforces inline hygiene (`ruff check`, `ruff format --check`, `xenon --max-absolute B`, `lint-imports` 5/5, `tests/cost/test_cost_context.py` restricted-module checks, user-doc updates where behavior changes, and archiving resolved todos to `.planning/todos/done/`).
+`v2.1` resolves all **41** verified bugs surfaced by the post-`v2.0` full-codebase audit (`strands_code_cli/`) and delivers **5** `vllm-project/semantic-router`-inspired routing & effort upgrades across **7 phases (Phases 24–29, including inserted Phase 25.1)** and **22 requirements**. Each phase enforces inline hygiene (`ruff check`, `ruff format --check`, `xenon --max-absolute B`, `lint-imports` 5/5, `tests/cost/test_cost_context.py` restricted-module checks, user-doc updates where behavior changes, and archiving resolved todos to `.planning/todos/done/`).
 
 ## Phases
 
 - [x] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs, completed 2026-11-29)
 - [x] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs, completed 2026-11-30)
+- [ ] **Phase 25.1: Strands Ecosystem Upgrade & Dependency Consolidation** *(INSERTED)* — Lockstep upgrade to `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2` (adapting `#6088`, `#6509`, `#6528`), consolidate Dependabot PRs `#23`–`#26` (`pyyaml`, `pandas`, `openai 3.x`, `import-linter`), and evaluate `pydantic-monty 1.7.0` (`DEPS-01`, `DEPS-02`)
 - [ ] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs)
 - [ ] **Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes** — Make `/route setup` work out of the box, apply same-model routed effort live, and align custom `base_url`/`api_mode`/discovery across providers (`ROUTE-04`, `ROUTE-05`, `MODEL-10`, 11 bugs)
 - [ ] **Phase 28: Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)** — Unify per-family capability metadata and deterministically pre-filter routing candidates by attachment modality and context fit (`ROUTE-06`, `ROUTE-07`, 2 enhancements)
@@ -77,6 +78,20 @@ Plans:
 
 ---
 
+### Phase 25.1: Strands Ecosystem Upgrade & Dependency Consolidation
+
+**Goal**: Upgrade the Strands Python ecosystem (`strands-agents >=1.68.0`, `strands-harness >=0.6.0`, `strands-agents-evals >=1.13.2`) ahead of the routing phases, adapt all upstream breaking seams cleanly, consolidate the 4 open Dependabot PRs (`#23`–`#26`), and audit `pydantic-monty 1.7.0` compatibility.
+**Depends on**: Phase 25
+**Requirements**: `DEPS-01`, `DEPS-02`
+**Success Criteria** (what must be TRUE):
+  1. `pyproject.toml` and `uv.lock` resolve cleanly on `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2`; `loop/subagent.py` and `tests/entry/test_subagent.py` are adapted to the SDK vended subagent tool (`#6088`) and graduated `ContextManager` (`#6509`), and default `manage_background_task` (`#6528`) works cleanly with `PolicyClassifier`, subagent clamping, and Ctrl-C teardown.
+  2. `model/history.py` / `subagent.py` reasoning-signature handling is audited against `#6608`, `scripts/evals/` & `tests/evals/` pass on `strands-agents-evals >=1.13.2`, and all tracked upstream bridges (`#6510`, `#6521`, `#6522`/`#6525`, `#6480`–`#6484`) are re-verified (retiring any resolved upstream).
+  3. Dependabot updates `#23` (`pyyaml 6.0.4`), `#24` (`pandas 3.1.1`), `#26` (`import-linter 2.17`), and `#25` (`openai 3.51.0` verified with `strands-agents[openai]` / `model/resolve.py` / `model/discovery.py`) are consolidated in `uv.lock`; `pydantic-monty 0.0.23 -> 1.7.0` is either upgraded cleanly or explicitly gated/deferred per `25.1-CONTEXT.md`, with full `pytest`, `tests/rig/`, `ruff`, `xenon --max-absolute B`, `lint-imports` (5/5), `uv lock --check`, and `D-24` green.
+
+**Plans**: TBD — run `/gsd-discuss-phase 25.1` or `/gsd-plan-phase 25.1`
+
+---
+
 ### Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening
 
 **Goal**: Fix Strands Box config generation for `LITELLM_API_KEY`, cross-repo CLI virtualenvs, and writable `.venv` tool fallbacks, resolve skill ref/removal mismatches, and prevent uncaught `ValueError` crashes in slash dispatch.
@@ -95,7 +110,7 @@ Plans:
 ### Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes
 
 **Goal**: Fix all 11 routing & endpoint resolution bugs so `/route setup` generates working strategies out of the box, same-model routed effort actually updates `agent.model`, and custom `base_url` / `api_mode` / discovery behave consistently across providers.
-**Depends on**: Phase 25
+**Depends on**: Phase 25, Phase 25.1
 **Requirements**: `ROUTE-04`, `ROUTE-05`, `MODEL-10`
 **Source Todos**: [.planning/todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (10 bugs) + [.planning/todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (1 bug)
 **Success Criteria** (what must be TRUE):
@@ -139,12 +154,13 @@ Plans:
 
 ## Progress
 
-**Execution Order:** 24 → 25 → 26 → 27 → 28 → 29
+**Execution Order:** 24 → 25 → 25.1 → 26 → 27 → 28 → 29
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
+| 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 0/? | Not started | - |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |

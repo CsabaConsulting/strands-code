@@ -22,6 +22,11 @@
 - [x] **HIST-01**: `model/history.py` converting nested `image`/`document`/`video` blocks inside `toolResult["content"]` to placeholders on media-less targets (with `canonical_prefix_hash` parity), fixing reasoning conversion edge bugs (`signature: None`, `text: None`, empty `content: []` rejected by Gemini), and `loop/btw.py` converting media blocks in forked history when routed to a media-less candidate — *Verified Phase 25 (`ed5041e`)*
 - [x] **SESS-02**: `session/session_index.py` reloading and merging `index.json` under lock on mutating writes (preventing concurrent-terminal session/rename/forget clobber) and coercing non-string `updated_at` safely in `list_recent()` — *Verified Phase 25 (`d54a566`)*
 
+### Strands Ecosystem Upgrade & Dependency Consolidation (`Phase 25.1` — Inserted)
+
+- [ ] **DEPS-01**: Lockstep upgrade to `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2`, adapting all 3 upstream breaking changes (`#6088` SDK vended subagent tool in `loop/subagent.py` & `tests/entry/test_subagent.py`, `#6509` graduated `ContextManager` / `stash -> archive`, and `#6528` default `manage_background_task` builtin tool surface + policy/subagent/Ctrl-C interaction), auditing overlap with `model/history.py` (`#6608` vendor-scoped signed reasoning) and `scripts/evals/` (`#677`/`#539`/`#689`), and re-verifying tracked upstream bridge status (`#6510`, `#6521`, `#6522`/`#6525`, `#6480`–`#6484`)
+- [ ] **DEPS-02**: Consolidate the 4 open Dependabot PR bumps (`#23` `pyyaml 6.0.4`, `#24` `pandas 3.1.1`, `#26` `import-linter 2.17`, and `#25` `openai 3.51.0` verified with `strands-agents[openai] 1.68.0`, `model/resolve.py`, and `model/discovery.py`) into `uv.lock`, and audit `pydantic-monty 0.0.23 -> 1.7.0` API compatibility against `policy/monty.py` (upgrading if clean or explicitly gating/deferring with documented rationale)
+
 ### Sandbox, Skills & Slash Dispatch (`Phase 26`)
 
 - [ ] **SANDBOX-03**: `sandbox/providers.py` deriving dynamic `openrouter` egress secret ref (`LITELLM_API_KEY` fallback matching peer dual-env providers), including the CLI's own venv in `[agent.filesystem].read` on cross-repo `box init`, and continuing `PATH` fallback in `_first_non_writable_tool` when a tool exists inside writable `ws/.venv/bin`
@@ -85,6 +90,8 @@
 | COST-03 | Phase 25 | Complete |
 | HIST-01 | Phase 25 | Complete |
 | SESS-02 | Phase 25 | Complete |
+| DEPS-01 | Phase 25.1 | Pending |
+| DEPS-02 | Phase 25.1 | Pending |
 | SANDBOX-03 | Phase 26 | Pending |
 | SKILL-05 | Phase 26 | Pending |
 | DISP-01 | Phase 26 | Pending |
@@ -98,6 +105,6 @@
 | ROUTE-10 | Phase 29 | Pending |
 
 **Coverage:**
-- `v2.1` requirements: 20 total
-- Mapped to phases: 20
+- `v2.1` requirements: 22 total
+- Mapped to phases: 22
 - Unmapped: 0 ✓

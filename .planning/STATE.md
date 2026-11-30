@@ -6,12 +6,12 @@ current_phase_name: REPL Loop, Subagent, History, Cost & Session Stabilization
 current_plan: 3
 status: verified
 stopped_at: Phase 25 Nyquist validated (25-VALIDATION.md, 0 runtime edits)
-last_updated: "2026-11-30T19:55:00Z"
+last_updated: "2026-11-30T23:35:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Completed Phase 25 Nyquist validation audit (25-VALIDATION.md validated, 0 runtime edits)
-state_head: 09f3ecc
+last_activity_desc: Inserted Phase 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation)
+state_head: dfe0c92
 progress:
-  total_phases: 6
+  total_phases: 7
   completed_phases: 2
   total_plans: 5
   completed_plans: 5
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25 complete (verified, UAT 4/4, SECURED, Nyquist validated) — ready for `/gsd-discuss-phase 26` (or `/gsd-phase` for upstream `strands-agents 1.68.0` / `strands-harness 0.6.0` upgrade)
+**Current focus:** Phase 25 complete — inserted Phase 25.1 (Strands 1.68.0 / Harness 0.6.0 / Evals 1.13.2 + Dependabot #23–#26); ready for /gsd-discuss-phase 25.1
 
 ## Current Position
 
-Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
+Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
 Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Verified (`PASSED`)
 Plan: 3 of 3 in Phase 25
 Status: Verified (`25-VERIFICATION.md` `PASSED`, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02` complete)
-Last activity: 2026-11-30 — Verified Phase 25 (`4/4` criteria, `16/16` findings, `2,243` tests + `53` rig tests)
+Last activity: 2026-11-30 — Inserted Phase 25.1 (`DEPS-01`, `DEPS-02`) ahead of Phase 26/27
 
-Progress: [███░░░░░░░] 33%
+Progress: [███░░░░░░░] 29%
 
 ## Performance Metrics
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T19:55:00Z
-Stopped at: Phase 25 Nyquist validated (25-VALIDATION.md, 0 runtime edits)
-Resume file: None — Run /gsd-discuss-phase 26 next (or /gsd-phase to insert upstream 1.68.0/0.6.0 upgrade)
+Last session: 2026-11-30T23:35:00Z
+Stopped at: Inserted Phase 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation)
+Resume file: None — Run /gsd-discuss-phase 25.1 next
