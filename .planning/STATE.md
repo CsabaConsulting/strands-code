@@ -4,16 +4,16 @@ milestone: v2.1
 current_phase: "25"
 current_phase_name: REPL Loop, Subagent, History, Cost & Session Stabilization
 current_plan: 0
-status: discussing
-stopped_at: Phase 25 context gathered (25-CONTEXT.md)
-last_updated: "2026-11-30T08:15:00Z"
+status: planned
+stopped_at: Phase 25 plans created & verified (25-01..25-03, 25-PLAN-CHECK.md)
+last_updated: "2026-11-30T08:31:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Captured Phase 25 context and locked decisions (D-01..D-05)
-state_head: a2d115f
+last_activity_desc: Planned and verified Phase 25 (25-01..25-03, 25-VALIDATION.md, 25-PLAN-CHECK.md)
+state_head: e367baa
 progress:
   total_phases: 6
   completed_phases: 1
-  total_plans: 2
+  total_plans: 5
   completed_plans: 2
 ---
 
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25 context locked (`25-CONTEXT.md`, `D-01`..`D-05`) — ready for `/gsd-plan-phase 25`
+**Current focus:** Phase 25 planned & verified (`25-01`..`25-03`, `25-PLAN-CHECK.md` — 0 blockers, 0 warnings) — ready for `/gsd-execute-phase 25`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Context Gathered
-Plan: 0 of TBD in Phase 25
-Status: Context Gathered (`25-CONTEXT.md`, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`)
-Last activity: 2026-11-30 — Gathered Phase 25 decisions (`D-01`..`D-05`) covering all 16 loop/subagent/history/cost/session findings
+Phase: 25 of 29 (REPL Loop, Subagent, History, Cost & Session Stabilization) — Planned (0/3)
+Plan: 0 of 3 in Phase 25
+Status: Planned (`25-01`..`25-03` across Waves 1–2, `LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`)
+Last activity: 2026-11-30 — Planned & plan-checked Phase 25 (`25-01`, `25-02`, `25-03`, `25-VALIDATION.md`, `25-PLAN-CHECK.md`)
 
 Progress: [██░░░░░░░░] 17%
 
@@ -65,6 +65,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T08:15:00Z
-Stopped at: Phase 25 context gathered (25-CONTEXT.md)
-Resume file: None — Run /gsd-plan-phase 25 next
+Last session: 2026-11-30T08:31:00Z
+Stopped at: Phase 25 plans created & verified (25-01..25-03, 25-PLAN-CHECK.md)
+Resume file: None — Run /gsd-execute-phase 25 next

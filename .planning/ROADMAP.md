@@ -63,7 +63,17 @@ Plans:
   3. `estimate_messages_tokens()` ignores raw binary `bytes` inside `toolResult["content"]`, `compact_messages()` never produces consecutive `role: "user"` messages or dangling idle user turns for Bedrock Converse, and `live_pricing` / `cost_context` fail soft on non-numeric `fetched_at` and ignore negative `"-1"` sentinel prices.
   4. `convert_history()` converts nested `image`/`document`/`video` blocks inside `toolResult["content"]` and `fork_btw_history()` converts media blocks when switching/routing to media-less targets; reasoning edge cases (`signature: None`, `text: None`, empty `content: []`) are handled cleanly; `SessionIndex` reloads & merges under lock on mutating writes and tolerates corrupt `updated_at` in `list_recent()`.
 
-**Plans**: TBD — run `/gsd-discuss-phase 25` or `/gsd-plan-phase 25`
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+
+- [ ] `25-01-PLAN.md` — Tracer: binary-safe `estimate_messages_tokens`, Bedrock-safe `compact_messages`, fail-soft pricing caches, and `fcntl.flock` `SessionIndex` (`COST-03`, `SESS-02`)
+- [ ] `25-02-PLAN.md` — Tracer: nested `toolResult` media conversion & `canonical_prefix_hash` parity, reasoning edge fixes, alternation merge, and `/btw` fork media stripping (`HIST-01`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] `25-03-PLAN.md` — Tracer: per-invocation subagent Monty cleanup, `/btw` subagent cancel & exit ordering, `btw.pending` flush/wipe, boundary memory `revise` + Plan failure guard, and full gate verification (`LOOP-07`, `LOOP-08`)
 
 ---
 
@@ -134,7 +144,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
-| 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 0/? | Not started | - |
+| 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 0/3 | Planned | - |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
