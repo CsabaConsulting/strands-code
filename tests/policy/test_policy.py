@@ -1187,6 +1187,14 @@ class TestPhase24SecurityHardening:
             'env -S "FOO=1 curl https://x"',
             "env -Scurl https://x",
             'env -S "-i -u PATH FOO=1 nice -n 5 curl https://x"',
+            'env -iS "curl https://x"',
+            "env -iSFOO=1 curl https://x",
+            'env -vS "FOO=1 curl https://x"',
+            "env -iu PATH curl https://x",
+            "env -ia fake curl https://x",
+            'sh -c "exec -a fake curl https://x"',
+            'sh -c "exec -ca fake curl https://x"',
+            "timeout -vk 5 10 curl https://x",
             'sh -c "env FOO=1 curl https://x"',
             "nice -n 5 env FOO=1 curl https://x",
         ):
@@ -1215,6 +1223,14 @@ class TestPhase24SecurityHardening:
             "FOO=1 curl https://x",
             "env curl https://x",
             "env -S 'FOO=1 curl https://x'",
+            'env -iS "curl https://x"',
+            "env -iSFOO=1 curl https://x",
+            'env -vS "FOO=1 curl https://x"',
+            "env -iu PATH curl https://x",
+            "env -ia fake curl https://x",
+            'sh -c "exec -a fake curl https://x"',
+            'sh -c "exec -ca fake curl https://x"',
+            "timeout -vk 5 10 curl https://x",
         ):
             verdict = decide("shell", {"command": cmd}, allow_cfg)
             assert isinstance(verdict, Prompt), f"allow must NOT match {cmd!r}"

@@ -192,12 +192,14 @@ _CURL_UNSAFE_SHORT_CHARS = frozenset(
     {"F", "T", "d", "o", "O", "I", "K", "c", "D", ":", "b", "w", "Q", "E", "n"}
 )
 _SHELL_RAW_META_CHARS = frozenset({";", "|", "&", "`", "\n", "\r", ">", "<"})
+_ENV_SHORT_ARG_CHARS = frozenset({"u", "C", "a"})
 _ENV_ARG_FLAGS = frozenset(
     {
         "-u",
         "--unset",
         "-C",
         "--chdir",
+        "-a",
         "--argv0",
         "--block-signal",
         "--default-signal",
@@ -210,7 +212,7 @@ _EXEC_WRAPPER_ARG_FLAGS: dict[str, frozenset[str]] = {
     "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
     "nohup": frozenset(),
     "command": frozenset(),
-    "exec": frozenset(),
+    "exec": frozenset({"-a"}),
 }
 _FETCH_SAFE_STANDALONE_FLAGS = frozenset(
     {
@@ -714,17 +716,53 @@ def _split_env_inline(arg: str, rest: list[str], fallback: list[str]) -> list[st
         return list(fallback)
 
 
+def _short_flag_consumes_next(tok: str, arg_chars: frozenset[str]) -> bool:
+    """True when short-option bundle ``tok`` ends with an argument-taking flag."""
+    if not tok.startswith("-") or tok.startswith("--") or len(tok) <= 1:
+        return False
+    for pos, ch in enumerate(tok[1:], start=1):
+        if ch in arg_chars:
+            return pos == len(tok) - 1
+    return False
+
+
+def _extract_env_short_split(
+    tok: str, parts: list[str], idx: int
+) -> tuple[str, list[str], list[str]] | None:
+    """Extract ``-S`` payload from standalone, glued, or bundled short ``env`` flags."""
+    if not tok.startswith("-") or tok.startswith("--") or len(tok) <= 1:
+        return None
+    for pos, ch in enumerate(tok[1:], start=1):
+        if ch in _ENV_SHORT_ARG_CHARS:
+            return None
+        if ch == "S":
+            tail = tok[pos + 1 :]
+            if tail:
+                return tail, parts[idx + 1 :], parts[idx + 1 :]
+            if idx + 1 < len(parts):
+                return parts[idx + 1], parts[idx + 2 :], parts[idx + 1 :]
+            return None
+    return None
+
+
 def _extract_env_split_payload(
     tok: str, parts: list[str], idx: int
 ) -> tuple[str, list[str], list[str]] | None:
     """Extract ``(arg, rest, fallback)`` for ``-S``/``--split-string`` forms."""
-    if tok in ("-S", "--split-string") and idx + 1 < len(parts):
+    if tok == "--split-string" and idx + 1 < len(parts):
         return parts[idx + 1], parts[idx + 2 :], parts[idx + 1 :]
     if tok.startswith("--split-string="):
         return tok.split("=", 1)[1], parts[idx + 1 :], parts[idx + 1 :]
-    if tok.startswith("-S") and len(tok) > 2:
-        return tok[2:], parts[idx + 1 :], parts[idx + 1 :]
-    return None
+    return _extract_env_short_split(tok, parts, idx)
+
+
+def _advance_env_non_split(tok: str) -> int:
+    """Return index increment for non-``-S`` ``env`` options/assignments (0 = command)."""
+    if tok in _ENV_ARG_FLAGS or _short_flag_consumes_next(tok, _ENV_SHORT_ARG_CHARS):
+        return 2
+    if tok.startswith("-") or "=" in tok:
+        return 1
+    return 0
 
 
 def _unwrap_env_wrapper(parts: list[str], _depth: int = 0) -> list[str] | None:
@@ -741,13 +779,15 @@ def _unwrap_env_wrapper(parts: list[str], _depth: int = 0) -> list[str] | None:
             if not split_tokens or _depth >= 4:
                 return split_tokens
             return _unwrap_env_wrapper(["env", *split_tokens], _depth=_depth + 1)
-        if tok in _ENV_ARG_FLAGS:
-            idx += 2
-        elif tok.startswith("-") or "=" in tok:
-            idx += 1
-        else:
+        step = _advance_env_non_split(tok)
+        if step == 0:
             break
+        idx += step
     return parts[idx:] if idx < len(parts) else None
+
+
+def _wrapper_short_arg_chars(arg_flags: frozenset[str]) -> frozenset[str]:
+    return frozenset(f[1] for f in arg_flags if len(f) == 2 and f.startswith("-"))
 
 
 def _unwrap_exec_wrapper(head: str, parts: list[str]) -> list[str] | None:
@@ -755,13 +795,14 @@ def _unwrap_exec_wrapper(head: str, parts: list[str]) -> list[str] | None:
     arg_flags = _EXEC_WRAPPER_ARG_FLAGS.get(head)
     if arg_flags is None:
         return None
+    short_chars = _wrapper_short_arg_chars(arg_flags)
     idx = 1
     while idx < len(parts):
         tok = parts[idx]
         if tok == "--":
             idx += 1
             break
-        if tok in arg_flags:
+        if tok in arg_flags or _short_flag_consumes_next(tok, short_chars):
             idx += 2
             continue
         if tok.startswith("-"):
