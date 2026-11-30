@@ -646,3 +646,46 @@ class TestTokenResolutionAndSecurityFloor:
             cwd=work,
         )
         assert out_bad is None and err_bad is not None and "symlink" in err_bad.lower()
+
+    def test_sec01_dir_glob_allow_refuses_non_matching_sibling_attachment(
+        self, tmp_path, monkeypatch
+    ):
+        import os
+
+        import strands_code_cli.policy.core as policy_core
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        # Simulate external paths outside /tmp so default /tmp root doesn't mask policy.
+        monkeypatch.setattr(
+            policy_core,
+            "_default_scope_roots",
+            lambda base: [Path(os.path.realpath(base))],
+        )
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "notes.md").write_text("ok md\n", encoding="utf-8")
+        (outside / "secret.txt").write_text("SECRET_TEXT\n", encoding="utf-8")
+
+        ws = tmp_path / "ws"
+        (ws / ".agent").mkdir(parents=True)
+        (ws / ".agent" / "policy.toml").write_text(
+            f'[[allow]]\ntool = "read"\npath = "{outside}/*.md"\n',
+            encoding="utf-8",
+        )
+
+        out_ok, err_ok = attachments.prepare_turn_prompt(
+            f"read @{outside}/notes.md",
+            f"read @{outside}/notes.md",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=ws,
+        )
+        assert err_ok is None and isinstance(out_ok, str) and "ok md" in out_ok
+
+        out_sib, err_sib = attachments.prepare_turn_prompt(
+            f"read @{outside}/secret.txt",
+            f"read @{outside}/secret.txt",
+            current_model="anthropic/claude-sonnet-5-5",
+            cwd=ws,
+        )
+        assert out_sib is None and err_sib is not None
+        assert "outside the allowed roots" in err_sib

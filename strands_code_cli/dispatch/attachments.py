@@ -12,7 +12,7 @@ from typing import Any
 from strands_code_cli.model.model_switch import supports_media
 from strands_code_cli.platform_io import has_unsafe_chars, refuse_symlink_under_roots
 from strands_code_cli.policy.core import (
-    Deny,
+    Allow,
     PolicyConfig,
     _is_sensitive_read_path,
     decide,
@@ -96,7 +96,9 @@ def _is_candidate_safe(
         str(resolved), real_base
     ):
         return False
-    if isinstance(decide("read", {"path": str(resolved)}, policy, cwd=real_base), Deny):
+    if not isinstance(
+        decide("read", {"path": str(resolved)}, policy, cwd=real_base), Allow
+    ):
         return False
     return candidate.is_file()
 
@@ -407,7 +409,7 @@ def _resolve_attachment_target(
         return (None, f"Refused @file attachment: sensitive path {token!r}")
 
     verdict = decide("read", {"path": str(target)}, policy, cwd=real_base)
-    if isinstance(verdict, Deny):
+    if not isinstance(verdict, Allow):
         return (None, verdict.reason)
 
     if not target.exists():

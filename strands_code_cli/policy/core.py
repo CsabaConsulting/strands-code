@@ -773,6 +773,22 @@ def _unwrap_exec_wrapper(head: str, parts: list[str]) -> list[str] | None:
     return parts[idx:] if idx < len(parts) else None
 
 
+def _is_posix_env_assignment(tok: str) -> bool:
+    name, sep, _ = tok.partition("=")
+    return sep == "=" and name.isascii() and name.isidentifier()
+
+
+def _unwrap_shell_step(cur: list[str], head_base: str) -> list[str] | None:
+    if _is_posix_env_assignment(cur[0]):
+        idx = 0
+        while idx < len(cur) and _is_posix_env_assignment(cur[idx]):
+            idx += 1
+        return cur[idx:] if idx < len(cur) else None
+    if head_base == "env":
+        return _unwrap_env_wrapper(cur)
+    return _unwrap_exec_wrapper(head_base, cur)
+
+
 def shell_deny_candidates(cmd_parts: list[str]) -> list[str]:
     """Generate unwrapped command candidates for ``[[deny]]`` shell matching."""
     cands: list[str] = []
@@ -786,11 +802,7 @@ def shell_deny_candidates(cmd_parts: list[str]) -> list[str]:
             base_joined = shlex.join([head_base, *cur[1:]])
             if base_joined not in cands:
                 cands.append(base_joined)
-        nxt = (
-            _unwrap_env_wrapper(cur)
-            if head_base == "env"
-            else _unwrap_exec_wrapper(head_base, cur)
-        )
+        nxt = _unwrap_shell_step(cur, head_base)
         if not nxt or nxt == cur:
             break
         cur = nxt
@@ -946,9 +958,9 @@ def _is_positive_ascii_int(val: str) -> bool:
 
 def _is_safe_git_fetch_positional(tok: str) -> bool:
     """True when a ``git fetch`` positional remote/ref has no unsafe prefix or transport."""
-    if not tok or tok.startswith(("-", "+")):
+    if not tok or tok.startswith(("-", "+", "/", ".", "~")):
         return False
-    return "::" not in tok and "://" not in tok and not tok.lower().startswith("file:")
+    return ":" not in tok
 
 
 def _advance_git_fetch_flag(args: Sequence[str], idx: int) -> int | None:
