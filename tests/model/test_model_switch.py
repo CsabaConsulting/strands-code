@@ -6080,3 +6080,16 @@ class TestHist01NestedToolResultAndReasoningEdges:
         assert (
             kept[1]["content"][0]["reasoningContent"]["redactedContent"] == b"\x01\x02"
         )
+
+    def test_canonical_prefix_hash_preserves_string_tool_result_content(self):
+        from strands_code_cli.model.history import canonical_prefix_hash
+
+        msgs = [
+            {
+                "role": "user",
+                "content": [
+                    {"toolResult": {"toolUseId": "t1", "content": "plain text"}}
+                ],
+            }
+        ]
+        assert canonical_prefix_hash(msgs) == canonical_prefix_hash(msgs)

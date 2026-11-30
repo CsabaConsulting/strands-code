@@ -743,3 +743,31 @@ class TestCliSubagentWiring:
             assert created["outer"]._interp._session is None
 
         asyncio.run(_run_scenario())
+
+
+def test_nyquist_subagent_cancel_tag_fallback_and_non_mapping_resumed():
+    from strands_code_cli.loop.subagent import (
+        _attach_child_gate_state,
+        _resolve_child_cancel_tag,
+        _track_resumed_child,
+    )
+
+    assert _resolve_child_cancel_tag(SimpleNamespace(), None) is None
+
+    calls = []
+
+    class _LegacyGate:
+        def tag_for(self, _parent):
+            return "btw"
+
+        def register_agent(self, child, role):
+            calls.append((child, role))
+
+    child = SimpleNamespace()
+    _attach_child_gate_state(_LegacyGate(), child, SimpleNamespace())
+    assert calls == [(child, "btw")]
+
+    own, in_flight = set(), set()
+    _track_resumed_child(SimpleNamespace(_pending={}), "not-mapping", own, in_flight)
+    _track_resumed_child(SimpleNamespace(_pending="not-mapping"), {}, own, in_flight)
+    assert own == set() and in_flight == set()

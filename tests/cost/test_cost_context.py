@@ -2001,3 +2001,21 @@ def test_estimate_messages_tokens_handles_null_and_binary_reasoning_blocks():
         }
     ]
     assert cost_context.estimate_messages_tokens(msgs) == 0
+
+
+def test_nyquist_tool_result_non_dict_and_non_dict_price_tables():
+    weird = [
+        {
+            "role": "user",
+            "content": [
+                {"toolResult": {"toolUseId": "t1", "content": ["hello", 123]}},
+                {"toolResult": {"toolUseId": "t2", "content": {"k": 1}}},
+            ],
+        }
+    ]
+    assert (
+        cost_context.estimate_messages_tokens(weird)
+        == len("hello" + str({"k": 1})) // 4
+    )
+    assert cost_context._bedrock_table_rows("bad") == []
+    assert cost_context._openrouter_table_rows("bad") == []

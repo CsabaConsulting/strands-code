@@ -1401,3 +1401,14 @@ class TestBoundaryReviseAndQueueResolution:
         updated = read_memory_section("Build")
         assert updated is not None
         assert "Run uv build --all." in updated
+
+    def test_nyquist_boundary_revise_empty_draft_and_missing_resolve(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.memory_review import _boundary_revise_seed
+        from strands_code_cli.memory.memory_modes import Proposal
+
+        monkeypatch.chdir(tmp_path)
+        _write_memory(tmp_path, "## Build\nRun make.\n")
+        assert _boundary_revise_seed(Proposal("p1", "Build", "s", "")) == "Run make."
+        assert CurateQueue().resolve_revised("missing") is False

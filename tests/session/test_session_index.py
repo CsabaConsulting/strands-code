@@ -289,3 +289,11 @@ class TestSess02ConcurrencyAndSortResilience:
         ids = [entry["id"] for entry in recent]
         assert ids[:2] == ["newer", "older"]
         assert set(ids[2:]) == {"bad-null", "bad-int", "bad-list", "missing"}
+
+    def test_nyquist_forget_unknown_and_idempotent_set_model(self, tmp_path):
+        idx = SessionIndex(tmp_path / "index")
+        sid = idx.mint("s1")
+        assert idx.forget("unknown-id") is False
+        idx.set_model(sid, "anthropic/claude-sonnet-4-5")
+        idx.set_model(sid, "anthropic/claude-sonnet-4-5")
+        assert idx.model_of(sid) == "anthropic/claude-sonnet-4-5"

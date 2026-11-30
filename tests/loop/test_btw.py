@@ -2299,3 +2299,27 @@ class TestBtwErrorCancelAndClearHygiene:
             assert btw.pending == []
             assert turns == []
             assert btw.discard_futures == set()
+
+    def test_nyquist_clear_none_discarded_failure_and_turn_exceptions(self):
+        from concurrent.futures import Future
+
+        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.pump as pump_mod
+
+        loop_mod._reset_btw_on_clear(None)
+        bad_fut: Future = Future()
+        bad_fut.set_exception(RuntimeError("boom"))
+        pump_mod._consume_discarded_btw(bad_fut)
+
+        from strands.types.exceptions import EventLoopException
+
+        from strands_code_cli.policy.policy_gate import TurnCancelled
+
+        btw = _btw_turn_env()[2]
+        with pytest.raises(KeyboardInterrupt):
+            loop_mod._handle_turn_attempt_exception(
+                EventLoopException(TurnCancelled("bye")), btw, "m", []
+            )
+        with pytest.raises(BaseException) as exc_info:
+            loop_mod._handle_turn_attempt_exception(SystemExit(2), btw, "m", [])
+        assert isinstance(exc_info.value, SystemExit)

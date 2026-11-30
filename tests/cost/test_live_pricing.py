@@ -1187,3 +1187,22 @@ class TestCost03FailSoftPricingAndSentinels:
         assert live_pricing.bedrock_live_price("negmodel", "us-west-2") is None
         assert live_pricing.bedrock_live_price("badmodel", "us-west-2") is None
         assert live_pricing.bedrock_live_price("boolmodel", "us-west-2") is None
+
+    def test_nyquist_openrouter_parse_and_cache_miss_edges(self, tmp_path, monkeypatch):
+        from strands_code_cli.cost import live_pricing
+
+        assert live_pricing._parse_openrouter_entry("bad") is None
+        assert live_pricing._parse_openrouter_entry({"id": 123, "pricing": {}}) is None
+        monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(live_pricing, "fetch_openrouter_models", lambda: None)
+        (tmp_path / "openrouter-models.json").write_text(
+            json.dumps(
+                {
+                    "fetched_at": 9_999_999_999.0,
+                    "models": {"other": {"in": 1.0, "out": 2.0}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert live_pricing.openrouter_entry("openrouter/missing") is None
