@@ -18,7 +18,6 @@ turn's already-open proxy.
 
 from __future__ import annotations
 
-import copy
 import queue
 import threading
 from collections.abc import Callable, Mapping
@@ -33,10 +32,12 @@ from strands_harness.memory import resolve_memory
 from strands_code_agent.code_agent import CODE_AGENT_INSTRUCTIONS
 from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
+from strands_code_cli.model.history import convert_media_block
 from strands_code_cli.model.model_switch import (
     SUMMARY_LABEL,
     model_id_of,
     scoped_base_url,
+    supports_media,
 )
 from strands_code_cli.model.resolve import (
     configure_base_url_for_model,
@@ -183,8 +184,19 @@ def render_btw_cancelled(question: str) -> None:
         print_plain(console, "--- end btw ---")
 
 
+def _convert_fork_summary(block: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Convert a SummaryBlock for a /btw side fork, or None when blank."""
+    payload = block.get("summary")
+    text = payload.get("text") if isinstance(payload, dict) else None
+    return (
+        {"text": f"{SUMMARY_LABEL}\n{text}"}
+        if isinstance(text, str) and text.strip()
+        else None
+    )
+
+
 def _convert_fork_block(
-    block: Mapping[str, Any], answered: set[str]
+    block: Mapping[str, Any], answered: set[str], *, allow_media: bool = True
 ) -> dict[str, Any] | None:
     """Convert one content block for a /btw side fork, or None to drop it."""
     if "reasoningContent" in block or "injected" in block:
@@ -192,26 +204,20 @@ def _convert_fork_block(
     if "toolUse" in block and block["toolUse"].get("toolUseId") not in answered:
         return None
     if "summary" in block:
-        payload = block.get("summary")
-        text = payload.get("text") if isinstance(payload, dict) else None
-        return (
-            {"text": f"{SUMMARY_LABEL}\n{text}"}
-            if isinstance(text, str) and text.strip()
-            else None
-        )
-    copied = copy.deepcopy(dict(block))
+        return _convert_fork_summary(block)
+    copied = convert_media_block(block, media_ok=allow_media)
     if isinstance(copied.get("toolUse"), dict):
         copied["toolUse"].pop("reasoningSignature", None)
     return copied
 
 
 def _fork_message_content(
-    message: Mapping[str, Any], answered: set[str]
+    message: Mapping[str, Any], answered: set[str], *, allow_media: bool = True
 ) -> list[dict[str, Any]]:
     """Filter/convert one parent message's blocks for a /btw side-agent fork."""
     blocks: list[dict[str, Any]] = []
     for block in message.get("content", []):
-        converted = _convert_fork_block(block, answered)
+        converted = _convert_fork_block(block, answered, allow_media=allow_media)
         if converted is not None:
             blocks.append(converted)
     return blocks
@@ -241,13 +247,19 @@ def _append_framed_btw(forked: list[dict[str, Any]], question: str) -> None:
     forked[-1]["content"].append(framed)
 
 
-def fork_btw_history(messages: list | None, question: str) -> list:
+def fork_btw_history(
+    messages: list | None, question: str, *, allow_media: bool = True
+) -> list:
     """Fork parent history for the side agent (replicated harness "all")."""
     answered = _answered_tool_use_ids(messages)
     forked: list[dict[str, Any]] = []
     for message in messages or ():
-        content = _fork_message_content(message, answered)
-        if content:
+        content = _fork_message_content(message, answered, allow_media=allow_media)
+        if not content:
+            continue
+        if forked and forked[-1]["role"] == message["role"]:
+            forked[-1]["content"].extend(content)
+        else:
             forked.append({"role": message["role"], "content": content})
     _append_framed_btw(forked, question)
     return forked
@@ -501,6 +513,13 @@ def _rebind_btw_tools(
     ]
 
 
+def _btw_target_id(raw_model: Any, resolved_model: Any) -> str:
+    """Resolve the side target model id from raw kwargs or the built agent's model."""
+    if isinstance(raw_model, str) and raw_model:
+        return raw_model
+    return model_id_of(resolved_model, "") or model_id_of(raw_model, "")
+
+
 def _configure_btw_agent(
     agent: Any,
     kwargs: Mapping[str, Any],
@@ -523,10 +542,7 @@ def _configure_btw_agent(
             except (AttributeError, TypeError):
                 pass
     resolved_model = getattr(agent, "model", None)
-    raw_model = kwargs.get("model")
-    target_id = (
-        raw_model if isinstance(raw_model, str) else model_id_of(resolved_model, "")
-    )
+    target_id = _btw_target_id(kwargs.get("model"), resolved_model)
     configure_streaming_for_model(target_id, resolved_model)
     configure_gemini_for_model(target_id, resolved_model)
     configure_openai_for_model(target_id, resolved_model)
@@ -573,7 +589,6 @@ def build_btw_agent(
         with the framed question as its trailing user turn — the
         side invocation prompt, passed as the agent's message list.
     """
-    prompt = fork_btw_history(history, question)
     kwargs = dict(parent_kwargs)
     base_url = kwargs.pop("_base_url", None)
     base_url_provider = kwargs.pop("_base_url_provider", None)
@@ -613,4 +628,7 @@ def build_btw_agent(
         base_url_provider=base_url_provider,
         api_mode=api_mode,
     )
+    target_id = _btw_target_id(kwargs.get("model"), getattr(agent, "model", None))
+    allow_media = supports_media(target_id) if target_id else True
+    prompt = fork_btw_history(history, question, allow_media=allow_media)
     return agent, prompt

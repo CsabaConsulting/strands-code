@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,10 @@ from strands_code_cli.model.model_switch import (
 _MEDIA_PLACEHOLDER_RE = re.compile(r"\[(?:image|video|document): [^,\]]*, \d+ bytes\]")
 """Matches the media placeholders convert_history emits (kept in sync)."""
 
-_IGNORED_CANONICAL_KEYS = frozenset(
-    {"reasoningContent", "injected", "image", "video", "document", "summary"}
+_MEDIA_BLOCK_KEYS = frozenset({"image", "video", "document"})
+
+_IGNORED_CANONICAL_KEYS = (
+    frozenset({"reasoningContent", "injected", "summary"}) | _MEDIA_BLOCK_KEYS
 )
 
 
@@ -66,6 +69,25 @@ def _is_ignored_canonical_text(block: dict[str, Any]) -> bool:
     )
 
 
+def _canonical_tool_result(tool_result: dict[str, Any]) -> dict[str, Any]:
+    """Strip media and synthetic placeholder blocks inside toolResult['content']."""
+    content = tool_result.get("content")
+    if not isinstance(content, list):
+        return tool_result
+    filtered = [
+        item
+        for item in content
+        if not (
+            isinstance(item, dict)
+            and (
+                bool(item.keys() & _MEDIA_BLOCK_KEYS)
+                or _is_ignored_canonical_text(item)
+            )
+        )
+    ]
+    return {**tool_result, "content": filtered}
+
+
 def _canonical_block(block: Any) -> dict[str, Any] | None:
     """Normalize one ContentBlock for prefix hashing, or None to drop."""
     if not isinstance(block, dict):
@@ -76,6 +98,9 @@ def _canonical_block(block: Any) -> dict[str, Any] | None:
     if isinstance(tool_use, dict) and "reasoningSignature" in tool_use:
         cleaned = {k: v for k, v in tool_use.items() if k != "reasoningSignature"}
         return {**block, "toolUse": cleaned}
+    tool_result = block.get("toolResult")
+    if isinstance(tool_result, dict):
+        return {**block, "toolResult": _canonical_tool_result(tool_result)}
     return block
 
 
@@ -139,10 +164,14 @@ def _convert_reasoning_block(
     # only signed/redacted thinking round-trips; unsigned or
     # foreign thinking becomes text, empty traces are dropped
     # (blank text blocks are themselves rejected downstream).
-    payload = block["reasoningContent"] or {}
-    reasoning_text = payload.get("reasoningText") or {}
-    text = reasoning_text.get("text", "")
-    signed = "signature" in reasoning_text
+    raw_payload = block.get("reasoningContent")
+    payload = raw_payload if isinstance(raw_payload, dict) else {}
+    raw_rt = payload.get("reasoningText")
+    reasoning_text = raw_rt if isinstance(raw_rt, dict) else {}
+    raw_text = reasoning_text.get("text")
+    text = raw_text if isinstance(raw_text, str) else ""
+    sig = reasoning_text.get("signature")
+    signed = isinstance(sig, str) and bool(sig.strip())
     if reasoning_ok and (signed or "redactedContent" in payload):
         return copy.deepcopy(block)
     _warn_dropped_reasoning(new_id, text, reasoning_ok, signed)
@@ -191,6 +220,39 @@ def _convert_summary_block(block: dict[str, Any], new_id: str) -> dict[str, Any]
     return None
 
 
+def _convert_tool_result_item(item: Any) -> Any:
+    """Replace nested media blocks inside toolResult['content'] with placeholders."""
+    if isinstance(item, Mapping) and (
+        "image" in item or "video" in item or "document" in item
+    ):
+        return _media_placeholder_block(dict(item))
+    return item
+
+
+def _convert_tool_result_block(
+    block: Mapping[str, Any], *, media_ok: bool
+) -> dict[str, Any]:
+    """Deep-copy one toolResult block, converting nested media when media_ok=False."""
+    copied = copy.deepcopy(dict(block))
+    if media_ok:
+        return copied
+    tool_result = copied.get("toolResult")
+    if isinstance(tool_result, dict) and isinstance(tool_result.get("content"), list):
+        tool_result["content"] = [
+            _convert_tool_result_item(item) for item in tool_result["content"]
+        ]
+    return copied
+
+
+def convert_media_block(block: Mapping[str, Any], *, media_ok: bool) -> dict[str, Any]:
+    """Deep-copy a ContentBlock, converting top-level or nested media when needed."""
+    if not media_ok and ("image" in block or "video" in block or "document" in block):
+        return _media_placeholder_block(dict(block))
+    if "toolResult" in block:
+        return _convert_tool_result_block(block, media_ok=media_ok)
+    return copy.deepcopy(dict(block))
+
+
 def _convert_block(
     block: dict[str, Any], new_id: str, reasoning_ok: bool, media_ok: bool
 ) -> dict[str, Any] | None:
@@ -201,9 +263,27 @@ def _convert_block(
         return _convert_summary_block(block, new_id)
     if "toolUse" in block:
         return _convert_tool_use_block(block, reasoning_ok)
-    if ("image" in block or "video" in block or "document" in block) and not media_ok:
-        return _media_placeholder_block(block)
-    return copy.deepcopy(block)
+    return convert_media_block(block, media_ok=media_ok)
+
+
+def _append_or_merge_converted(
+    converted: list[dict[str, Any]],
+    new_message: dict[str, Any],
+    *,
+    dropped_since_last: bool,
+) -> bool:
+    """Append a non-empty converted message, merging across a dropped-message gap."""
+    if not new_message["content"]:
+        return True
+    if (
+        dropped_since_last
+        and converted
+        and converted[-1].get("role") == new_message.get("role")
+    ):
+        converted[-1]["content"].extend(new_message["content"])
+        return False
+    converted.append(new_message)
+    return False
 
 
 def convert_history(
@@ -213,13 +293,16 @@ def convert_history(
 
     - reasoningContent round-trips only for harness-verified thinking
       targets sharing BOTH source vendor and provider AND carrying a
-      signature (or redactedContent); everything else becomes labeled
-      trace text (``TRACE_LABEL`` + original; warn), with empty traces
-      dropped.
+      non-empty signature (or redactedContent); everything else becomes
+      labeled trace text (``TRACE_LABEL`` + original; warn), with empty
+      traces dropped.
     - Anthropic ``SummaryBlock`` keeps verbatim on Anthropic targets and
       becomes ``SUMMARY_LABEL`` text elsewhere.
-    - toolUse/toolResult blocks stay byte-identical (adapter layer owns them).
-    - Image/video blocks -> placeholder text on media-less targets.
+    - toolUse drops foreign ``reasoningSignature`` on non-reasoning targets;
+      top-level and nested ``toolResult`` media blocks -> placeholder text
+      on media-less targets.
+    - Empty converted messages are omitted and adjacent same-role turns
+      merge to preserve strict role alternation.
     """
     reasoning_ok = (
         supports_reasoning(new_id)
@@ -228,6 +311,7 @@ def convert_history(
     )
     media_ok = supports_media(new_id)
     converted: list[dict[str, Any]] = []
+    dropped_since_last = False
     for message in messages:
         new_message = {"role": message.get("role"), "content": []}
         for key, value in message.items():
@@ -237,7 +321,9 @@ def convert_history(
             converted_block = _convert_block(block, new_id, reasoning_ok, media_ok)
             if converted_block is not None:
                 new_message["content"].append(converted_block)
-        converted.append(new_message)
+        dropped_since_last = _append_or_merge_converted(
+            converted, new_message, dropped_since_last=dropped_since_last
+        )
     return converted
 
 

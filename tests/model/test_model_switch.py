@@ -575,7 +575,7 @@ class TestCapabilityAlmanac:
                 src, "bedrock/anthropic.claude-opus-5", "google.gemma-3-27b-it"
             )
         assert kept[0]["content"][0] == src[0]["content"][0]
-        assert dropped[0]["content"] == []  # no blank text block emitted
+        assert dropped == []  # empty converted message dropped cleanly
 
     def test_same_vendor_across_id_forms(self):
         from strands_code_cli.model.model_switch import same_vendor
@@ -5839,3 +5839,205 @@ class TestDocumentBlockSwitching:
             txt = block["text"]
             assert _MEDIA_PLACEHOLDER_RE.fullmatch(txt) is not None
         assert canonical_prefix_hash(converted) == canonical_prefix_hash(hist)
+
+
+class TestHist01NestedToolResultAndReasoningEdges:
+    def test_nested_tool_result_media_converts_and_keeps_prefix_hash(self, tmp_path):
+        from strands_code_cli.loop.history import RichHistory, apply_model_action
+        from strands_code_cli.model.history import canonical_prefix_hash
+
+        msgs = [
+            {"role": "user", "content": [{"text": "inspect file"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "reasoningContent": {
+                            "reasoningText": {
+                                "text": "reading png and pdf",
+                                "signature": "sig-1",
+                            }
+                        }
+                    },
+                    {
+                        "toolUse": {
+                            "toolUseId": "tr-1",
+                            "name": "read",
+                            "input": {"path": "x"},
+                        }
+                    },
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "toolResult": {
+                            "toolUseId": "tr-1",
+                            "status": "success",
+                            "content": [
+                                {"text": "ok"},
+                                {
+                                    "image": {
+                                        "format": "png",
+                                        "source": {"bytes": b"\x89PNG012345"},
+                                    }
+                                },
+                                {
+                                    "document": {
+                                        "format": "pdf",
+                                        "name": "spec",
+                                        "source": {"bytes": b"%PDF"},
+                                    }
+                                },
+                                {
+                                    "video": {
+                                        "format": "mp4",
+                                        "source": {"bytes": b"VID"},
+                                    }
+                                },
+                            ],
+                        }
+                    }
+                ],
+            },
+        ]
+        raw_snapshot = msgs[2]["content"][0]["toolResult"]["content"][1]["image"][
+            "source"
+        ]["bytes"]
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            converted = convert_history(
+                msgs,
+                "bedrock/anthropic.claude-opus-5",
+                "bedrock/openai.gpt-oss-120b-1:0",
+            )
+
+        tr = converted[2]["content"][0]["toolResult"]
+        assert tr["toolUseId"] == "tr-1"
+        assert tr["status"] == "success"
+        assert tr["content"] == [
+            {"text": "ok"},
+            {"text": "[image: png, 10 bytes]"},
+            {"text": "[document: spec/pdf, 4 bytes]"},
+            {"text": "[video: mp4, 3 bytes]"},
+        ]
+        # Input unmutated and media-capable keeps verbatim.
+        assert (
+            msgs[2]["content"][0]["toolResult"]["content"][1]["image"]["source"][
+                "bytes"
+            ]
+            == raw_snapshot
+        )
+        kept = convert_history(
+            msgs,
+            "bedrock/anthropic.claude-opus-5",
+            "bedrock/anthropic.claude-sonnet-4-6",
+        )
+        assert kept[2] == msgs[2]
+        assert canonical_prefix_hash(converted) == canonical_prefix_hash(msgs)
+
+        # Switch away to media-less and back restores RichHistory cleanly.
+        agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions", "canned")
+        agent.messages.extend(msgs)
+        rich = RichHistory()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            apply_model_action(
+                agent,
+                "bedrock/openai.gpt-oss-120b-1:0",
+                turn_running=False,
+                current_model="bedrock/anthropic.claude-opus-5",
+                rich=rich,
+            )
+            _, reply = apply_model_action(
+                agent,
+                "bedrock/anthropic.claude-sonnet-4-6",
+                turn_running=False,
+                current_model="bedrock/openai.gpt-oss-120b-1:0",
+                rich=rich,
+            )
+        assert "thinking restored" in reply
+        restored_items = agent.messages[2]["content"][0]["toolResult"]["content"]
+        assert restored_items[1]["image"]["source"]["bytes"] == b"\x89PNG012345"
+
+    @pytest.mark.parametrize("bad_sig", [None, "", "   "])
+    def test_reasoning_none_or_blank_signature_treated_as_unsigned(self, bad_sig):
+        src = [
+            {"role": "user", "content": [{"text": "hi"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "reasoningContent": {
+                            "reasoningText": {"text": "thought", "signature": bad_sig}
+                        }
+                    },
+                    {"text": "answer"},
+                ],
+            },
+        ]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = convert_history(
+                src,
+                "bedrock/anthropic.claude-opus-5",
+                "bedrock/anthropic.claude-sonnet-4-6",
+            )
+        assert _reasoning_blocks(out) == []
+        assert out[1]["content"][0] == {"text": f"{TRACE_LABEL}\nthought"}
+        assert any("reasoning" in str(w.message).lower() for w in caught)
+
+    @pytest.mark.parametrize(
+        "rtext",
+        [
+            {"text": None},
+            {"text": None, "signature": None},
+            {"text": None, "signature": "   "},
+        ],
+    )
+    def test_reasoning_text_none_drops_without_attribute_error(self, rtext):
+        src = [
+            {"role": "user", "content": [{"text": "hi"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"reasoningContent": {"reasoningText": rtext}},
+                    {"text": "reply"},
+                ],
+            },
+        ]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = convert_history(
+                src,
+                "bedrock/anthropic.claude-opus-5",
+                "google.gemma-3-27b-it",
+            )
+        assert out == [
+            {"role": "user", "content": [{"text": "hi"}]},
+            {"role": "assistant", "content": [{"text": "reply"}]},
+        ]
+
+    def test_empty_converted_messages_dropped_and_adjacent_roles_merged(self):
+        src = [
+            {"role": "user", "content": [{"text": "u1"}]},
+            {
+                "role": "assistant",
+                "content": [{"reasoningContent": {"redactedContent": "enc"}}],
+            },
+            {"role": "user", "content": [{"text": "u2"}]},
+            {"role": "assistant", "content": [{"text": "a2"}]},
+        ]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = convert_history(
+                src,
+                "bedrock/anthropic.claude-opus-5",
+                "google.gemma-3-27b-it",
+            )
+        assert out == [
+            {"role": "user", "content": [{"text": "u1"}, {"text": "u2"}]},
+            {"role": "assistant", "content": [{"text": "a2"}]},
+        ]

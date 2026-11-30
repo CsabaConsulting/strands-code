@@ -13,6 +13,7 @@ import threading
 import time
 from concurrent.futures import Future
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from strands.models import Model
@@ -1932,3 +1933,153 @@ class TestBtwTest5Hardening:
             "immutable object",
         )
         assert type(agent_obj) is object
+
+
+def _media_history_for_btw() -> list[dict[str, Any]]:
+    return [
+        {
+            "role": "user",
+            "content": [
+                {"text": "check"},
+                {"image": {"format": "png", "source": {"bytes": b"\x89PNG12345"}}},
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "toolUse": {
+                        "toolUseId": "t1",
+                        "name": "read",
+                        "input": {"path": "a"},
+                    }
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "t1",
+                        "status": "success",
+                        "content": [
+                            {"text": "ok"},
+                            {
+                                "image": {
+                                    "format": "png",
+                                    "source": {"bytes": b"\x89PNG"},
+                                }
+                            },
+                            {
+                                "document": {
+                                    "format": "pdf",
+                                    "name": "spec",
+                                    "source": {"bytes": b"%PDF"},
+                                }
+                            },
+                            {
+                                "video": {
+                                    "format": "mp4",
+                                    "source": {"bytes": b"VID"},
+                                }
+                            },
+                        ],
+                    }
+                }
+            ],
+        },
+        {"role": "assistant", "content": [{"injected": {"text": "drop-only"}}]},
+        {"role": "user", "content": [{"text": "next ask"}]},
+    ]
+
+
+def _collect_media_keys(messages: list[dict[str, Any]]) -> list[str]:
+    found: list[str] = []
+    for msg in messages:
+        for block in msg.get("content", ()):
+            for key in ("image", "video", "document"):
+                if key in block:
+                    found.append(key)
+            tr = block.get("toolResult")
+            if isinstance(tr, dict):
+                for item in tr.get("content", ()):
+                    if isinstance(item, dict):
+                        found.extend(
+                            k for k in ("image", "video", "document") if k in item
+                        )
+    return found
+
+
+class TestBtwMediaConversion:
+    def test_fork_btw_history_allow_media_false_and_role_merge(self):
+        parent = _media_history_for_btw()
+        forked = fork_btw_history(parent, "explain", allow_media=False)
+
+        assert [m["role"] for m in forked] == ["user", "assistant", "user"]
+        assert forked[0]["content"][1] == {"text": "[image: png, 9 bytes]"}
+        tr_items = forked[2]["content"][0]["toolResult"]["content"]
+        assert tr_items == [
+            {"text": "ok"},
+            {"text": "[image: png, 4 bytes]"},
+            {"text": "[document: spec/pdf, 4 bytes]"},
+            {"text": "[video: mp4, 3 bytes]"},
+        ]
+        assert _collect_media_keys(forked) == []
+        assert "next ask" in forked[2]["content"][1]["text"]
+
+        # Parent unmutated and allow_media=True default preserves media verbatim.
+        assert parent[0]["content"][1]["image"]["source"]["bytes"] == b"\x89PNG12345"
+        default_fork = fork_btw_history(parent, "explain")
+        assert _collect_media_keys(default_fork) == [
+            "image",
+            "image",
+            "document",
+            "video",
+        ]
+
+    def test_build_btw_agent_converts_media_for_medialess_targets(self, monkeypatch):
+        import strands_code_cli.loop.btw as btw_mod
+
+        monkeypatch.setattr(btw_mod, "create_harness", lambda **kw: SimpleNamespace())
+        monkeypatch.setattr(btw_mod, "register_memory_plugin", lambda _a, _l: None)
+
+        history = _media_history_for_btw()
+        base_parent = {
+            "memory": False,
+            "session": False,
+            "callback_handler": object(),
+        }
+
+        # String media-less target id
+        _, str_prompt = build_btw_agent(
+            {**base_parent, "model": "bedrock/openai.gpt-oss-120b-1:0"},
+            history,
+            "question",
+        )
+        assert _collect_media_keys(str_prompt) == []
+        assert str_prompt[0]["content"][1] == {"text": "[image: png, 9 bytes]"}
+
+        # Pre-resolved routed Model double even when mocked create_harness omits .model
+        _, obj_prompt = build_btw_agent(
+            {**base_parent, "model": _BtwProbeModel("deepseek.r1-v1:0")},
+            history,
+            "question",
+        )
+        assert _collect_media_keys(obj_prompt) == []
+        assert obj_prompt[2]["content"][0]["toolResult"]["content"][2] == {
+            "text": "[document: spec/pdf, 4 bytes]"
+        }
+
+        # Multimodal target keeps media blocks verbatim
+        _, mm_prompt = build_btw_agent(
+            {**base_parent, "model": "anthropic/claude-sonnet-4-5"},
+            history,
+            "question",
+        )
+        assert _collect_media_keys(mm_prompt) == [
+            "image",
+            "image",
+            "document",
+            "video",
+        ]
