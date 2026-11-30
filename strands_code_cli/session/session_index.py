@@ -8,11 +8,18 @@ reads or writes snapshot blob content.
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator, TypeVar
+
+try:
+    import fcntl
+except ImportError:  # non-POSIX platforms
+    fcntl = None  # type: ignore[assignment]
 
 from strands._identifier import Identifier
 from strands.session.snapshot_session_manager import validate_identifier
@@ -24,10 +31,19 @@ from strands_code_cli.platform_io import (
 )
 
 _INDEX_NAME = "index.json"
+_LOCK_NAME = "index.lock"
 _TITLE_MAX_CHARS = 120
 _RICH_STASH_DIRNAME = "rich_history"
 SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 MAX_SESSION_ID_LEN = 128
+
+_T = TypeVar("_T")
+
+
+def _updated_at_sort_key(item: tuple[str, dict[str, Any]]) -> str:
+    """Coerce non-string ``updated_at`` values to ``""`` for safe sorting."""
+    val = item[1].get("updated_at")
+    return val if isinstance(val, str) else ""
 
 
 def validate_session_id(value: str) -> str:
@@ -92,26 +108,52 @@ class SessionIndex:
         """Path of the sidecar file (never inside a snapshot blob)."""
         return self.root / _INDEX_NAME
 
-    def _ensure_loaded(self) -> None:
-        if self._entries is not None:
-            return
-        self._entries = {}
+    @contextmanager
+    def _index_lock(self) -> Iterator[None]:
+        """Advisory exclusive lock over sibling ``index.lock`` (0o600, symlink-refused)."""
+        lock_path = self.root / _LOCK_NAME
+        refuse_symlink(lock_path, "session index lock", max_ancestors=2)
+        fd = os.open(
+            lock_path,
+            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            else:
+                os.chmod(lock_path, 0o600)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def _read_entries_from_disk(self) -> dict[str, dict[str, Any]]:
+        """Read and normalize ``index.json`` from disk, failing soft on corrupt JSON."""
         path = self._index_path()
         refuse_symlink(path, "session index", max_ancestors=2)
         if not path.exists():
-            return
+            return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return
-        if isinstance(data, dict):
-            self._entries = {
-                str(sid): entry
-                for sid, entry in data.items()
-                if isinstance(entry, dict)
-            }
-            for entry in self._entries.values():
-                entry.setdefault("renamed_by_user", False)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        entries = {
+            str(sid): entry for sid, entry in data.items() if isinstance(entry, dict)
+        }
+        for entry in entries.values():
+            entry.setdefault("renamed_by_user", False)
+        return entries
+
+    def _ensure_loaded(self) -> None:
+        self._entries = self._read_entries_from_disk()
 
     def _save(self) -> None:
         assert self._entries is not None
@@ -124,6 +166,18 @@ class SessionIndex:
             refuse_ancestors=2,
             label="session index",
         )
+
+    def _mutate_entry(
+        self, mutator: Callable[[dict[str, dict[str, Any]]], tuple[bool, _T]]
+    ) -> _T:
+        """Reload ``index.json`` under ``index.lock``, apply ``mutator``, and save."""
+        with self._index_lock():
+            entries = self._read_entries_from_disk()
+            changed, result = mutator(entries)
+            self._entries = entries
+            if changed:
+                self._save()
+            return result
 
     # ------------------------------------------------------------------
     # CRUD
@@ -138,38 +192,41 @@ class SessionIndex:
         Returns:
             The new session id.
         """
-        self._ensure_loaded()
-        assert self._entries is not None
-        session_id = str(uuid.uuid4())
-        now = _utcnow()
-        self._entries[session_id] = {
-            "title": self._validate_title(title),
-            "created_at": now,
-            "updated_at": now,
-            "renamed_by_user": False,
-        }
-        self._save()
-        return session_id
+        cleaned_title = self._validate_title(title)
 
-    def ensure(self, session_id: str) -> dict[str, Any]:
-        """Register a session id if unknown and bump its recency stamp."""
-        self._validate_id(session_id)
-        self._ensure_loaded()
-        assert self._entries is not None
-        entry = self._entries.get(session_id)
-        if entry is None:
+        def _apply(entries: dict[str, dict[str, Any]]) -> tuple[bool, str]:
+            session_id = str(uuid.uuid4())
             now = _utcnow()
-            entry = {
-                "title": "untitled",
+            entries[session_id] = {
+                "title": cleaned_title,
                 "created_at": now,
                 "updated_at": now,
                 "renamed_by_user": False,
             }
-            self._entries[session_id] = entry
-        else:
-            entry["updated_at"] = _utcnow()
-        self._save()
-        return {"id": session_id, **entry}
+            return (True, session_id)
+
+        return self._mutate_entry(_apply)
+
+    def ensure(self, session_id: str) -> dict[str, Any]:
+        """Register a session id if unknown and bump its recency stamp."""
+        self._validate_id(session_id)
+
+        def _apply(entries: dict[str, dict[str, Any]]) -> tuple[bool, dict[str, Any]]:
+            entry = entries.get(session_id)
+            now = _utcnow()
+            if entry is None:
+                entry = {
+                    "title": "untitled",
+                    "created_at": now,
+                    "updated_at": now,
+                    "renamed_by_user": False,
+                }
+                entries[session_id] = entry
+            else:
+                entry["updated_at"] = now
+            return (True, {"id": session_id, **entry})
+
+        return self._mutate_entry(_apply)
 
     def list_recent(self, limit: int | None = None) -> list[dict[str, Any]]:
         """List known sessions ordered by recency (newest first)."""
@@ -177,7 +234,7 @@ class SessionIndex:
         assert self._entries is not None
         ordered = sorted(
             self._entries.items(),
-            key=lambda item: item[1].get("updated_at", ""),
+            key=_updated_at_sort_key,
             reverse=True,
         )
         if limit is not None:
@@ -193,28 +250,30 @@ class SessionIndex:
         Returns:
             True when an entry existed, False for unknown ids.
         """
-        self._ensure_loaded()
-        assert self._entries is not None
-        if session_id not in self._entries:
-            return False
-        del self._entries[session_id]
-        self._save()
-        return True
+
+        def _apply(entries: dict[str, dict[str, Any]]) -> tuple[bool, bool]:
+            if session_id not in entries:
+                return (False, False)
+            del entries[session_id]
+            return (True, True)
+
+        return self._mutate_entry(_apply)
 
     def rename(self, session_id: str, title: str) -> dict[str, Any]:
         """Rename a known session; marks it user-named so auto-title backs off.
 
         Raises ``KeyError`` when unknown, ``ValueError`` on invalid titles.
         """
-        self._ensure_loaded()
-        assert self._entries is not None
-        if session_id not in self._entries:
-            raise KeyError(f"Unknown session id: {session_id}")
-        self._entries[session_id]["title"] = self._validate_title(title)
-        self._entries[session_id]["renamed_by_user"] = True
-        self._entries[session_id]["updated_at"] = _utcnow()
-        self._save()
-        return {"id": session_id, **self._entries[session_id]}
+
+        def _apply(entries: dict[str, dict[str, Any]]) -> tuple[bool, dict[str, Any]]:
+            if session_id not in entries:
+                raise KeyError(f"Unknown session id: {session_id}")
+            entries[session_id]["title"] = self._validate_title(title)
+            entries[session_id]["renamed_by_user"] = True
+            entries[session_id]["updated_at"] = _utcnow()
+            return (True, {"id": session_id, **entries[session_id]})
+
+        return self._mutate_entry(_apply)
 
     def model_of(self, session_id: str) -> str | None:
         """Return the last persisted model id for ``session_id``, or None."""
@@ -230,29 +289,32 @@ class SessionIndex:
         """Persist the active model id for ``session_id`` across resumes."""
         if not isinstance(model_id, str) or not model_id.strip():
             return
-        self._ensure_loaded()
-        assert self._entries is not None
-        if session_id not in self._entries:
-            return
         cleaned = model_id.strip()
-        if self._entries[session_id].get("model") == cleaned:
-            return
-        self._entries[session_id]["model"] = cleaned
-        self._entries[session_id]["updated_at"] = _utcnow()
-        self._save()
+
+        def _apply(entries: dict[str, dict[str, Any]]) -> tuple[bool, None]:
+            if session_id not in entries:
+                return (False, None)
+            if entries[session_id].get("model") == cleaned:
+                return (False, None)
+            entries[session_id]["model"] = cleaned
+            entries[session_id]["updated_at"] = _utcnow()
+            return (True, None)
+
+        self._mutate_entry(_apply)
 
     def update_title(self, session_id: str, title: str) -> dict[str, Any]:
         """Model auto-title path; never overwrites a manual rename (D-04)."""
-        self._ensure_loaded()
-        assert self._entries is not None
-        if session_id not in self._entries:
-            raise KeyError(f"Unknown session id: {session_id}")
-        if self._entries[session_id].get("renamed_by_user"):
-            return {"id": session_id, **self._entries[session_id]}
-        self._entries[session_id]["title"] = self._validate_title(title)
-        self._entries[session_id]["updated_at"] = _utcnow()
-        self._save()
-        return {"id": session_id, **self._entries[session_id]}
+
+        def _apply(entries: dict[str, dict[str, Any]]) -> tuple[bool, dict[str, Any]]:
+            if session_id not in entries:
+                raise KeyError(f"Unknown session id: {session_id}")
+            if entries[session_id].get("renamed_by_user"):
+                return (False, {"id": session_id, **entries[session_id]})
+            entries[session_id]["title"] = self._validate_title(title)
+            entries[session_id]["updated_at"] = _utcnow()
+            return (True, {"id": session_id, **entries[session_id]})
+
+        return self._mutate_entry(_apply)
 
     # ------------------------------------------------------------------
     # Validation

@@ -1037,3 +1037,153 @@ class TestLivePricingAuditParity:
             encoding="utf-8",
         )
         assert live_pricing.anthropic_models_cache() == {}
+
+
+class TestCost03FailSoftPricingAndSentinels:
+    @pytest.mark.parametrize(
+        "raw_fetched_at",
+        ["null", '"bad"', "NaN", "Infinity", "true"],
+    )
+    def test_corrupt_fetched_at_fails_soft_across_caches(
+        self, tmp_path, monkeypatch, raw_fetched_at
+    ):
+        monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(live_pricing, "fetch_bedrock_records", lambda _r: None)
+        monkeypatch.setattr(live_pricing, "fetch_openrouter_models", lambda: None)
+
+        (tmp_path / "bedrock-pricing-us-west-2.json").write_text(
+            f'{{"fetched_at": {raw_fetched_at}, "publication": "2026-01-01", '
+            '"prices": {"claudesonnet55": {"name": "claude-sonnet-5-5", "in": 2.0, "out": 10.0}}}',
+            encoding="utf-8",
+        )
+        (tmp_path / "openrouter-models.json").write_text(
+            f'{{"fetched_at": {raw_fetched_at}, '
+            '"models": {"qwen/qwen3-32b": {"in": 0.08, "out": 0.28, "window": 131072}}}',
+            encoding="utf-8",
+        )
+
+        hit = live_pricing.bedrock_live_price("claude-sonnet-5-5", "us-west-2")
+        assert hit is not None and hit[:2] == (2.0, 10.0)
+        or_hit = live_pricing.openrouter_entry("openrouter/qwen/qwen3-32b")
+        assert or_hit is not None and or_hit["in"] == pytest.approx(0.08)
+        assert cost_context.price_for("openrouter/qwen/qwen3-32b") == pytest.approx(
+            (0.08, 0.28)
+        )
+        table = cost_context.price_table(region="us-west-2")
+        assert "(stale)" in table
+        assert "fetched ?" in table
+
+    def test_openrouter_negative_and_non_finite_prices_preserve_window_only(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
+        models = [
+            {
+                "id": "openrouter/auto",
+                "context_length": 2_000_000,
+                "pricing": {"prompt": "-1", "completion": "-1"},
+            },
+            {
+                "id": "nan/model",
+                "context_length": 64_000,
+                "pricing": {"prompt": "nan", "completion": "inf"},
+            },
+            {
+                "id": "bool/model",
+                "context_length": True,
+                "pricing": {"prompt": True, "completion": 0},
+            },
+            {"id": "broken/entry", "pricing": {"prompt": "n/a"}},
+            {
+                "id": "qwen/qwen3-32b:free",
+                "context_length": 131_072,
+                "pricing": {"prompt": "0", "completion": "0"},
+            },
+        ]
+        entries = live_pricing._models_entries(models)
+        assert entries["openrouter/auto"] == {"window": 2_000_000.0}
+        assert entries["nan/model"] == {"window": 64_000.0}
+        assert "bool/model" not in entries
+        assert "broken/entry" not in entries
+        assert entries["qwen/qwen3-32b:free"] == {
+            "in": 0.0,
+            "out": 0.0,
+            "window": 131_072.0,
+        }
+
+        monkeypatch.setattr(
+            live_pricing, "fetch_openrouter_models", lambda: list(models)
+        )
+        assert cost_context.price_for("litellm/openrouter/openrouter/auto") is None
+        assert (
+            cost_context.window_for("litellm/openrouter/openrouter/auto") == 2_000_000
+        )
+
+    def test_litellm_and_bedrock_reject_negative_nonfinite_and_bool_prices(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
+
+        assert live_pricing._parse_litellm_entry(
+            {
+                "input_cost_per_token": -1,
+                "output_cost_per_token": -1,
+                "max_input_tokens": 200_000,
+            }
+        ) == {"window": 200_000.0}
+        assert live_pricing._parse_litellm_entry(
+            {
+                "input_cost_per_token": float("nan"),
+                "output_cost_per_token": float("inf"),
+                "max_input_tokens": 128_000,
+            }
+        ) == {"window": 128_000.0}
+        assert (
+            live_pricing._parse_litellm_entry(
+                {"input_cost_per_token": True, "max_input_tokens": 1000}
+            )
+            is None
+        )
+        assert live_pricing._parse_litellm_entry(
+            {"input_cost_per_token": 1e-6, "max_input_tokens": True}
+        ) == {"in": pytest.approx(1.0)}
+        assert (
+            live_pricing._parse_litellm_entry(
+                {"input_cost_per_token": "bad", "output_cost_per_token": 0.01}
+            )
+            is None
+        )
+
+        # Bedrock _first_valid_dimension_price rejects negative, NaN, bool
+        terms = {
+            "t_neg": {
+                "priceDimensions": {
+                    "d1": {"unit": "1M tokens", "pricePerUnit": {"USD": "-5"}},
+                    "d2": {"unit": "1M tokens", "pricePerUnit": {"USD": "NaN"}},
+                    "d3": {"unit": "1M tokens", "pricePerUnit": {"USD": True}},
+                    "d4": {"unit": "1M tokens", "pricePerUnit": {"USD": "1.25"}},
+                }
+            }
+        }
+        assert live_pricing._first_valid_dimension_price(terms) == pytest.approx(1.25)
+
+        # bedrock_live_price rejects negative / non-numeric / bool slot prices
+        (tmp_path / "bedrock-pricing-us-west-2.json").write_text(
+            json.dumps(
+                {
+                    "fetched_at": 9_999_999_999.0,
+                    "prices": {
+                        "negmodel": {"name": "neg", "in": -1.0, "out": 2.0},
+                        "badmodel": {"name": "bad", "in": "n/a", "out": 2.0},
+                        "boolmodel": {"name": "bool", "in": True, "out": 2.0},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert live_pricing.bedrock_live_price("negmodel", "us-west-2") is None
+        assert live_pricing.bedrock_live_price("badmodel", "us-west-2") is None
+        assert live_pricing.bedrock_live_price("boolmodel", "us-west-2") is None

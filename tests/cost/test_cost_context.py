@@ -1729,3 +1729,261 @@ def test_estimate_messages_tokens_ignores_binary_media_and_document_bytes():
         }
     ]
     assert cost_context.estimate_messages_tokens(hist) == 3
+
+
+def test_estimate_messages_tokens_ignores_binary_bytes_in_tool_result():
+    image_result = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "t-img",
+                        "status": "success",
+                        "content": [
+                            {
+                                "image": {
+                                    "format": "png",
+                                    "source": {"bytes": b"\x89PNG" * 10000},
+                                }
+                            },
+                            {
+                                "document": {
+                                    "format": "pdf",
+                                    "name": "spec",
+                                    "source": {"bytes": b"%PDF" * 10000},
+                                }
+                            },
+                            {
+                                "video": {
+                                    "format": "mp4",
+                                    "source": {"bytes": b"\x00MP4" * 10000},
+                                }
+                            },
+                        ],
+                    }
+                }
+            ],
+        }
+    ]
+    assert cost_context.estimate_messages_tokens(image_result) == 0
+
+    mixed_result = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "t-mix",
+                        "status": "success",
+                        "content": [
+                            {"text": "x" * 400},
+                            {"json": {"k": "v"}},
+                            {
+                                "image": {
+                                    "format": "png",
+                                    "source": {"bytes": b"\x89PNG" * 10000},
+                                }
+                            },
+                        ],
+                    }
+                }
+            ],
+        }
+    ]
+    expected_chars = 400 + len(str({"k": "v"}))
+    assert cost_context.estimate_messages_tokens(mixed_result) == expected_chars // 4
+
+    raw_bytes_result = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "t-raw",
+                        "status": "success",
+                        "content": b"\x89PNG" * 10000,
+                    }
+                }
+            ],
+        }
+    ]
+    assert cost_context.estimate_messages_tokens(raw_bytes_result) == 0
+
+    str_result = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "t-str",
+                        "status": "success",
+                        "content": "y" * 400,
+                    }
+                }
+            ],
+        }
+    ]
+    assert cost_context.estimate_messages_tokens(str_result) == 100
+
+
+def test_compact_messages_merges_summary_when_recent_starts_with_user(tmp_path):
+    agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
+    messages = []
+    for idx in range(6):
+        messages.append({"role": "user", "content": [{"text": f"user-{idx}"}]})
+        messages.append({"role": "assistant", "content": [{"text": f"asst-{idx}"}]})
+    u1_original = messages[2]
+    u1_content_original = list(u1_original["content"])
+    agent.messages.extend(messages)
+
+    kept = compact_messages(
+        agent, summarize=lambda old: f"sum-{len(old)}", keep_recent=10
+    )
+    assert kept == 10
+    roles = [m["role"] for m in agent.messages]
+    assert roles == ["user", "assistant"] * 5
+    first_content = agent.messages[0]["content"]
+    assert SUMMARY_MARKER in first_content[0]["text"]
+    assert first_content[1:] == u1_content_original
+    # Input dict/list must not be mutated in place
+    assert u1_original["content"] == u1_content_original
+
+
+def test_compact_messages_folds_trimmed_last_user_into_top_summary(tmp_path):
+    # Case A: trimmed last user text, recent starts/ends on assistant
+    agent = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
+    agent.messages.extend(
+        [
+            {"role": "user", "content": [{"text": "old ask"}]},
+            {"role": "assistant", "content": [{"text": "old reply"}]},
+            {"role": "user", "content": [{"text": "critical latest request"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "toolUse": {
+                            "toolUseId": "t-1",
+                            "name": "python_repl",
+                            "input": {"code": "1"},
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "toolResult": {
+                            "toolUseId": "t-1",
+                            "status": "success",
+                            "content": [{"text": "1"}],
+                        }
+                    }
+                ],
+            },
+            {"role": "assistant", "content": [{"text": "done"}]},
+        ]
+    )
+    compact_messages(agent, summarize=lambda old: "old summary", keep_recent=3)
+    roles = [m["role"] for m in agent.messages]
+    assert roles == ["user", "assistant", "user", "assistant"]
+    top_text = agent.messages[0]["content"][0]["text"]
+    assert SUMMARY_MARKER in top_text
+    assert "critical latest request" in top_text
+    assert all(
+        "critical latest request" not in b.get("text", "")
+        for m in agent.messages[1:]
+        for b in m.get("content", [])
+    )
+
+    # Case B: trimmed last user text, recent ends on user toolResult
+    agent2 = _make_replay_agent(str(uuid.uuid4()), tmp_path / "sessions")
+    agent2.messages.extend(
+        [
+            {"role": "user", "content": [{"text": "old ask"}]},
+            {"role": "assistant", "content": [{"text": "old reply"}]},
+            {"role": "user", "content": [{"text": "latest request before tool"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "toolUse": {
+                            "toolUseId": "t-2",
+                            "name": "python_repl",
+                            "input": {"code": "2"},
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "toolResult": {
+                            "toolUseId": "t-2",
+                            "status": "success",
+                            "content": [{"text": "2"}],
+                        }
+                    }
+                ],
+            },
+        ]
+    )
+    compact_messages(agent2, summarize=lambda old: "old summary", keep_recent=2)
+    roles2 = [m["role"] for m in agent2.messages]
+    assert roles2 == ["user", "assistant", "user"]
+    top_text2 = agent2.messages[0]["content"][0]["text"]
+    assert SUMMARY_MARKER in top_text2
+    assert "latest request before tool" in top_text2
+
+
+def test_price_table_handles_corrupt_fetched_at_and_negative_slots(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from strands_code_cli.cost import live_pricing
+
+    monkeypatch.delenv("STRANDS_CODE_NO_LIVE_PRICING", raising=False)
+    monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(live_pricing, "fetch_bedrock_records", lambda _r: None)
+    monkeypatch.setattr(live_pricing, "fetch_openrouter_models", lambda: None)
+
+    (tmp_path / "bedrock-pricing-us-west-2.json").write_text(
+        json.dumps(
+            {
+                "fetched_at": "not-a-timestamp",
+                "publication": "2026-01-01",
+                "prices": {
+                    "negmodel": {"name": "neg-model", "in": -1.0, "out": 2.0},
+                    "badmodel": {"name": "bad-model", "in": "n/a", "out": 1.0},
+                    "goodmodel": {"name": "good-model", "in": 1.5, "out": 3.0},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "openrouter-models.json").write_text(
+        json.dumps(
+            {
+                "fetched_at": True,
+                "models": {
+                    "openrouter/auto": {"window": 2000000.0},
+                    "neg/or": {"in": -1000000.0, "out": -1000000.0},
+                    "good/or": {"in": 0.5, "out": 1.0},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    table = cost_context.price_table(region="us-west-2")
+    assert "(stale)" in table
+    assert "fetched ?" in table
+    assert "good-model" in table
+    assert "neg-model" not in table
+    assert "bad-model" not in table
+    assert "good/or" in table
+    assert "neg/or" not in table
+    assert "openrouter/auto" not in table

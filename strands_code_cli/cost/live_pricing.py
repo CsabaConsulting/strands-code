@@ -134,6 +134,66 @@ def _write_cache(path: Path, payload: dict[str, Any]) -> None:
         pass
 
 
+def _parse_fetched_at(payload: dict[str, Any]) -> float | None:
+    """Return finite numeric ``fetched_at`` timestamp, or None when missing/corrupt."""
+    raw = payload.get("fetched_at", 0)
+    if isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _is_fresh_cache(payload: dict[str, Any] | None) -> bool:
+    """Return True when ``payload`` exists and its ``fetched_at`` is within TTL."""
+    if payload is None:
+        return False
+    ts = _parse_fetched_at(payload)
+    return ts is not None and (time.time() - ts) < CACHE_TTL_SECONDS
+
+
+def is_stale_payload(payload: dict[str, Any]) -> bool:
+    """Return True when ``payload`` lacks a finite ``fetched_at`` or exceeded TTL."""
+    ts = _parse_fetched_at(payload)
+    return ts is None or (time.time() - ts) > CACHE_TTL_SECONDS
+
+
+def valid_nonneg_price(raw: Any) -> float | None:
+    """Parse ``raw`` as a non-negative finite USD price, else None."""
+    if isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) and val >= 0.0 else None
+
+
+def _valid_pos_window(raw: Any) -> float | None:
+    """Return positive finite float window when valid (rejecting bool), else None."""
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and math.isfinite(raw)
+        and raw > 0
+    ):
+        return float(raw)
+    return None
+
+
+def _slot_pair(slot: Any) -> tuple[float, float] | None:
+    """Return validated ``(in, out)`` non-negative prices from a slot dict."""
+    if not isinstance(slot, dict) or "in" not in slot or "out" not in slot:
+        return None
+    p_in = valid_nonneg_price(slot["in"])
+    p_out = valid_nonneg_price(slot["out"])
+    if p_in is None or p_out is None:
+        return None
+    return (p_in, p_out)
+
+
 def normalize(text: str) -> str:
     """Lowercase alnum-only fold for fuzzy record matching."""
     return re.sub(r"[^a-z0-9]", "", text.lower())
@@ -213,13 +273,13 @@ def _first_valid_dimension_price(terms: dict[str, Any]) -> float | None:
             if not isinstance(dimension, dict):
                 continue
             scale = _unit_to_per_1m(str(dimension.get("unit", "")))
-            amount = dimension.get("pricePerUnit", {}).get("USD")
             if scale is None:
                 continue
-            try:
-                return float(amount) * scale
-            except (TypeError, ValueError):
-                continue
+            parsed = valid_nonneg_price(dimension.get("pricePerUnit", {}).get("USD"))
+            if parsed is not None:
+                scaled = parsed * scale
+                if math.isfinite(scaled):
+                    return scaled
     return None
 
 
@@ -330,10 +390,7 @@ def _bedrock_cache(region: str) -> dict[str, Any] | None:
     key = f"bedrock:{safe_region}"
     path = _cache_dir() / f"bedrock-pricing-{safe_region}.json"
     payload = _read_cache(path)
-    if (
-        payload is not None
-        and time.time() - float(payload.get("fetched_at", 0)) < CACHE_TTL_SECONDS
-    ):
+    if _is_fresh_cache(payload):
         return payload
     if _in_cooldown(key):
         return payload  # serve stale (or miss) without another attempt
@@ -358,12 +415,12 @@ def bedrock_live_price(
     if not isinstance(prices, dict):
         return None
     for candidate in model_candidates(model_id):
-        slot = prices.get(candidate)
-        if isinstance(slot, dict) and "in" in slot and "out" in slot:
+        pair = _slot_pair(prices.get(candidate))
+        if pair is not None:
             publication = cache.get("publication") or "undated"
             return (
-                float(slot["in"]),
-                float(slot["out"]),
+                pair[0],
+                pair[1],
                 f"Bedrock live {safe_region} (pub {publication})",
             )
     return None
@@ -433,27 +490,36 @@ def fetch_openrouter_decision_models() -> list[dict[str, Any]] | None:
         return None
 
 
+def _parse_openrouter_entry(model: Any) -> tuple[str, dict[str, float]] | None:
+    """Parse one OpenRouter ``/models`` item into ``(id, {in?, out?, window?})``."""
+    if not isinstance(model, dict):
+        return None
+    model_key = model.get("id")
+    pricing = model.get("pricing", {})
+    if not isinstance(model_key, str) or not isinstance(pricing, dict):
+        return None
+    entry: dict[str, float] = {}
+    in_rate = valid_nonneg_price(pricing.get("prompt", 0.0))
+    out_rate = valid_nonneg_price(pricing.get("completion", 0.0))
+    if in_rate is not None and out_rate is not None:
+        p_in = in_rate * 1_000_000
+        p_out = out_rate * 1_000_000
+        if math.isfinite(p_in) and math.isfinite(p_out):
+            entry["in"] = p_in
+            entry["out"] = p_out
+    window = _valid_pos_window(model.get("context_length"))
+    if window is not None:
+        entry["window"] = window
+    return (model_key, entry) if entry else None
+
+
 def _models_entries(models: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
-    """Parse a /models payload into the ``{id: {in, out, window?}}`` map."""
+    """Parse a /models payload into the ``{id: {in?, out?, window?}}`` map."""
     entries: dict[str, dict[str, float]] = {}
     for model in models:
-        if not isinstance(model, dict):
-            continue
-        model_key = model.get("id")
-        pricing = model.get("pricing", {})
-        if not isinstance(model_key, str) or not isinstance(pricing, dict):
-            continue
-        try:
-            entry: dict[str, float] = {
-                "in": float(pricing.get("prompt", 0.0)) * 1_000_000,
-                "out": float(pricing.get("completion", 0.0)) * 1_000_000,
-            }
-        except (TypeError, ValueError):
-            continue
-        window = model.get("context_length")
-        if isinstance(window, (int, float)) and window > 0:
-            entry["window"] = float(window)
-        entries[model_key] = entry
+        parsed = _parse_openrouter_entry(model)
+        if parsed is not None:
+            entries[parsed[0]] = parsed[1]
     return entries
 
 
@@ -478,10 +544,7 @@ def _openrouter_cache() -> dict[str, Any] | None:
     key = "openrouter"
     path = _cache_dir() / "openrouter-models.json"
     payload = _read_cache(path)
-    if (
-        payload is not None
-        and time.time() - float(payload.get("fetched_at", 0)) < CACHE_TTL_SECONDS
-    ):
+    if _is_fresh_cache(payload):
         return payload
     if _in_cooldown(key):
         return payload
@@ -503,8 +566,17 @@ def openrouter_entry(model_id: str) -> dict[str, float] | None:
     models = cache.get("models", {})
     if not isinstance(models, dict):
         return None
-    entry = models.get(target)
-    return dict(entry) if isinstance(entry, dict) else None
+    raw = models.get(target)
+    if not isinstance(raw, dict):
+        return None
+    cleaned: dict[str, float] = {}
+    pair = _slot_pair(raw)
+    if pair is not None:
+        cleaned["in"], cleaned["out"] = pair
+    window = _valid_pos_window(raw.get("window"))
+    if window is not None:
+        cleaned["window"] = window
+    return cleaned or None
 
 
 ANTHROPIC_MODELS_CACHE_FILE = "anthropic-models.json"
@@ -548,15 +620,21 @@ def _parse_litellm_entry(raw: Any) -> dict[str, float] | None:
     if not isinstance(raw, dict):
         return None
     entry: dict[str, float] = {}
-    try:
-        for dst_key, src_key in _LITELLM_RATE_FIELDS:
-            if raw.get(src_key) is not None:
-                entry[dst_key] = float(raw[src_key]) * 1_000_000
-    except (TypeError, ValueError):
-        return None
-    window = raw.get("max_input_tokens")
-    if isinstance(window, (int, float)) and window > 0:
-        entry["window"] = float(window)
+    for dst_key, src_key in _LITELLM_RATE_FIELDS:
+        val = raw.get(src_key)
+        if val is None:
+            continue
+        if isinstance(val, bool):
+            return None
+        try:
+            per_1m = float(val) * 1_000_000
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(per_1m) and per_1m >= 0.0:
+            entry[dst_key] = per_1m
+    window = _valid_pos_window(raw.get("max_input_tokens"))
+    if window is not None:
+        entry["window"] = window
     return entry or None
 
 
@@ -608,14 +686,9 @@ def anthropic_models_cache() -> dict[str, dict[str, Any]]:
     if _live_disabled():
         return {}
     payload = _read_cache(_cache_dir() / ANTHROPIC_MODELS_CACHE_FILE)
-    if payload is None:
+    if not _is_fresh_cache(payload):
         return {}
-    try:
-        fetched_at = float(payload.get("fetched_at", 0))
-    except (TypeError, ValueError):
-        return {}
-    if not math.isfinite(fetched_at) or time.time() - fetched_at >= CACHE_TTL_SECONDS:
-        return {}
+    assert payload is not None
     models = payload.get("models")
     return dict(models) if isinstance(models, dict) else {}
 

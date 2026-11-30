@@ -8,7 +8,6 @@ enforcement, nothing here can deny, redirect, or cut short a turn.
 from __future__ import annotations
 
 import re
-import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -760,13 +759,13 @@ TABLE_ROW_CAP = 40
 
 def _fetched_day(payload: dict[str, Any]) -> str:
     """UTC day of a cache payload's fetch, or ``?`` when missing."""
+    stamp = live_pricing._parse_fetched_at(payload)
+    if stamp is None or stamp <= 0:
+        return "?"
     try:
-        stamp = float(payload.get("fetched_at", 0))
-    except (TypeError, ValueError):
+        return datetime.fromtimestamp(stamp, tz=timezone.utc).date().isoformat()
+    except (OverflowError, OSError, ValueError):
         return "?"
-    if stamp <= 0:
-        return "?"
-    return datetime.fromtimestamp(stamp, tz=timezone.utc).date().isoformat()
 
 
 def refresh_report(summary: dict[str, Any]) -> str:
@@ -820,26 +819,40 @@ def _append_price_section(
         )
 
 
+def _bedrock_table_rows(prices: Any) -> list[str]:
+    """Format valid cached Bedrock price slots into table rows."""
+    if not isinstance(prices, dict):
+        return []
+    rows: list[str] = []
+    for key, slot in sorted(prices.items()):
+        pair = live_pricing._slot_pair(slot)
+        if pair is not None:
+            rows.append(_price_row(slot.get("name", key), pair[0], pair[1]))
+    return rows
+
+
+def _openrouter_table_rows(models: Any) -> list[str]:
+    """Format valid cached OpenRouter model entries into table rows."""
+    if not isinstance(models, dict):
+        return []
+    rows: list[str] = []
+    for key, entry in sorted(models.items()):
+        pair = live_pricing._slot_pair(entry)
+        if pair is not None:
+            rows.append(_price_row(key, pair[0], pair[1]))
+    return rows
+
+
 def _append_bedrock_table_section(
     lines: list[str], tables: dict[str, Any], needle: str | None
 ) -> None:
     """Append cached Bedrock pricing section to ``lines``."""
     bedrock = tables.get("bedrock")
-    if bedrock is None:
+    if not isinstance(bedrock, dict):
         lines.append("Bedrock: no cached data — /cost refresh to fetch.")
         return
-    prices = bedrock.get("prices", {})
-    rows = [
-        _price_row(slot.get("name", key), slot["in"], slot["out"])
-        for key, slot in sorted(prices.items())
-        if isinstance(slot, dict) and "in" in slot and "out" in slot
-    ]
-    stale = (
-        " (stale)"
-        if time.time() - float(bedrock.get("fetched_at", 0) or 0)
-        > live_pricing.CACHE_TTL_SECONDS
-        else ""
-    )
+    rows = _bedrock_table_rows(bedrock.get("prices", {}))
+    stale = " (stale)" if live_pricing.is_stale_payload(bedrock) else ""
     header = (
         f"Bedrock {tables.get('region')} "
         f"(pub {bedrock.get('publication') or '?'}, "
@@ -853,15 +866,10 @@ def _append_openrouter_table_section(
 ) -> None:
     """Append cached OpenRouter pricing section to ``lines``."""
     providers = tables.get("openrouter")
-    if providers is None:
+    if not isinstance(providers, dict):
         lines.append("OpenRouter: no cached data — /cost refresh to fetch.")
         return
-    models = providers.get("models", {})
-    rows = [
-        _price_row(key, entry["in"], entry["out"])
-        for key, entry in sorted(models.items())
-        if isinstance(entry, dict) and "in" in entry and "out" in entry
-    ]
+    rows = _openrouter_table_rows(providers.get("models", {}))
     _append_price_section(
         lines, rows, f"OpenRouter (fetched {_fetched_day(providers)}):", needle
     )
@@ -902,6 +910,31 @@ def _extra_block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
     return chars
 
 
+def _tool_result_item_chars(item: Any) -> int:
+    """Count text and json chars in one ``toolResult['content']`` item, skipping binary media."""
+    if isinstance(item, str):
+        return len(item)
+    if not isinstance(item, dict):
+        return 0
+    chars = 0
+    if isinstance(item.get("text"), str):
+        chars += len(item["text"])
+    if "json" in item:
+        chars += len(str(item["json"]))
+    return chars
+
+
+def _tool_result_chars(content: Any) -> int:
+    """Count text and json chars inside ``toolResult['content']``, excluding raw bytes."""
+    if content is None or isinstance(content, (bytes, bytearray)):
+        return 0
+    if isinstance(content, str):
+        return len(content)
+    if not isinstance(content, list):
+        return len(str(content))
+    return sum(_tool_result_item_chars(item) for item in content)
+
+
 def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
     chars = _extra_block_chars(block, include_injected=include_injected)
     text = block.get("text")
@@ -914,7 +947,7 @@ def _block_chars(block: dict[str, Any], *, include_injected: bool) -> int:
         )
     tool_result = block.get("toolResult")
     if isinstance(tool_result, dict):
-        chars += len(str(tool_result.get("content", "")))
+        chars += _tool_result_chars(tool_result.get("content"))
     reasoning = block.get("reasoningContent")
     if isinstance(reasoning, dict):
         chars += len(str(reasoning.get("reasoningText", {}).get("text", "")))
@@ -1052,20 +1085,24 @@ def _last_real_user_text(messages: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def _ensure_trailing_user_text(
-    new_messages: list[dict[str, Any]], last_user_text: str | None
-) -> None:
-    """Append ``last_user_text`` when compaction trimmed it from the retained tail."""
-    if last_user_text is None:
-        return
-    already_present = any(
-        last_user_text == block.get("text")
-        for message in new_messages
+def _has_user_text(messages: list[dict[str, Any]], target_text: str) -> bool:
+    """Return True when ``target_text`` appears in any text block of ``messages``."""
+    return any(
+        target_text == block.get("text")
+        for message in messages
         for block in message.get("content", [])
         if "text" in block
     )
-    if not already_present:
-        new_messages.append({"role": "user", "content": [{"text": last_user_text}]})
+
+
+def _ensure_trailing_user_text(
+    new_messages: list[dict[str, Any]], last_user_text: str | None
+) -> None:
+    """Fold ``last_user_text`` into the top summary block when trimmed from the tail."""
+    if last_user_text is None or _has_user_text(new_messages, last_user_text):
+        return
+    top_block = new_messages[0]["content"][0]
+    top_block["text"] = f"{top_block['text']}\n\nLatest user request:\n{last_user_text}"
 
 
 def compact_messages(
@@ -1077,8 +1114,9 @@ def compact_messages(
 
     The summary re-enters as plain text with the untrusted-marker prefix
     (never a tool result); summarizer input is credential-scrubbed
-    best-effort. The last user message is replayed verbatim at the end so the
-    ask re-grounds. Mutates ``agent.messages`` in place; the caller flushes
+    best-effort. When the latest user message was trimmed into ``old``, it
+    is folded into the top summary block so Bedrock Converse turn alternation
+    is preserved. Mutates ``agent.messages`` in place; the caller flushes
     via explicit_save.
 
     Args:
@@ -1099,11 +1137,19 @@ def compact_messages(
         return len(recent)
     summarizer = summarize or extractive_summarize
     summary = summarizer([dict(m) for m in old])
-    summary_message = {
-        "role": "user",
-        "content": [{"text": f"{SUMMARY_MARKER}\n{summary}"}],
-    }
-    new_messages = [summary_message] + [dict(m) for m in recent]
+    summary_text = f"{SUMMARY_MARKER}\n{summary}"
+    recent_copies = [dict(m) for m in recent]
+    if recent_copies and recent_copies[0].get("role") == "user":
+        recent_copies[0]["content"] = [
+            {"text": summary_text},
+            *list(recent_copies[0].get("content") or []),
+        ]
+        new_messages = recent_copies
+    else:
+        new_messages = [
+            {"role": "user", "content": [{"text": summary_text}]},
+            *recent_copies,
+        ]
     _ensure_trailing_user_text(new_messages, _last_real_user_text(messages))
     del messages[:]
     messages.extend(new_messages)

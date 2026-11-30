@@ -180,3 +180,112 @@ class TestFailSoftReads:
         reloaded.set_model(sid, "   ")
         assert reloaded.model_of(sid) == "anthropic/claude-sonnet-5-5"
         assert reloaded.model_of("missing-id") is None
+
+
+class TestSess02ConcurrencyAndSortResilience:
+    def test_interleaved_instances_preserve_all_mutations(self, tmp_path):
+        root = tmp_path / "index"
+        idx_a = SessionIndex(root)
+        idx_b = SessionIndex(root)
+
+        sid_a = idx_a.mint("Session A")
+        sid_b = idx_b.mint("Session B")
+        assert {e["id"] for e in idx_a.list_recent()} == {sid_a, sid_b}
+        assert {e["id"] for e in idx_b.list_recent()} == {sid_a, sid_b}
+
+        idx_a.rename(sid_a, "Renamed A")
+        idx_b.set_model(sid_b, "openai/gpt-5")
+        idx_a.update_title(sid_b, "Auto B")
+        sid_c = str(uuid.uuid4())
+        idx_b.ensure(sid_c)
+        assert idx_a.forget(sid_c) is True
+
+        fresh = SessionIndex(root)
+        by_id = {e["id"]: e for e in fresh.list_recent()}
+        assert set(by_id) == {sid_a, sid_b}
+        assert by_id[sid_a]["title"] == "Renamed A"
+        assert by_id[sid_b]["title"] == "Auto B"
+        assert fresh.model_of(sid_b) == "openai/gpt-5"
+
+    def test_threaded_concurrent_mutations_lose_zero_entries(self, tmp_path):
+        from concurrent.futures import ThreadPoolExecutor
+
+        root = tmp_path / "index"
+
+        def _worker(worker_id: int) -> str:
+            idx = SessionIndex(root)
+            sid = idx.mint(f"w-{worker_id}")
+            idx.ensure(sid)
+            idx.set_model(sid, f"anthropic/model-{worker_id}")
+            idx.update_title(sid, f"title-{worker_id}")
+            if worker_id % 2 == 0:
+                idx.rename(sid, f"manual-{worker_id}")
+            return sid
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            sids = list(pool.map(_worker, range(12)))
+
+        payload = json.loads((root / "index.json").read_text(encoding="utf-8"))
+        assert set(payload) == set(sids)
+        for worker_id, sid in enumerate(sids):
+            assert payload[sid]["model"] == f"anthropic/model-{worker_id}"
+            expected_title = (
+                f"manual-{worker_id}" if worker_id % 2 == 0 else f"title-{worker_id}"
+            )
+            assert payload[sid]["title"] == expected_title
+
+    def test_lock_file_mode_symlink_refusal_and_non_posix_fallback(
+        self, tmp_path, monkeypatch
+    ):
+        import stat
+
+        from strands_code_cli.session import session_index
+
+        root = tmp_path / "index"
+        idx = SessionIndex(root)
+        sid = idx.mint("first")
+        lock_path = root / "index.lock"
+        assert lock_path.exists()
+        assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+
+        # Non-POSIX fallback (fcntl is None)
+        monkeypatch.setattr(session_index, "fcntl", None)
+        sid2 = idx.mint("non-posix")
+        idx.rename(sid2, "Renamed Non-POSIX")
+        idx.set_model(sid2, "bedrock/claude")
+        assert idx.model_of(sid2) == "bedrock/claude"
+
+        # Symlinked index.lock must be refused fail-loud without touching target
+        monkeypatch.undo()
+        victim = tmp_path / "victim.txt"
+        victim.write_text("untouched", encoding="utf-8")
+        lock_path.unlink()
+        lock_path.symlink_to(victim)
+        with pytest.raises(ValueError, match="symlink"):
+            idx.mint("should-fail")
+        with pytest.raises(ValueError, match="symlink"):
+            idx.rename(sid, "should-fail")
+        with pytest.raises(ValueError, match="symlink"):
+            idx.set_model(sid, "openai/x")
+        assert victim.read_text(encoding="utf-8") == "untouched"
+
+    def test_list_recent_tolerates_non_string_updated_at(self, tmp_path):
+        root = tmp_path / "index"
+        root.mkdir()
+        (root / "index.json").write_text(
+            json.dumps(
+                {
+                    "bad-null": {"title": "n", "updated_at": None},
+                    "bad-int": {"title": "i", "updated_at": 12345},
+                    "bad-list": {"title": "l", "updated_at": ["bad"]},
+                    "missing": {"title": "m"},
+                    "older": {"title": "o", "updated_at": "2026-11-29T01:00:00+00:00"},
+                    "newer": {"title": "y", "updated_at": "2026-11-30T01:00:00+00:00"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        recent = SessionIndex(root).list_recent()
+        ids = [entry["id"] for entry in recent]
+        assert ids[:2] == ["newer", "older"]
+        assert set(ids[2:]) == {"bad-null", "bad-int", "bad-list", "missing"}
