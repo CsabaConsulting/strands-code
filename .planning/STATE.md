@@ -5,10 +5,10 @@ current_phase: "24"
 current_phase_name: Policy, Security & Symlink-Boundary Hardening
 current_plan: 0
 status: verified
-stopped_at: Phase 24 security audit SECURED (24-SECURITY.md, 0 open threats)
-last_updated: "2026-11-30T07:34:00Z"
+stopped_at: Phase 24 Nyquist validated (24-VALIDATION.md, 0 runtime edits)
+last_updated: "2026-11-30T07:48:00Z"
 last_activity: 2026-11-29
-last_activity_desc: Completed Phase 24 ASVS L1 security audit (SECURED, 7/7 closed on a2d115f)
+last_activity_desc: Completed Phase 24 Nyquist validation audit (24-VALIDATION.md validated, 0 runtime edits)
 state_head: a2d115f
 progress:
   total_phases: 6
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 24 verified (`PASSED`) — ready for `/gsd-verify-work 24` / `/gsd-secure-phase 24` or Phase 25
+**Current focus:** Phase 24 complete (verified, UAT 4/4, SECURED, Nyquist validated) — ready for `/gsd-discuss-phase 25`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29`, `20` requirements)
-Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Verified (`PASSED`)
+Phase: 24 of 29 (Policy, Security & Symlink-Boundary Hardening) — Validated (`nyquist_compliant: true`)
 Plan: 2 of 2 in Phase 24
-Status: Verified (`24-VERIFICATION.md` `PASSED`, `SEC-01`..`SEC-04` complete)
-Last activity: 2026-11-29 — Verified Phase 24 (`4/4` criteria, `7/7` STRIDE threats, `2,202` tests + `53` rig tests)
+Status: Validated (`24-VALIDATION.md` validated, `SEC-01`..`SEC-04` complete)
+Last activity: 2026-11-29 — Validated Phase 24 Nyquist coverage (`1,657/1,787 = 92.7%` across 6 modules, `2,204` tests + `53` rig tests)
 
 Progress: [██░░░░░░░░] 17%
 
@@ -64,6 +64,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-11-30T07:34:00Z
-Stopped at: Phase 24 security audit SECURED (24-SECURITY.md, 0 open threats)
-Resume file: None — Run /gsd-validate-phase 24 or /gsd-discuss-phase 25 next
+Last session: 2026-11-30T07:48:00Z
+Stopped at: Phase 24 Nyquist validated (24-VALIDATION.md, 0 runtime edits)
+Resume file: None — Run /gsd-discuss-phase 25 next

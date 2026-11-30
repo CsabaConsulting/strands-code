@@ -1190,6 +1190,7 @@ class TestPhase24SecurityHardening:
             'env -iS "curl https://x"',
             "env -iSFOO=1 curl https://x",
             'env -vS "FOO=1 curl https://x"',
+            'env --split-string "FOO=1 curl https://x"',
             "env -iu PATH curl https://x",
             "env -ia fake curl https://x",
             'sh -c "exec -a fake curl https://x"',
@@ -1203,8 +1204,9 @@ class TestPhase24SecurityHardening:
                 f"expected Deny for {cmd!r}, got {verdict!r}"
             )
 
-        # Bare assignment without a command fails closed safely without crashing.
-        assert isinstance(decide("shell", {"command": "FOO=1"}, deny_cfg), Prompt)
+        # Bare assignment or trailing -S without payload fails closed safely without crashing.
+        for bare in ("FOO=1", "env -S", "env -iS"):
+            assert isinstance(decide("shell", {"command": bare}, deny_cfg), Prompt)
 
         # Unclosed quote in shell deny command fails safely without crashing.
         assert isinstance(
@@ -1223,6 +1225,7 @@ class TestPhase24SecurityHardening:
             "FOO=1 curl https://x",
             "env curl https://x",
             "env -S 'FOO=1 curl https://x'",
+            'env --split-string "FOO=1 curl https://x"',
             'env -iS "curl https://x"',
             "env -iSFOO=1 curl https://x",
             'env -vS "FOO=1 curl https://x"',

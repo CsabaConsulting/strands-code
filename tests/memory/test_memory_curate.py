@@ -926,6 +926,14 @@ class TestInitScan:
         with pytest.raises(ValueError, match="Refusing symlink"):
             load_memory(real_repo / "STRANDS.md", real_repo / ".agent" / "MEMORY.md")
 
+    def test_scan_reader_skips_key_shaped_files(self, tmp_path):
+        from strands_code_cli.memory.memory_file import _is_scan_forbidden, _ScanReader
+
+        env_file = tmp_path / ".env"
+        env_file.write_text("SECRET=1\n", encoding="utf-8")
+        assert _is_scan_forbidden(env_file, tmp_path) is True
+        assert _ScanReader(tmp_path).read(env_file) is None
+
     def test_diff_sections_flags_missing_unmarked_and_stale(self):
         from strands_code_cli.memory.memory_file import MemorySnapshot
 
