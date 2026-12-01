@@ -5,11 +5,11 @@ current_phase: "27"
 current_phase_name: "Routing Setup, Same-Model Effort & Provider Endpoint Fixes"
 current_plan: 3
 status: verified
-stopped_at: Phase 27 executed and verified (27-VERIFICATION.md PASSED)
-last_updated: "2026-12-01T21:09:00Z"
+stopped_at: Phase 27 UAT complete (4/4 passed; 27-UAT.md)
+last_updated: "2026-12-01T22:01:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Executed and verified Phase 27 (27-01..27-03, 27-VERIFICATION.md PASSED)
-state_head: c11451d
+last_activity_desc: Completed Phase 27 conversational UAT (4/4 passed, including pre-UAT fix d63fdab)
+state_head: d63fdab
 progress:
   total_phases: 7
   completed_phases: 5
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 27 complete and verified (`27-VERIFICATION.md` PASSED) — ready for `/gsd-verify-work 27`
+**Current focus:** Phase 27 UAT complete (`4/4` passed in `27-UAT.md`) — ready for `/gsd-secure-phase 27` & `/gsd-validate-phase 27`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Complete (Verified)
+Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Complete (UAT `4/4` Passed)
 Plan: 3 of 3 in Phase 27
-Status: Verified (`27-VERIFICATION.md` PASSED; `ROUTE-04`, `ROUTE-05`, `MODEL-10` complete)
-Last activity: 2026-12-01 — Executed and verified Phase 27 (`27-01` `ed377dc`, `27-02` `392df7b`, `27-03` `c11451d`)
+Status: Verified (`27-VERIFICATION.md` PASSED; `27-UAT.md` `4/4` passed; pre-UAT fix `d63fdab`)
+Last activity: 2026-12-01 — Completed Phase 27 conversational UAT (`4/4` passed, pre-UAT fix `d63fdab`)
 
 Progress: [███████░░░] 71%
 
@@ -65,6 +65,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T21:09:00Z
-Stopped at: Phase 27 executed and verified (27-VERIFICATION.md PASSED)
-Resume file: None — Run /gsd-verify-work 27 next
+Last session: 2026-12-01T22:01:00Z
+Stopped at: Phase 27 UAT complete (4/4 passed; 27-UAT.md)
+Resume file: None — Run /gsd-secure-phase 27 or /gsd-validate-phase 27 next
