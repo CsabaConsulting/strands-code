@@ -136,7 +136,11 @@ Plans:
   2. `/route setup` emits default `levels` and `litellm/openrouter/` IDs for OpenRouter selections; `/route validate` rejects empty/missing `levels`, unresolvable providers, and duplicate candidates/levels; `_openrouter_attempt` skips cleanly when `OPENROUTER_API_KEY` is unset (preserving prior engine failure diagnostics), and `chain_skip_notes` skips warning when `decision_model` is unset.
   3. `litellm/` custom `base_url` forwards resolved `LITELLM_API_KEY` / `OPENROUTER_API_KEY` into `client_args["api_key"]`; `api_mode: chat` with `OPENAI_BASE_URL` works across launch, `/model`, `/btw`, routing, and `subagent`; `/model litellm/<id>` validates via `resolve_harness_model()`; `first_run` accepts `litellm/openrouter/...` under `LITELLM_BASE_URL`; `model_capabilities.py` ignores falsy non-dict `match` entries; `discovery.py` lists custom OpenAI-compatible models and checks `ANTHROPIC_BASE_URL`/`META_BASE_URL`.
 
-**Plans**: TBD — run `/gsd-discuss-phase 27` or `/gsd-plan-phase 27`
+**Plans**: 3 plans (`27-PLAN-CHECK.md` PASSED)
+
+- [ ] [27-01-PLAN.md](phases/27-routing-setup-same-model-effort-provider-endpoints/27-01-PLAN.md) — Wave 1 (`MODEL-10`, `D-04`, `D-05`): Provider-scoped `litellm/` gateway API keys, `OPENAI_BASE_URL` + `api_mode: chat` across launch/`/model`/`subagent`, `/model` `resolve_harness_model()` validation, `first_run` `LITELLM_BASE_URL`, `model_capabilities` `match` guard, and `discovery` custom endpoints
+- [ ] [27-02-PLAN.md](phases/27-routing-setup-same-model-effort-provider-endpoints/27-02-PLAN.md) — Wave 1 (`ROUTE-05`, `D-02`, `D-03`): `/route setup` `litellm/openrouter/` prefixing & auto-derived `levels`, strict `/route validate` + loader duplicate deduplication, and keyless `_openrouter_attempt` + `chain_skip_notes` fixes
+- [ ] [27-03-PLAN.md](phases/27-routing-setup-same-model-effort-provider-endpoints/27-03-PLAN.md) — Wave 2 (`ROUTE-04`, `MODEL-10`, `D-01`..`D-05`): Unconditional `validate_routed_effort()`, live same-model routed effort (`agent.model` + `/btw`), `/btw` `OPENAI_BASE_URL` `api_mode: chat` parity, docs sync, todo archival, and full CI gates
 
 ---
 
@@ -180,6 +184,6 @@ Plans:
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
 | 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 2/2 | Complete | 2026-11-30 |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 2/2 | Complete | 2026-12-01 |
-| 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
+| 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/3 | Planned | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
 | 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/? | Not started | - |

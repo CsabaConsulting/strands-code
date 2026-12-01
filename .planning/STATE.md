@@ -4,16 +4,16 @@ milestone: v2.1
 current_phase: "27"
 current_phase_name: "Routing Setup, Same-Model Effort & Provider Endpoint Fixes"
 current_plan: 0
-status: discussed
-stopped_at: Phase 27 context locked (27-CONTEXT.md)
-last_updated: "2026-12-01T20:16:00Z"
+status: planned
+stopped_at: Phase 27 plans created and verified (27-01, 27-02, 27-03, validation)
+last_updated: "2026-12-01T20:33:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Locked Phase 27 context and design decisions (27-CONTEXT.md, D-01..D-05)
+last_activity_desc: Created and verified Phase 27 execution plans (27-01, 27-02, 27-03, 27-VALIDATION.md, 27-PLAN-CHECK.md)
 state_head: 9db53d6
 progress:
   total_phases: 7
   completed_phases: 4
-  total_plans: 9
+  total_plans: 12
   completed_plans: 9
 ---
 
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 27 (`27-CONTEXT.md` locked, `D-01`..`D-05`) — ready for `/gsd-plan-phase 27`
+**Current focus:** Phase 27 (3 plans verified, `27-PLAN-CHECK.md` PASSED) — ready for `/gsd-execute-phase 27`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Discussed
-Plan: 0 of TBD
-Status: Context locked (`27-CONTEXT.md`)
-Last activity: 2026-12-01 — Locked Phase 27 context and design decisions (`27-CONTEXT.md`, `D-01`..`D-05`)
+Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Planned
+Plan: 0 of 3 in Phase 27
+Status: Planned (`27-PLAN-CHECK.md` PASSED)
+Last activity: 2026-12-01 — Created and verified Phase 27 plans (`27-01`, `27-02`, `27-03`, `27-VALIDATION.md`)
 
 Progress: [██████░░░░] 57%
 
@@ -67,6 +67,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T20:16:00Z
-Stopped at: Phase 27 context locked (27-CONTEXT.md)
-Resume file: None — Run /gsd-plan-phase 27 next
+Last session: 2026-12-01T20:33:00Z
+Stopped at: Phase 27 plans created and verified (27-01, 27-02, 27-03, validation)
+Resume file: None — Run /gsd-execute-phase 27 next
