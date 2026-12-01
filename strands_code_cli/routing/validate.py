@@ -36,6 +36,7 @@ from strands_code_cli.routing.transports import (
     valid_base_url,
     valid_model_id,
 )
+from strands_code_cli.ui.console import sanitize_display
 
 
 @dataclass
@@ -72,6 +73,9 @@ def _read_strategy_data(path: Path) -> tuple[dict[str, Any] | None, str | None]:
 _SIMPLE_CANDIDATE_FIXES: dict[str, str] = {
     "not a mapping": "make candidates[{pos}] a mapping like {{id: provider/model}}",
     "missing id": "add id: <provider/model> to candidates[{pos}]",
+    "invalid id (whitespace or control characters)": (
+        "remove whitespace or control characters from candidates[{pos}].id"
+    ),
     "'tier' not a string": "make candidates[{pos}].tier a string",
     "'note' not a string": "make candidates[{pos}].note a string",
     "'levels' not a string list": "make candidates[{pos}].levels a list like [low, high]",
@@ -270,44 +274,62 @@ def _validate_candidate_levels(
     entry: dict[str, Any], pos: int, cid: str, lines: list[str]
 ) -> bool:
     """Reject missing/empty or duplicate levels on one candidate entry."""
+    safe_cid = sanitize_display(cid)
     levels = entry.get("levels")
     if not levels:
-        lines.append(f"candidate #{pos} {cid}: INVALID — missing or empty levels")
+        lines.append(f"candidate #{pos} {safe_cid}: INVALID — missing or empty levels")
         lines.append(f"fix: add levels like [low, high] or [off] to candidates[{pos}]")
         return False
     norm_levels = [
         "on" if lvl is True else "off" if lvl is False else lvl for lvl in levels
     ]
     if len(dict.fromkeys(norm_levels)) != len(norm_levels):
+        safe_levels = [sanitize_display(str(lvl)) for lvl in norm_levels]
         lines.append(
-            f"candidate #{pos} {cid}: INVALID — duplicate levels {norm_levels}"
+            f"candidate #{pos} {safe_cid}: INVALID — duplicate levels {safe_levels}"
         )
         lines.append(f"fix: remove duplicate entries from candidates[{pos}].levels")
         return False
     return True
 
 
+def _has_empty_model_tail(norm_id: str) -> bool:
+    """True when any slash-delimited segment after the provider prefix is empty."""
+    if "/" not in norm_id:
+        return False
+    segments = norm_id.split("/")
+    return any(not seg.strip() for seg in segments[1:])
+
+
 def _validate_candidate_provider_and_dup(
     cid: str, pos: int, seen_ids: set[str], lines: list[str]
 ) -> bool:
     """Reject duplicate candidate ids and unresolvable provider prefixes."""
+    safe_cid = sanitize_display(cid)
     ok = True
     if cid in seen_ids:
         ok = False
-        lines.append(f"candidate #{pos} {cid}: INVALID — duplicate candidate id")
-        lines.append(f"fix: remove duplicate candidates[{pos}] entry for {cid}")
+        lines.append(f"candidate #{pos} {safe_cid}: INVALID — duplicate candidate id")
+        lines.append(f"fix: remove duplicate candidates[{pos}] entry for {safe_cid}")
     else:
         seen_ids.add(cid)
     norm_id = normalize_model_ref(cid)
     prov = provider_of(norm_id)
-    empty_tail = "/" in norm_id and not norm_id.split("/", 1)[1].strip()
-    if prov not in KNOWN_PROVIDERS or empty_tail:
+    if prov not in KNOWN_PROVIDERS:
         ok = False
-        lines.append(f"candidate #{pos} {cid}: INVALID — unknown provider {prov!r}")
         lines.append(
-            f"fix: prefix with 'litellm/openrouter/{cid}' for OpenRouter "
+            f"candidate #{pos} {safe_cid}: INVALID — unknown provider {prov!r}"
+        )
+        lines.append(
+            f"fix: prefix with 'litellm/openrouter/{safe_cid}' for OpenRouter "
             "or use a supported provider"
         )
+    elif _has_empty_model_tail(norm_id):
+        ok = False
+        lines.append(
+            f"candidate #{pos} {safe_cid}: INVALID — missing model name after provider prefix"
+        )
+        lines.append(f"fix: specify a full model id in candidates[{pos}].id")
     return ok
 
 
@@ -342,7 +364,7 @@ def _validate_candidates(data: dict[str, Any], lines: list[str]) -> bool:
             continue
         usable += 1
         if _validate_candidate_entry_extra(entry, pos, seen_ids, lines):
-            lines.append(f"candidate #{pos} {entry['id']}: ok")
+            lines.append(f"candidate #{pos} {sanitize_display(entry['id'])}: ok")
         else:
             ok = False
     if len(raw_candidates) > MAX_CANDIDATES:

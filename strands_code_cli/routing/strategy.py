@@ -166,6 +166,15 @@ def _candidate_benchmarks_skip_reason(benchmarks: object) -> str | None:
     return None
 
 
+def _candidate_id_skip_reason(candidate_id: object) -> str | None:
+    """Return skip reason when candidate ``id`` is missing, blank, or unsafe."""
+    if not isinstance(candidate_id, str) or not candidate_id.strip():
+        return "missing id"
+    if not valid_model_id(candidate_id):
+        return "invalid id (whitespace or control characters)"
+    return None
+
+
 def _candidate_skip_reason(entry: object, pos: int) -> str | None:
     """None when the entry parses; else the exact loader skip reason."""
     if not isinstance(entry, dict):
@@ -173,9 +182,9 @@ def _candidate_skip_reason(entry: object, pos: int) -> str | None:
     unknown = set(entry) - _CANDIDATE_KEYS
     if unknown:
         return f"unknown keys: {sorted(unknown)}"
-    candidate_id = entry.get("id")
-    if not isinstance(candidate_id, str) or not candidate_id.strip():
-        return "missing id"
+    id_reason = _candidate_id_skip_reason(entry.get("id"))
+    if id_reason is not None:
+        return id_reason
     levels = entry.get("levels")
     if levels is not None and (
         not isinstance(levels, list)

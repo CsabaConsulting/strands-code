@@ -2021,14 +2021,34 @@ class TestPhase27RouteValidateAndDedup:
             assert "missing or empty levels" in text
             assert "fix: add levels" in text
 
-    def test_validate_rejects_unknown_provider_and_empty_tail(self, tmp_path):
-        for cid, expected_prov in (
-            ("deepseek/deepseek-chat", "'deepseek'"),
-            ("anthropic/", "'anthropic'"),
+    def test_validate_rejects_unknown_provider_and_empty_tails(self, tmp_path):
+        unknown_path = _write(
+            tmp_path / "unknown.yaml",
+            "candidates: [{id: deepseek/deepseek-chat, levels: [off]}]\n"
+            "directives: d\n"
+            "engine: {order: [local], local_model: nimble}\n",
+        )
+        unknown_rep = validate_strategy(
+            global_path=tmp_path / "absent.yaml", repo_path=unknown_path
+        )
+        unknown_text = unknown_rep.format()
+        assert unknown_rep.valid is False
+        assert "unknown provider 'deepseek'" in unknown_text
+        assert (
+            "fix: prefix with 'litellm/openrouter/deepseek/deepseek-chat'"
+            in unknown_text
+        )
+
+        for bad_tail in (
+            "anthropic/",
+            "openai/",
+            "litellm/openrouter/",
+            "litellm/bedrock/",
+            "litellm//foo",
         ):
             path = _write(
-                tmp_path / "repo.yaml",
-                f"candidates: [{{id: {cid}, levels: [off]}}]\n"
+                tmp_path / "empty_tail.yaml",
+                f"candidates: [{{id: {bad_tail}, levels: [off]}}]\n"
                 "directives: d\n"
                 "engine: {order: [local], local_model: nimble}\n",
             )
@@ -2037,8 +2057,31 @@ class TestPhase27RouteValidateAndDedup:
             )
             text = report.format()
             assert report.valid is False
-            assert f"unknown provider {expected_prov}" in text
-            assert f"fix: prefix with 'litellm/openrouter/{cid}'" in text
+            assert "missing model name after provider prefix" in text
+            assert "fix: specify a full model id" in text
+
+    def test_validate_and_load_reject_unsafe_ansi_and_whitespace_ids(self, tmp_path):
+        for unsafe_id in (
+            '"deepseek/\\u001b[31mchat"',
+            '"anthropic/claude\\u001b]52;c;x\\u0007"',
+            '"litellm/openrouter/   "',
+        ):
+            path = _write(
+                tmp_path / "unsafe.yaml",
+                f"candidates: [{{id: {unsafe_id}, levels: [off]}}]\n"
+                "directives: d\n"
+                "engine: {order: [local], local_model: nimble}\n",
+            )
+            loaded = load_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
+            assert loaded is not None
+            assert loaded.candidates == []
+            report = validate_strategy(
+                global_path=tmp_path / "absent.yaml", repo_path=path
+            )
+            text = report.format()
+            assert report.valid is False
+            assert "whitespace or control characters" in text
+            assert "\x1b" not in text and "\x07" not in text
 
     @pytest.mark.parametrize(
         "model_id",
