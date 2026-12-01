@@ -2019,3 +2019,19 @@ def test_nyquist_tool_result_non_dict_and_non_dict_price_tables():
     )
     assert cost_context._bedrock_table_rows("bad") == []
     assert cost_context._openrouter_table_rows("bad") == []
+
+
+def test_openai_model_limits_parity(monkeypatch):
+    monkeypatch.setenv("STRANDS_CODE_NO_LIVE_PRICING", "1")
+    monkeypatch.setattr(cost_context, "_sdk_window", lambda *_args, **_kw: None)
+    for model_id in (
+        "openai/gpt-5",
+        "openai/gpt-5-mini",
+        "openai/gpt-5.1",
+        "openai/gpt-5.2",
+        "openai/gpt-5.3-codex",
+        "openai/gpt-5.5",
+    ):
+        assert cost_context.window_for(model_id) == 400_000, model_id
+    for model_id in ("openai/gpt-5.4", "openai/gpt-5.4-pro", "openai/gpt-5.6-terra"):
+        assert cost_context.window_for(model_id) == 1_050_000, model_id

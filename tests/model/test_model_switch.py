@@ -6563,3 +6563,131 @@ class TestModel10ProviderEndpointsAndDiscovery:
         assert ids == ["anthropic/claude-custom-1"]
         assert seen[0]["base_url"] == "https://anth-proxy.local/v1"
         assert seen[0]["api_key"] == "not-required"
+
+
+class TestPhase28SplitModalitiesAndDeclaredEffort:
+    def test_supports_images_vs_documents_vs_media(self):
+        from strands_code_cli.model.model_switch import (
+            supports_documents,
+            supports_images,
+            supports_media,
+        )
+
+        cases = (
+            ("meta/muse-spark-1.3", True, False, True),
+            ("ollama/llama3.2-vision", True, False, True),
+            ("anthropic/claude-sonnet-4-6", True, True, True),
+            (
+                "litellm/openrouter/meta-llama/llama-3.3-70b-instruct",
+                False,
+                False,
+                False,
+            ),
+            ("amazon.nova-micro-v1:0", False, False, False),
+            ("bedrock/openai.gpt-oss-120b-1:0", False, False, False),
+        )
+        for model_id, want_img, want_doc, want_media in cases:
+            assert (
+                supports_images(model_id),
+                supports_documents(model_id),
+                supports_media(model_id),
+            ) == (want_img, want_doc, want_media), model_id
+
+    def test_user_overrides_images_documents_and_effort_levels(self, monkeypatch):
+        import strands_code_cli.model.model_capabilities as caps
+        from strands_code_cli.model.model_capabilities import CapabilityOverride
+        from strands_code_cli.model.model_switch import (
+            declared_effort_levels,
+            supports_documents,
+            supports_images,
+            supports_media,
+        )
+
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [
+                CapabilityOverride(provider="meta", media=False, images=True),
+                CapabilityOverride(
+                    name_contains="claude-sonnet-4-6",
+                    documents=False,
+                    effort_levels=("low", "high"),
+                ),
+            ],
+        )
+        assert supports_images("meta/muse-spark-1.3") is True
+        assert supports_documents("meta/muse-spark-1.3") is False
+        assert supports_media("meta/muse-spark-1.3") is True
+
+        assert supports_images("anthropic/claude-sonnet-4-6") is True
+        assert supports_documents("anthropic/claude-sonnet-4-6") is False
+        assert declared_effort_levels("anthropic/claude-sonnet-4-6") == ("low", "high")
+
+    def test_declared_effort_levels_aligned_with_resolve(self):
+        from strands_code_cli.model.model_switch import declared_effort_levels
+        from strands_code_cli.model.resolve import openai_supported_efforts
+
+        expected = ("low", "medium", "high", "xhigh")
+        for mid in (
+            "openai/gpt-5.6-luna",
+            "openai/gpt-5.6-terra",
+            "openai/gpt-6-luna",
+            "openai/gpt-6.1-terra",
+            "bedrock-mantle/openai.gpt-6.1-terra",
+        ):
+            assert declared_effort_levels(mid) == expected, mid
+            assert openai_supported_efforts(mid) == expected, mid
+
+        assert declared_effort_levels("meta/muse-spark-1.3") == (
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+        )
+        assert declared_effort_levels("openai/gpt-4o") == ()
+        assert declared_effort_levels("anthropic/claude-sonnet-4-6") is None
+
+    def test_convert_history_splits_image_and_document_blocks(self):
+        from strands_code_cli.model.history import convert_history, convert_media_block
+
+        img_block = {"image": {"format": "png", "source": {"bytes": b"img"}}}
+        doc_block = {
+            "document": {
+                "format": "pdf",
+                "name": "spec",
+                "source": {"bytes": b"pdf"},
+            }
+        }
+        history = [
+            {
+                "role": "user",
+                "content": [
+                    img_block,
+                    doc_block,
+                    {
+                        "toolResult": {
+                            "toolUseId": "t1",
+                            "status": "success",
+                            "content": [img_block, doc_block, {"text": "ok"}],
+                        }
+                    },
+                ],
+            }
+        ]
+        converted = convert_history(
+            history, "anthropic/claude-sonnet-4-6", "meta/muse-spark-1.3"
+        )
+        content = converted[0]["content"]
+        assert content[0] == img_block
+        assert content[1] == {"text": "[document: spec/pdf, 3 bytes]"}
+        nested = content[2]["toolResult"]["content"]
+        assert nested[0] == img_block
+        assert nested[1] == {"text": "[document: spec/pdf, 3 bytes]"}
+        assert nested[2] == {"text": "ok"}
+
+        img_dropped = convert_media_block(img_block, images_ok=False, documents_ok=True)
+        doc_kept = convert_media_block(doc_block, images_ok=False, documents_ok=True)
+        assert img_dropped == {"text": "[image: png, 3 bytes]"}
+        assert doc_kept == doc_block

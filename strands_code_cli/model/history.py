@@ -20,7 +20,8 @@ from strands_code_cli.model.model_switch import (
     normalize_model_ref,
     same_provider,
     same_vendor,
-    supports_media,
+    supports_documents,
+    supports_images,
     supports_reasoning,
 )
 
@@ -279,41 +280,67 @@ def _convert_summary_block(block: dict[str, Any], new_id: str) -> dict[str, Any]
     return None
 
 
-def _convert_tool_result_item(item: Any) -> Any:
-    """Replace nested media blocks inside toolResult['content'] with placeholders."""
-    if isinstance(item, Mapping) and (
-        "image" in item or "video" in item or "document" in item
+def _block_modality_allowed(
+    item: Mapping[str, Any], images_ok: bool, documents_ok: bool
+) -> bool:
+    """Return True when the block's media modality is supported by the target."""
+    if not images_ok and ("image" in item or "video" in item):
+        return False
+    if not documents_ok and "document" in item:
+        return False
+    return True
+
+
+def _convert_tool_result_item(item: Any, *, images_ok: bool, documents_ok: bool) -> Any:
+    """Replace unsupported nested media blocks inside toolResult['content']."""
+    if isinstance(item, Mapping) and not _block_modality_allowed(
+        item, images_ok, documents_ok
     ):
         return _media_placeholder_block(dict(item))
     return item
 
 
 def _convert_tool_result_block(
-    block: Mapping[str, Any], *, media_ok: bool
+    block: Mapping[str, Any], *, images_ok: bool, documents_ok: bool
 ) -> dict[str, Any]:
-    """Deep-copy one toolResult block, converting nested media when media_ok=False."""
+    """Deep-copy one toolResult block, converting unsupported nested media."""
     copied = copy.deepcopy(dict(block))
-    if media_ok:
+    if images_ok and documents_ok:
         return copied
     tool_result = copied.get("toolResult")
     if isinstance(tool_result, dict) and isinstance(tool_result.get("content"), list):
         tool_result["content"] = [
-            _convert_tool_result_item(item) for item in tool_result["content"]
+            _convert_tool_result_item(
+                item, images_ok=images_ok, documents_ok=documents_ok
+            )
+            for item in tool_result["content"]
         ]
     return copied
 
 
-def convert_media_block(block: Mapping[str, Any], *, media_ok: bool) -> dict[str, Any]:
-    """Deep-copy a ContentBlock, converting top-level or nested media when needed."""
-    if not media_ok and ("image" in block or "video" in block or "document" in block):
+def convert_media_block(
+    block: Mapping[str, Any],
+    *,
+    media_ok: bool = True,
+    images_ok: bool | None = None,
+    documents_ok: bool | None = None,
+) -> dict[str, Any]:
+    """Deep-copy a ContentBlock, converting unsupported top-level or nested media."""
+    img_ok = media_ok if images_ok is None else images_ok
+    doc_ok = media_ok if documents_ok is None else documents_ok
+    if not _block_modality_allowed(block, img_ok, doc_ok):
         return _media_placeholder_block(dict(block))
     if "toolResult" in block:
-        return _convert_tool_result_block(block, media_ok=media_ok)
+        return _convert_tool_result_block(block, images_ok=img_ok, documents_ok=doc_ok)
     return copy.deepcopy(dict(block))
 
 
 def _convert_block(
-    block: dict[str, Any], new_id: str, reasoning_ok: bool, media_ok: bool
+    block: dict[str, Any],
+    new_id: str,
+    reasoning_ok: bool,
+    images_ok: bool,
+    documents_ok: bool,
 ) -> dict[str, Any] | None:
     """Convert one ContentBlock across providers, returning None to drop."""
     if "reasoningContent" in block:
@@ -322,7 +349,7 @@ def _convert_block(
         return _convert_summary_block(block, new_id)
     if "toolUse" in block:
         return _convert_tool_use_block(block, reasoning_ok)
-    return convert_media_block(block, media_ok=media_ok)
+    return convert_media_block(block, images_ok=images_ok, documents_ok=documents_ok)
 
 
 def _append_or_merge_converted(
@@ -368,7 +395,8 @@ def convert_history(
         and same_vendor(old_id, new_id)
         and same_provider(old_id, new_id)
     )
-    media_ok = supports_media(new_id)
+    images_ok = supports_images(new_id)
+    documents_ok = supports_documents(new_id)
     converted: list[dict[str, Any]] = []
     dropped_since_last = False
     for message in messages:
@@ -377,7 +405,9 @@ def convert_history(
             if key not in ("role", "content"):
                 new_message[key] = copy.deepcopy(value)
         for block in message.get("content", []):
-            converted_block = _convert_block(block, new_id, reasoning_ok, media_ok)
+            converted_block = _convert_block(
+                block, new_id, reasoning_ok, images_ok, documents_ok
+            )
             if converted_block is not None:
                 new_message["content"].append(converted_block)
         dropped_since_last = _append_or_merge_converted(
@@ -494,7 +524,8 @@ def prepare_resumed_history(
     old_id, stale_rich = _resolve_resume_source(messages, rich, prior_model)
     if (
         _provider_of(target) == "bedrock"
-        and supports_media(target)
+        and supports_images(target)
+        and supports_documents(target)
         and not _needs_bedrock_resume_conversion(messages, old_id, stale_rich)
     ):
         return False

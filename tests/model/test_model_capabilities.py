@@ -173,3 +173,83 @@ class TestMerge:
         assert "capability overrides" not in _context_message(
             SimpleNamespace(messages=[]), "bedrock/x", []
         )
+
+
+class TestPhase28DeclarativeOverrides:
+    def test_images_documents_and_media_shorthand_precedence(self, tmp_path):
+        path = _write(
+            tmp_path / "caps.yaml",
+            "overrides:\n"
+            "  - match: {provider: meta}\n"
+            "    images: true\n"
+            "    documents: false\n"
+            "  - match: {name_contains: custom-vision}\n"
+            "    media: false\n"
+            "    images: true\n"
+            "  - match: {vendor: deepseek}\n"
+            "    media: true\n",
+        )
+        rules = load_capability_overrides(path)
+        assert rules == [
+            CapabilityOverride(provider="meta", images=True, documents=False),
+            CapabilityOverride(name_contains="custom-vision", media=False, images=True),
+            CapabilityOverride(vendor="deepseek", media=True),
+        ]
+
+    def test_valid_effort_levels_deduped_and_yaml_off_normalized(self, tmp_path):
+        path = _write(
+            tmp_path / "caps.yaml",
+            "overrides:\n"
+            "  - match: {provider: openai, name_contains: gpt-5.6}\n"
+            "    effort_levels: [off, low, HIGH, high, xhigh]\n",
+        )
+        rules = load_capability_overrides(path)
+        assert rules == [
+            CapabilityOverride(
+                provider="openai",
+                name_contains="gpt-5.6",
+                effort_levels=("off", "low", "high", "xhigh"),
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        "bad_yaml",
+        [
+            "overrides:\n  - match: {}\n    effort_levels: []\n",
+            "overrides:\n  - match: {}\n    effort_levels: [unknown]\n",
+            "overrides:\n  - match: {}\n    effort_levels: high\n",
+            "overrides:\n  - match: {}\n    effort_levels: 123\n",
+            "overrides:\n  - match: {}\n    effort_levels: [true]\n",
+            "overrides:\n  - match: {}\n    effort_levels: null\n",
+        ],
+    )
+    def test_invalid_effort_levels_skipped(self, tmp_path, bad_yaml):
+        path = _write(tmp_path / "caps.yaml", bad_yaml)
+        assert load_capability_overrides(path) == []
+
+    def test_non_bool_images_and_documents_skipped(self, tmp_path):
+        path = _write(
+            tmp_path / "caps.yaml",
+            "overrides:\n"
+            "  - match: {}\n"
+            "    images: yes_please\n"
+            "  - match: {}\n"
+            "    documents: 1\n",
+        )
+        assert load_capability_overrides(path) == []
+
+    def test_openai_effort_spec_declarative_families(self):
+        from strands_code_cli.model.model_capabilities import (
+            META_EFFORT_SPEC,
+            ReasoningFamilySpec,
+            openai_effort_spec,
+        )
+
+        expected = ReasoningFamilySpec(
+            ("low", "medium", "high", "xhigh"), supports_none=False
+        )
+        for tail in ("gpt-5.6-terra", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol"):
+            assert openai_effort_spec(tail) == expected
+        assert META_EFFORT_SPEC == ReasoningFamilySpec(
+            ("minimal", "low", "medium", "high", "xhigh", "max"), supports_none=False
+        )

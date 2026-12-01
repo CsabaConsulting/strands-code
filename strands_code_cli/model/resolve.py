@@ -12,9 +12,12 @@ from strands_code_cli.model.credentials import (
     openai_base_url,
 )
 from strands_code_cli.model.discovery import _meta_openai_client_args
+from strands_code_cli.model.model_capabilities import (
+    META_EFFORT_SPEC,
+    openai_effort_spec,
+)
 from strands_code_cli.model.model_switch import (
     _base_key,
-    _has_dash_prefix,
     _is_openai_non_reasoning,
     _openai_family_tail,
     _provider_of,
@@ -27,8 +30,6 @@ from strands_code_cli.platform_io import has_unsafe_chars
 
 # Google GenAI 2.5 reasoning param (model-API key; never a spend cap).
 _THINKING_LIMIT_KEY = "thinking_budget"
-
-_META_EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
 
 
 def configure_streaming_for_model(model_id: str, resolved: Any) -> Any:
@@ -121,50 +122,6 @@ def configure_gemini_for_model(model_id: str, resolved: Any) -> Any:
     return resolved
 
 
-_OPENAI_PREFIX_EFFORT_SPECS: tuple[
-    tuple[tuple[str, ...], tuple[tuple[str, ...], bool]], ...
-] = (
-    (("gpt-oss",), (("low", "medium", "high"), False)),
-    (("o1", "o3", "o4"), (("low", "medium", "high"), False)),
-    (("gpt-5.1",), (("none", "low", "medium", "high"), True)),
-    (
-        ("gpt-5.2", "gpt-5.4", "gpt-5.5"),
-        (("none", "low", "medium", "high", "xhigh"), True),
-    ),
-)
-
-
-def _openai_special_effort_spec(base_key: str) -> tuple[tuple[str, ...], bool] | None:
-    """Resolve ``-pro`` and ``-codex`` OpenAI reasoning suffixes before prefix lookup."""
-    if base_key.endswith("-pro") or "-pro-" in base_key:
-        if base_key.startswith(("gpt-5.2", "gpt-5.4", "gpt-5.5")):
-            return (("medium", "high", "xhigh"), False)
-        return (("medium", "high"), False)
-    if "-codex" in base_key:
-        if base_key.startswith(("gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5")):
-            return (("low", "medium", "high", "xhigh"), False)
-        return (("low", "medium", "high"), False)
-    return None
-
-
-def _openai_effort_spec(base_key: str) -> tuple[tuple[str, ...], bool] | None:
-    """Return ``(supported_levels, supports_none)`` for OpenAI reasoning tails."""
-    special = _openai_special_effort_spec(base_key)
-    if special is not None:
-        return special
-    for prefixes, spec in _OPENAI_PREFIX_EFFORT_SPECS:
-        if prefixes == ("o1", "o3", "o4"):
-            if _has_dash_prefix(base_key, ("o1", "o3")) or base_key.startswith("o4-"):
-                return spec
-        elif _has_dash_prefix(base_key, prefixes):
-            return spec
-    if base_key == "gpt-5" or base_key.startswith(("gpt-5-", "gpt-5.0")):
-        return (("minimal", "low", "medium", "high"), False)
-    if base_key.startswith(("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-")):
-        return (("low", "medium", "high", "xhigh"), False)
-    return None
-
-
 def openai_supported_efforts(model_id: str) -> tuple[str, ...] | None:
     """Return supported effort tuple for ``openai/`` or ``bedrock-mantle/openai.*`` models."""
     tail = _openai_family_tail(normalize_model_ref(model_id))
@@ -172,8 +129,8 @@ def openai_supported_efforts(model_id: str) -> tuple[str, ...] | None:
         return None
     if _is_openai_non_reasoning(tail):
         return ()
-    spec = _openai_effort_spec(tail)
-    return spec[0] if spec is not None else None
+    spec = openai_effort_spec(tail)
+    return spec.levels if spec is not None else None
 
 
 def _fallback_openai_effort(low: str) -> str | None:
@@ -207,10 +164,10 @@ def _remap_openai_effort(
 def _target_openai_effort(base_key: str, effort: str) -> str | None:
     """Return normalized effort for OpenAI model family, or '' to strip, None if unchanged."""
     low = effort.strip().lower()
-    spec = _openai_effort_spec(base_key)
+    spec = openai_effort_spec(base_key)
     if spec is None:
         return _fallback_openai_effort(low)
-    return _remap_openai_effort(low, *spec)
+    return _remap_openai_effort(low, spec.levels, spec.supports_none)
 
 
 def _openai_reasoning_params(
@@ -271,7 +228,7 @@ def _normalize_meta_effort(effort: str | None) -> str | None:
         return "high"
     if low in ("none", "off"):
         return None
-    return low if low in _META_EFFORT_LEVELS else "high"
+    return low if low in META_EFFORT_SPEC.levels else "high"
 
 
 def _meta_model_info() -> Any:

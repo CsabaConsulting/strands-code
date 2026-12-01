@@ -32,7 +32,152 @@ logger = logging.getLogger(__name__)
 _CAPABILITIES_FILE_NAME = "model-capabilities.yaml"
 
 _MATCH_KEYS = {"provider", "vendor", "family", "name_contains"}
-_ENTRY_KEYS = {"match", "reasoning", "media", "streaming_tools"}
+_ENTRY_KEYS = {
+    "match",
+    "reasoning",
+    "media",
+    "images",
+    "documents",
+    "streaming_tools",
+    "effort_levels",
+}
+_BOOL_EFFECT_FIELDS = ("reasoning", "media", "images", "documents", "streaming_tools")
+
+VALID_EFFORT_LEVELS: frozenset[str] = frozenset(
+    {"auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"}
+)
+
+_INVALID = object()
+
+
+@dataclass(frozen=True)
+class ReasoningFamilySpec:
+    """Declarative reasoning effort specification for a model family."""
+
+    levels: tuple[str, ...]
+    supports_none: bool = False
+
+
+META_EFFORT_SPEC = ReasoningFamilySpec(
+    ("minimal", "low", "medium", "high", "xhigh", "max"),
+    supports_none=False,
+)
+
+_LOW_MED_HIGH = ReasoningFamilySpec(("low", "medium", "high"), supports_none=False)
+_GPT5_SPEC = ReasoningFamilySpec(
+    ("minimal", "low", "medium", "high"), supports_none=False
+)
+_GPT51_SPEC = ReasoningFamilySpec(("none", "low", "medium", "high"), supports_none=True)
+_GPT52_SPEC = ReasoningFamilySpec(
+    ("none", "low", "medium", "high", "xhigh"), supports_none=True
+)
+_LOW_TO_XHIGH = ReasoningFamilySpec(
+    ("low", "medium", "high", "xhigh"), supports_none=False
+)
+
+OPENAI_PREFIX_EFFORT_SPECS: tuple[tuple[tuple[str, ...], ReasoningFamilySpec], ...] = (
+    (("gpt-oss",), _LOW_MED_HIGH),
+    (("o1", "o3", "o4"), _LOW_MED_HIGH),
+    (("gpt-5.1",), _GPT51_SPEC),
+    (("gpt-5.2", "gpt-5.4", "gpt-5.5"), _GPT52_SPEC),
+    (
+        ("gpt-5.6", "gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"),
+        _LOW_TO_XHIGH,
+    ),
+)
+
+MEDIA_LESS_RULES: tuple[tuple[str | None, str | None, str | None, str | None], ...] = (
+    # FAIL-OPEN: image/video blocks are standard Converse format, so
+    # unlisted ids keep them; only verified text-only models are listed.
+    # The bedrock/openai row mirrors the harness _supports_media finding
+    # (OpenAI-family Converse models reject image fields, failing turns).
+    ("bedrock", "openai", None, None),
+    # Bedrock Llama 3/4 is text-only while Meta Model API Muse models are multimodal.
+    ("bedrock", "meta", "llama3", None),
+    ("bedrock", "meta", "llama4", None),
+    # OpenRouter Llama 3 models are text-only (unlike Llama 4 Maverick/Scout or ollama/llama3.2-vision).
+    ("litellm", "meta-llama", None, "llama-3.3"),
+    ("litellm", "meta-llama", None, "llama-3.1"),
+    ("litellm", "meta-llama", None, "llama-3-"),
+    (None, "deepseek", None, None),
+    (None, "amazon", "titan", None),
+    # Nova 1 only: generation-scoped substrings. Nova 2 Lite takes
+    # TEXT+IMAGE+VIDEO (ListFoundationModels, us-west-2, 2026-09-27), so
+    # bare "micro"/"lite" would wrongly strip its media.
+    (None, "amazon", "nova", "nova-micro"),
+    (None, "amazon", "nova", "nova-lite"),
+    (None, None, None, "nemotron"),
+)
+"""Model ids without native image/video/document media blocks (placeholder-text precedent)."""
+
+DOCUMENT_LESS_ONLY_RULES: tuple[
+    tuple[str | None, str | None, str | None, str | None], ...
+] = (
+    ("meta", None, None, None),
+    ("ollama", None, None, None),
+)
+"""Model routes that accept images but not native binary document blocks."""
+
+NO_STREAMING_TOOLS_RULES: tuple[
+    tuple[str | None, str | None, str | None, str | None], ...
+] = (
+    # FAIL-OPEN: Bedrock-scoped verified rows only. Non-Bedrock routes
+    # (OpenRouter, Ollama) do not share Bedrock's ConverseStream tool
+    # restriction and stay streaming-capable.
+    # Meta Llama 3/4 (us.meta.llama4-scout-17b, us.meta.llama3-3-70b,
+    # us-west-2, 2026-09-27): Bedrock rejects ConverseStream + toolConfig.
+    ("bedrock", "meta", "llama3", None),
+    ("bedrock", "meta", "llama4", None),
+    # Live probe (us-west-2, 2026-11-21): Bedrock rejects ConverseStream with
+    # toolConfig on older Mistral and Writer Palmyra models while unary
+    # Converse accepts toolConfig. Model-scoped (not vendor-wide) so newer
+    # streaming-capable Mistral models (Large 3, Devstral 2, Ministral 3,
+    # Magistral) and Palmyra Vision stay fail-open.
+    ("bedrock", "mistral", "mistral", "mistral-large-2402"),
+    ("bedrock", "mistral", "mistral", "mistral-large-2407"),
+    ("bedrock", "mistral", "pixtral", "pixtral-large-2502"),
+    ("bedrock", "writer", "palmyra", "palmyra-x4"),
+    ("bedrock", "writer", "palmyra", "palmyra-x5"),
+)
+"""Bedrock model ids that reject tool use in streaming mode (disable streaming)."""
+
+
+def _has_dash_prefix(base_key: str, prefixes: tuple[str, ...]) -> bool:
+    """Token-boundary prefix check for exact model id or ``<prefix>-*`` snapshots."""
+    return any(
+        base_key == prefix or base_key.startswith(f"{prefix}-") for prefix in prefixes
+    )
+
+
+def _openai_special_effort_spec(base_key: str) -> ReasoningFamilySpec | None:
+    """Resolve ``-pro`` and ``-codex`` OpenAI reasoning suffixes before prefix lookup."""
+    if base_key.endswith("-pro") or "-pro-" in base_key:
+        if base_key.startswith(("gpt-5.2", "gpt-5.4", "gpt-5.5")):
+            return ReasoningFamilySpec(("medium", "high", "xhigh"), supports_none=False)
+        return ReasoningFamilySpec(("medium", "high"), supports_none=False)
+    if "-codex" in base_key:
+        if base_key.startswith(("gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5")):
+            return _LOW_TO_XHIGH
+        return _LOW_MED_HIGH
+    return None
+
+
+def _openai_prefix_lookup(base_key: str) -> ReasoningFamilySpec | None:
+    """Match OpenAI family prefix specs from ``OPENAI_PREFIX_EFFORT_SPECS``."""
+    if base_key == "o4":
+        return None
+    for prefixes, spec in OPENAI_PREFIX_EFFORT_SPECS:
+        if _has_dash_prefix(base_key, prefixes):
+            return spec
+    if _has_dash_prefix(base_key, ("gpt-5",)) or base_key.startswith("gpt-5.0"):
+        return _GPT5_SPEC
+    return _LOW_TO_XHIGH if base_key.startswith("gpt-6.2-") else None
+
+
+def openai_effort_spec(base_key: str) -> ReasoningFamilySpec | None:
+    """Return ``ReasoningFamilySpec`` for OpenAI reasoning tails."""
+    special = _openai_special_effort_spec(base_key)
+    return special if special is not None else _openai_prefix_lookup(base_key)
 
 
 @dataclass(frozen=True)
@@ -45,7 +190,10 @@ class CapabilityOverride:
     name_contains: str | None = None
     reasoning: bool | None = None
     media: bool | None = None
+    images: bool | None = None
+    documents: bool | None = None
     streaming_tools: bool | None = None
+    effort_levels: tuple[str, ...] | None = None
 
 
 def default_capabilities_path() -> Path:
@@ -120,7 +268,7 @@ def _parse_effect_fields(
 ) -> dict[str, bool] | None:
     """Validate optional boolean capability effect fields on one override."""
     effects: dict[str, bool] = {}
-    for field in ("reasoning", "media", "streaming_tools"):
+    for field in _BOOL_EFFECT_FIELDS:
         value = entry.get(field)
         if value is not None and not isinstance(value, bool):
             logger.warning(
@@ -130,6 +278,43 @@ def _parse_effect_fields(
         if value is not None:
             effects[field] = value
     return effects
+
+
+def _normalize_effort_token(item: object) -> str | None:
+    """Normalize one ``effort_levels`` item (YAML 1.1 ``False`` -> ``'off'``)."""
+    if item is False:
+        return "off"
+    if isinstance(item, str):
+        token = item.strip().lower()
+        return token if token in VALID_EFFORT_LEVELS else None
+    return None
+
+
+def _parse_effort_levels(
+    entry: dict[object, object], pos: int
+) -> tuple[str, ...] | None | object:
+    """Validate optional ``effort_levels`` list on one override."""
+    if "effort_levels" not in entry:
+        return None
+    raw = entry["effort_levels"]
+    if not isinstance(raw, list) or not raw:
+        logger.warning(
+            "Ignoring capability override #%d ('effort_levels' must be non-empty list)",
+            pos,
+        )
+        return _INVALID
+    levels: list[str] = []
+    for item in raw:
+        token = _normalize_effort_token(item)
+        if token is None:
+            logger.warning(
+                "Ignoring capability override #%d (invalid effort level %r)",
+                pos,
+                item,
+            )
+            return _INVALID
+        levels.append(token)
+    return tuple(dict.fromkeys(levels))
 
 
 def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
@@ -149,6 +334,10 @@ def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
     effects = _parse_effect_fields(entry, pos)
     if effects is None:
         return None
+    effort_levels = _parse_effort_levels(entry, pos)
+    if effort_levels is _INVALID:
+        return None
+    resolved_levels = effort_levels if isinstance(effort_levels, tuple) else None
     return CapabilityOverride(
         provider=normalized.get("provider"),
         vendor=normalized.get("vendor"),
@@ -156,7 +345,10 @@ def _parse_entry(entry: object, pos: int) -> CapabilityOverride | None:
         name_contains=normalized.get("name_contains"),
         reasoning=effects.get("reasoning"),
         media=effects.get("media"),
+        images=effects.get("images"),
+        documents=effects.get("documents"),
         streaming_tools=effects.get("streaming_tools"),
+        effort_levels=resolved_levels,
     )
 
 

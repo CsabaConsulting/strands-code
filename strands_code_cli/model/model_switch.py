@@ -17,6 +17,13 @@ except ImportError:  # harness predates supports_thinking: static fallback below
 
 import strands_code_cli.model.model_capabilities as model_capabilities
 from strands_code_cli.cost.live_pricing import ROUTE_PREFIXES
+from strands_code_cli.model.model_capabilities import (
+    DOCUMENT_LESS_ONLY_RULES,
+    MEDIA_LESS_RULES,
+    META_EFFORT_SPEC,
+    NO_STREAMING_TOOLS_RULES,
+    openai_effort_spec,
+)
 from strands_code_cli.model.provider_id import provider_of
 from strands_code_cli.platform_io import has_unsafe_chars
 
@@ -52,51 +59,10 @@ _REASONING_SUPPORT: tuple[
 )
 """Fallback thinking allowlist when harness verdicts are unavailable."""
 
-_MEDIA_LESS: tuple[tuple[str | None, str | None, str | None, str | None], ...] = (
-    # FAIL-OPEN: image/video blocks are standard Converse format, so
-    # unlisted ids keep them; only verified text-only models are listed.
-    # The bedrock/openai row mirrors the harness _supports_media finding
-    # (OpenAI-family Converse models reject image fields, failing turns).
-    ("bedrock", "openai", None, None),
-    # Bedrock Llama 3/4 is text-only while Meta Model API Muse models are multimodal.
-    ("bedrock", "meta", "llama3", None),
-    ("bedrock", "meta", "llama4", None),
-    # OpenRouter Llama 3 models are text-only (unlike Llama 4 Maverick/Scout or ollama/llama3.2-vision).
-    ("litellm", "meta-llama", None, "llama-3.3"),
-    ("litellm", "meta-llama", None, "llama-3.1"),
-    ("litellm", "meta-llama", None, "llama-3-"),
-    (None, "deepseek", None, None),
-    (None, "amazon", "titan", None),
-    # Nova 1 only: generation-scoped substrings. Nova 2 Lite takes
-    # TEXT+IMAGE+VIDEO (ListFoundationModels, us-west-2, 2026-09-27), so
-    # bare "micro"/"lite" would wrongly strip its media.
-    (None, "amazon", "nova", "nova-micro"),
-    (None, "amazon", "nova", "nova-lite"),
-    (None, None, None, "nemotron"),
-)
+_MEDIA_LESS = MEDIA_LESS_RULES
 """Model ids without native media blocks (placeholder-text precedent)."""
 
-_NO_STREAMING_TOOLS: tuple[
-    tuple[str | None, str | None, str | None, str | None], ...
-] = (
-    # FAIL-OPEN: Bedrock-scoped verified rows only. Non-Bedrock routes
-    # (OpenRouter, Ollama) do not share Bedrock's ConverseStream tool
-    # restriction and stay streaming-capable.
-    # Meta Llama 3/4 (us.meta.llama4-scout-17b, us.meta.llama3-3-70b,
-    # us-west-2, 2026-09-27): Bedrock rejects ConverseStream + toolConfig.
-    ("bedrock", "meta", "llama3", None),
-    ("bedrock", "meta", "llama4", None),
-    # Live probe (us-west-2, 2026-11-21): Bedrock rejects ConverseStream with
-    # toolConfig on older Mistral and Writer Palmyra models while unary
-    # Converse accepts toolConfig. Model-scoped (not vendor-wide) so newer
-    # streaming-capable Mistral models (Large 3, Devstral 2, Ministral 3,
-    # Magistral) and Palmyra Vision stay fail-open.
-    ("bedrock", "mistral", "mistral", "mistral-large-2402"),
-    ("bedrock", "mistral", "mistral", "mistral-large-2407"),
-    ("bedrock", "mistral", "pixtral", "pixtral-large-2502"),
-    ("bedrock", "writer", "palmyra", "palmyra-x4"),
-    ("bedrock", "writer", "palmyra", "palmyra-x5"),
-)
+_NO_STREAMING_TOOLS = NO_STREAMING_TOOLS_RULES
 """Bedrock model ids that reject tool use in streaming mode (disable streaming)."""
 
 _CONVERT_FITS_PCT = 70.0
@@ -299,8 +265,8 @@ def _rule_matches(
     )
 
 
-def _override_verdict(model_id: str, field: str) -> bool | None:
-    """First matching user override for ``field`` (file order), else None."""
+def _override_verdict(model_id: str, *fields: str) -> Any:
+    """First matching user override among ``fields`` (file & field order), else None."""
     base = _base_key(model_id).lower()
     _, entry_family = _vendor_family(base)
     for rule in model_capabilities.active_overrides():
@@ -314,9 +280,10 @@ def _override_verdict(model_id: str, field: str) -> bool | None:
             entry_family,
         ):
             continue
-        value = getattr(rule, field)
-        if value is not None:
-            return value
+        for field in fields:
+            value = getattr(rule, field)
+            if value is not None:
+                return value
     return None
 
 
@@ -409,15 +376,55 @@ def supports_reasoning(model_id: str) -> bool:
     return any(_rule_matches(rule, model_id) for rule in _REASONING_SUPPORT)
 
 
-def supports_media(model_id: str) -> bool:
-    """True unless the id matches a verified media-less rule (fail-open).
+def supports_images(model_id: str) -> bool:
+    """True unless the id matches a verified image-less rule (fail-open).
 
-    User overrides win first.
+    User overrides win first (``images`` overrides ``media``).
     """
-    hit = _override_verdict(model_id, "media")
+    hit = _override_verdict(model_id, "images", "media")
+    if hit is not None:
+        return bool(hit)
+    return not any(_rule_matches(rule, model_id) for rule in _MEDIA_LESS)
+
+
+def supports_documents(model_id: str) -> bool:
+    """True unless the id matches a verified document-less rule (fail-open).
+
+    User overrides win first (``documents`` overrides ``media``).
+    """
+    hit = _override_verdict(model_id, "documents", "media")
+    if hit is not None:
+        return bool(hit)
+    return not any(
+        _rule_matches(rule, model_id)
+        for rule in (*_MEDIA_LESS, *DOCUMENT_LESS_ONLY_RULES)
+    )
+
+
+def supports_media(model_id: str) -> bool:
+    """True when the id supports images or documents (fail-open).
+
+    Image-capable / document-less routes (Meta Muse, Ollama vision) stay
+    ``True`` while text-only models stay ``False``.
+    """
+    return supports_images(model_id) or supports_documents(model_id)
+
+
+def declared_effort_levels(model_id: str) -> tuple[str, ...] | None:
+    """Return declared effort levels from the capability table, else None."""
+    hit = _override_verdict(model_id, "effort_levels")
     if hit is not None:
         return hit
-    return not any(_rule_matches(rule, model_id) for rule in _MEDIA_LESS)
+    normalized = normalize_model_ref(model_id)
+    tail = _openai_family_tail(normalized)
+    if tail is not None:
+        if _is_openai_non_reasoning(tail):
+            return ()
+        spec = openai_effort_spec(tail)
+        return spec.levels if spec is not None else None
+    if _provider_of(normalized) == "meta":
+        return META_EFFORT_SPEC.levels
+    return None
 
 
 def supports_streaming_tools(model_id: str) -> bool:
