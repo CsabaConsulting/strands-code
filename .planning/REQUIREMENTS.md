@@ -35,9 +35,9 @@
 
 ### Routing Setup, Same-Model Effort & Provider Endpoints (`Phase 27`)
 
-- [ ] **ROUTE-04**: Live same-model routed effort application & validation — tracking `current_effort` across `loop/core.py` and `loop/routing_hook.py`, re-resolving `agent.model` via `apply_switch(..., effort=pick.effort)` when `pick.model == current_model` and `pick.effort != current_effort` without cross-model history conversion churn, mirroring in `_apply_side_pick` for `/btw`, and enabling `validate_routed_effort()` on same-model picks in `routing/core.py`
-- [ ] **ROUTE-05**: `/route setup` (`dispatch/route_setup.py`) populating valid default `levels` and harness-resolvable `litellm/openrouter/` IDs for OpenRouter catalog selections; `/route validate` (`routing/validate.py`, `routing/strategy.py`) rejecting missing/empty `levels`, unresolvable providers, and duplicate candidates/levels; `_openrouter_attempt` returning `None` when `OPENROUTER_API_KEY` is unset and `chain_skip_notes` guarding `and engine.decision_model`
-- [ ] **MODEL-10**: `litellm/` custom `base_url` explicitly passing resolved `LITELLM_API_KEY` / `OPENROUTER_API_KEY` in `client_args["api_key"]` (`model/resolve.py`, `entry/main.py`); preserving `api_mode: chat` with `OPENAI_BASE_URL` env var across launch, `/model`, `/btw`, routing, and `subagent`; `/model litellm/<id>` validating via `resolve_harness_model()` (`dispatch/model_picker.py`); `entry/first_run.py` accepting keyless `litellm/openrouter/...` with `LITELLM_BASE_URL`; `model/model_capabilities.py` rejecting falsy non-dict `match` values; `model/discovery.py` preserving non-OpenAI-named models on custom OpenAI-compatible `base_url` and honoring `ANTHROPIC_BASE_URL`/`META_BASE_URL` env fallbacks
+- [x] **ROUTE-04**: Live same-model routed effort application & validation — tracking `current_effort` across `loop/core.py` and `loop/routing_hook.py`, re-resolving `agent.model` via `apply_switch(..., effort=pick.effort)` when `pick.model == current_model` and `pick.effort != current_effort` without cross-model history conversion churn, mirroring in `_apply_side_pick` for `/btw`, and enabling `validate_routed_effort()` on same-model picks in `routing/core.py` — *Verified Phase 27 (`c11451d`)*
+- [x] **ROUTE-05**: `/route setup` (`dispatch/route_setup.py`) populating valid default `levels` and harness-resolvable `litellm/openrouter/` IDs for OpenRouter catalog selections; `/route validate` (`routing/validate.py`, `routing/strategy.py`) rejecting missing/empty `levels`, unresolvable providers, and duplicate candidates/levels; `_openrouter_attempt` returning `None` when `OPENROUTER_API_KEY` is unset and `chain_skip_notes` guarding `and engine.decision_model` — *Verified Phase 27 (`392df7b`)*
+- [x] **MODEL-10**: `litellm/` custom `base_url` explicitly passing resolved `LITELLM_API_KEY` / `OPENROUTER_API_KEY` in `client_args["api_key"]` (`model/resolve.py`, `entry/main.py`); preserving `api_mode: chat` with `OPENAI_BASE_URL` env var across launch, `/model`, `/btw`, routing, and `subagent`; `/model litellm/<id>` validating via `resolve_harness_model()` (`dispatch/model_picker.py`); `entry/first_run.py` accepting keyless `litellm/openrouter/...` with `LITELLM_BASE_URL`; `model/model_capabilities.py` rejecting falsy non-dict `match` values; `model/discovery.py` preserving non-OpenAI-named models on custom OpenAI-compatible `base_url` and honoring `ANTHROPIC_BASE_URL`/`META_BASE_URL` env fallbacks — *Verified Phase 27 (`ed377dc`, `c11451d`)*
 
 ### Declarative Capabilities & Smart Routing — vSR-Inspired (`Phases 28–29`)
 
@@ -95,9 +95,9 @@
 | SANDBOX-03 | Phase 26 | Complete (Phase 26) |
 | SKILL-05 | Phase 26 | Complete (Phase 26) |
 | DISP-01 | Phase 26 | Complete (Phase 26) |
-| ROUTE-04 | Phase 27 | Pending |
-| ROUTE-05 | Phase 27 | Pending |
-| MODEL-10 | Phase 27 | Pending |
+| ROUTE-04 | Phase 27 | Complete (Phase 27) |
+| ROUTE-05 | Phase 27 | Complete (Phase 27) |
+| MODEL-10 | Phase 27 | Complete (Phase 27) |
 | ROUTE-06 | Phase 28 | Pending |
 | ROUTE-07 | Phase 28 | Pending |
 | ROUTE-08 | Phase 29 | Pending |

@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.1
 current_phase: "27"
 current_phase_name: "Routing Setup, Same-Model Effort & Provider Endpoint Fixes"
-current_plan: 0
-status: planned
-stopped_at: Phase 27 plans created and verified (27-01, 27-02, 27-03, validation)
-last_updated: "2026-12-01T20:33:00Z"
+current_plan: 3
+status: verified
+stopped_at: Phase 27 executed and verified (27-VERIFICATION.md PASSED)
+last_updated: "2026-12-01T21:09:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Created and verified Phase 27 execution plans (27-01, 27-02, 27-03, 27-VALIDATION.md, 27-PLAN-CHECK.md)
-state_head: 9db53d6
+last_activity_desc: Executed and verified Phase 27 (27-01..27-03, 27-VERIFICATION.md PASSED)
+state_head: c11451d
 progress:
   total_phases: 7
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 12
-  completed_plans: 9
+  completed_plans: 12
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 27 (3 plans verified, `27-PLAN-CHECK.md` PASSED) — ready for `/gsd-execute-phase 27`
+**Current focus:** Phase 27 complete and verified (`27-VERIFICATION.md` PASSED) — ready for `/gsd-verify-work 27`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Planned
-Plan: 0 of 3 in Phase 27
-Status: Planned (`27-PLAN-CHECK.md` PASSED)
-Last activity: 2026-12-01 — Created and verified Phase 27 plans (`27-01`, `27-02`, `27-03`, `27-VALIDATION.md`)
+Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Complete (Verified)
+Plan: 3 of 3 in Phase 27
+Status: Verified (`27-VERIFICATION.md` PASSED; `ROUTE-04`, `ROUTE-05`, `MODEL-10` complete)
+Last activity: 2026-12-01 — Executed and verified Phase 27 (`27-01` `ed377dc`, `27-02` `392df7b`, `27-03` `c11451d`)
 
-Progress: [██████░░░░] 57%
+Progress: [███████░░░] 71%
 
 ## Performance Metrics
 
@@ -50,12 +50,10 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 - **Phase 25 (`D-01`..`D-05`):** Closed all 16 loop, subagent, `/btw`, memory revise, cost/compaction/pricing, history conversion, and `SessionIndex` findings (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`); archived `2026-11-29-fix-loop-history-and-cost-bugs.md`.
 - **Phase 25.1 (`D-01`..`D-05`):** Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` + Dependabot `#23`–`#26` (including `openai 3.51.0`), strict `"manage_background_task"` rename (`#6528`), defense-in-depth signature stripping + `providerData` preservation (`#6608`), and keep `pydantic-monty==0.0.23` via upstream harness pin.
 - **Phase 26 (`D-01`..`D-05`):** Closed all 8 sandbox `box init`, skills marketplace/registry, and slash-dispatch findings (`SANDBOX-03`, `SKILL-05`, `DISP-01`) across `sandbox/{providers,render}.py`, `memory/{_github,skills,_lock}.py`, `dispatch/{skills_cmd,memory_cmd}.py`, `loop/{memory_review,core}.py`, and `docs/QUICKSTART.md` + `strands-agents/box v0.3.3` compatibility verification; archived `2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md`.
-- **Phase 27 (`D-01`..`D-05`):** Locked live same-model routed effort + unconditional `validate_routed_effort()` (`D-01`), `/route setup` auto-derived `levels` + `litellm/openrouter/` prefix + strict `/route validate` + loader deduplication (`D-02`), `_openrouter_attempt` keyless skip + `chain_skip_notes` guard (`D-03`), provider-scoped `litellm/` gateway API keys + `api_mode: chat` `OPENAI_BASE_URL` across all 5 call sites + `/model` harness validation (`D-04`), and `first_run` `LITELLM_BASE_URL`, `model_capabilities` `match` guard, and `discovery` custom endpoints (`D-05`).
+- **Phase 27 (`D-01`..`D-05`):** Closed all 11 routing setup, same-model effort, and provider endpoint findings (`ROUTE-04`, `ROUTE-05`, `MODEL-10`) across `routing/{core,strategy,validate}.py`, `loop/{routing_hook,core,subagent}.py`, `dispatch/{route_setup,model_picker}.py`, `model/{credentials,resolve,provider_id,model_capabilities,discovery}.py`, `entry/{main,first_run}.py`, and `docs/{ROUTING,QUICKSTART}.md`; archived both Phase 27 todos (`27-VERIFICATION.md` PASSED).
 
 ### Pending Todos
 
-- [Fix routing setup, model validation, and provider endpoint bugs (10 findings)](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (`routing`, high — `/route setup` missing `levels` & unprefixed OpenRouter IDs, `litellm/` custom `base_url` key, `OPENAI_BASE_URL` `api_mode: chat`, chain skip/validation/discovery)
-- [Fix same-model routed effort not applied to agent.model](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (`routing`, high — `_route_pre_turn`, `_apply_side_pick`, `validate_routed_effort`)
 - [vSR-inspired model routing and thinking effort enhancements](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (`routing`, medium — modality/context pre-filtering, SAAR cache-stickiness, `user_feedback` escalation, 1-RTT joint decision, declarative capability table)
 - Monitor upstream issues `strands-agents/harness-sdk#6510` (`configure_gemini_for_model`), `#6521` (auto-retiring `build_meta_model`), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/resolve.py` once upstream `_openai_levels` releases, keeping `bedrock-mantle/openai.*` until upstream Mantle follow-up).
 - Track retireable bridge `strands_code_cli/loop/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement) and `strands_code_cli/policy/diff_gate.py:make_safe_search_tool` (`aws-samples/sample-strands-code-agent`).
@@ -67,6 +65,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T20:33:00Z
-Stopped at: Phase 27 plans created and verified (27-01, 27-02, 27-03, validation)
-Resume file: None — Run /gsd-execute-phase 27 next
+Last session: 2026-12-01T21:09:00Z
+Stopped at: Phase 27 executed and verified (27-VERIFICATION.md PASSED)
+Resume file: None — Run /gsd-verify-work 27 next
