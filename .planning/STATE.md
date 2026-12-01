@@ -5,10 +5,10 @@ current_phase: "27"
 current_phase_name: "Routing Setup, Same-Model Effort & Provider Endpoint Fixes"
 current_plan: 3
 status: verified
-stopped_at: Phase 27 UAT complete (4/4 passed; 27-UAT.md)
-last_updated: "2026-12-01T22:01:00Z"
+stopped_at: Phase 27 secured (27-SECURITY.md SECURED)
+last_updated: "2026-12-01T22:07:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Completed Phase 27 conversational UAT (4/4 passed, including pre-UAT fix d63fdab)
+last_activity_desc: Audited Phase 27 security mitigations (27-SECURITY.md SECURED, 9/9 threats closed)
 state_head: d63fdab
 progress:
   total_phases: 7
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 27 UAT complete (`4/4` passed in `27-UAT.md`) — ready for `/gsd-secure-phase 27` & `/gsd-validate-phase 27`
+**Current focus:** Phase 27 secured (`27-SECURITY.md` `SECURED`, `9/9` threats closed) — ready for `/gsd-validate-phase 27`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Complete (UAT `4/4` Passed)
+Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Complete (UAT `4/4` Passed, Security `SECURED`)
 Plan: 3 of 3 in Phase 27
-Status: Verified (`27-VERIFICATION.md` PASSED; `27-UAT.md` `4/4` passed; pre-UAT fix `d63fdab`)
-Last activity: 2026-12-01 — Completed Phase 27 conversational UAT (`4/4` passed, pre-UAT fix `d63fdab`)
+Status: Secured (`27-VERIFICATION.md` PASSED; `27-UAT.md` `4/4` passed; `27-SECURITY.md` SECURED)
+Last activity: 2026-12-01 — Audited Phase 27 security mitigations (`27-SECURITY.md` SECURED)
 
 Progress: [███████░░░] 71%
 
@@ -65,6 +65,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T22:01:00Z
-Stopped at: Phase 27 UAT complete (4/4 passed; 27-UAT.md)
-Resume file: None — Run /gsd-secure-phase 27 or /gsd-validate-phase 27 next
+Last session: 2026-12-01T22:07:00Z
+Stopped at: Phase 27 secured (27-SECURITY.md SECURED)
+Resume file: None — Run /gsd-validate-phase 27 next
