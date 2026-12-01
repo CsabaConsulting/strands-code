@@ -1,15 +1,15 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.1
-current_phase: "26"
-current_phase_name: "Sandbox box init, Skills & Slash-Dispatch Hardening"
-current_plan: 2
-status: verified
-stopped_at: Phase 26 Nyquist validated (26-VALIDATION.md, 0 runtime edits)
-last_updated: "2026-12-01T19:59:00Z"
+current_phase: "27"
+current_phase_name: "Routing Setup, Same-Model Effort & Provider Endpoint Fixes"
+current_plan: 0
+status: discussed
+stopped_at: Phase 27 context locked (27-CONTEXT.md)
+last_updated: "2026-12-01T20:16:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Completed Phase 26 Nyquist validation audit (26-VALIDATION.md validated, 0 runtime edits)
-state_head: ae6a9df
+last_activity_desc: Locked Phase 27 context and design decisions (27-CONTEXT.md, D-01..D-05)
+state_head: 9db53d6
 progress:
   total_phases: 7
   completed_phases: 4
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 26 complete (`PASSED`, UAT `4/4`, `SECURED`, Nyquist validated) — ready for `/gsd-discuss-phase 27`
+**Current focus:** Phase 27 (`27-CONTEXT.md` locked, `D-01`..`D-05`) — ready for `/gsd-plan-phase 27`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 26 (Sandbox `box init`, Skills & Slash-Dispatch Hardening) — Complete (`PASSED`, UAT `4/4`, `SECURED`, Nyquist validated)
-Plan: 2 of 2 in Phase 26
-Status: Complete (`26-VERIFICATION.md` `PASSED`, `26-UAT.md` `4/4`, `26-SECURITY.md` `SECURED`, `26-VALIDATION.md` `validated`, `SANDBOX-03`, `SKILL-05`, `DISP-01` complete)
-Last activity: 2026-12-01 — Validated Phase 26 Nyquist coverage (`2,254/2,347 = 96.0%`, `125/126 = 99.2%` changed statements, `0` runtime edits)
+Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Discussed
+Plan: 0 of TBD
+Status: Context locked (`27-CONTEXT.md`)
+Last activity: 2026-12-01 — Locked Phase 27 context and design decisions (`27-CONTEXT.md`, `D-01`..`D-05`)
 
 Progress: [██████░░░░] 57%
 
@@ -50,6 +50,7 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 - **Phase 25 (`D-01`..`D-05`):** Closed all 16 loop, subagent, `/btw`, memory revise, cost/compaction/pricing, history conversion, and `SessionIndex` findings (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`); archived `2026-11-29-fix-loop-history-and-cost-bugs.md`.
 - **Phase 25.1 (`D-01`..`D-05`):** Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` + Dependabot `#23`–`#26` (including `openai 3.51.0`), strict `"manage_background_task"` rename (`#6528`), defense-in-depth signature stripping + `providerData` preservation (`#6608`), and keep `pydantic-monty==0.0.23` via upstream harness pin.
 - **Phase 26 (`D-01`..`D-05`):** Closed all 8 sandbox `box init`, skills marketplace/registry, and slash-dispatch findings (`SANDBOX-03`, `SKILL-05`, `DISP-01`) across `sandbox/{providers,render}.py`, `memory/{_github,skills,_lock}.py`, `dispatch/{skills_cmd,memory_cmd}.py`, `loop/{memory_review,core}.py`, and `docs/QUICKSTART.md` + `strands-agents/box v0.3.3` compatibility verification; archived `2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md`.
+- **Phase 27 (`D-01`..`D-05`):** Locked live same-model routed effort + unconditional `validate_routed_effort()` (`D-01`), `/route setup` auto-derived `levels` + `litellm/openrouter/` prefix + strict `/route validate` + loader deduplication (`D-02`), `_openrouter_attempt` keyless skip + `chain_skip_notes` guard (`D-03`), provider-scoped `litellm/` gateway API keys + `api_mode: chat` `OPENAI_BASE_URL` across all 5 call sites + `/model` harness validation (`D-04`), and `first_run` `LITELLM_BASE_URL`, `model_capabilities` `match` guard, and `discovery` custom endpoints (`D-05`).
 
 ### Pending Todos
 
@@ -66,6 +67,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T19:59:00Z
-Stopped at: Phase 26 Nyquist validated (26-VALIDATION.md, 0 runtime edits)
-Resume file: None — Run /gsd-discuss-phase 27 next
+Last session: 2026-12-01T20:16:00Z
+Stopped at: Phase 27 context locked (27-CONTEXT.md)
+Resume file: None — Run /gsd-plan-phase 27 next
