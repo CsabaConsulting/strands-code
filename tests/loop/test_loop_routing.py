@@ -2283,3 +2283,46 @@ class TestPhase27SameModelEffort:
         )
         assert out_model == HAIKU
         assert agent._active_effort is None
+
+    def test_failed_model_switch_preserves_active_effort(self, tmp_path, monkeypatch):
+        from strands_code_cli.loop.history import RichHistory
+
+        agent = SimpleNamespace(
+            messages=[], model="sentinel", _active_effort="high", _session_manager=None
+        )
+        monkeypatch.setattr(
+            loop_mod.loop_history_mod,
+            "apply_model_action",
+            lambda *a, **k: (None, "Switch failed"),
+        )
+        out_none = loop_mod._handle_model_switch_action(
+            agent,
+            "model",
+            HAIKU,
+            current_model=SONNET,
+            rich=RichHistory(),
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=None,
+        )
+        assert out_none == SONNET
+        assert agent._active_effort == "high"
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(loop_mod.loop_history_mod, "apply_model_action", _boom)
+        out_exc = loop_mod._handle_model_switch_action(
+            agent,
+            "model",
+            HAIKU,
+            current_model=SONNET,
+            rich=RichHistory(),
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=None,
+        )
+        assert out_exc == SONNET
+        assert agent._active_effort == "high"

@@ -2434,3 +2434,68 @@ class TestPhase27BtwSameModelEffortAndEndpoint:
         )
         assert seen[0]["base_url"] is None and seen[0]["api_mode"] == "chat"
         assert seen[1]["base_url"] is None and seen[1]["api_mode"] is None
+
+    def test_btw_same_model_unsupported_effort_holds_to_live_model(self, monkeypatch):
+        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
+        from strands_code_cli.routing.strategy import (
+            RoutingCandidate,
+            RoutingEngine,
+            RoutingState,
+            RoutingStrategy,
+        )
+        from strands_code_cli.routing.transports import EngineResult
+
+        haiku = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        strategy = RoutingStrategy(
+            candidates=[RoutingCandidate(id=haiku, levels=["low", "high"])],
+            directives="x",
+            engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider"),
+        )
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **kw: EngineResult(
+                answers={
+                    "pick_effort": {
+                        "type": "choice",
+                        "choice": "max",
+                        "probabilities": {"low": 0.1, "max": 0.9},
+                        "confidence": 0.9,
+                    }
+                },
+                input_tokens=10,
+                output_tokens=2,
+                cost=0.0001,
+                model="cheap/decider",
+            ),
+        )
+        builds: list = []
+        monkeypatch.setattr(
+            loop_mod,
+            "build_btw_agent",
+            lambda kw, hist, q: (
+                builds.append((dict(kw), hist, q)) or (SimpleNamespace(), [])
+            ),
+        )
+        live = SimpleNamespace(config=SimpleNamespace(model_id=haiku))
+        agent = SimpleNamespace(
+            messages=[],
+            model=live,
+            _active_effort="low",
+            _harness_kwargs={"model": live, "session": True},
+        )
+        events: list = []
+        ctx = loop_mod._btw_context_for(
+            agent, routing=RoutingState(initial="on"), routing_events=events
+        )
+        ctx.build("unsupported effort")
+        assert len(builds) == 1
+        assert builds[0][0]["model"] is live
+        assert "effort" not in builds[0][0]
+        assert events[0]["held"] is True and events[0]["engine"] == "openrouter"

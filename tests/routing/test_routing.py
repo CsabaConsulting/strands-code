@@ -3314,6 +3314,68 @@ class TestPhase27OpenRouterKeylessSkip:
         assert usage == (0, 0, None)
         assert detail == "local unready (daemon version or tag not ready)"
 
+    def test_single_candidate_keyless_openrouter_preserves_prior_native_503_detail(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+
+        monkeypatch.setenv("TYPESAFE_API_KEY", "ts-key")
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_typesafe",
+            lambda **_kw: EngineResult(answers=None, error="HTTP 503"),
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("keyless openrouter must not call transport")
+            ),
+        )
+        strategy = _strategy(
+            candidates=[RoutingCandidate(id=HAIKU, levels=["low", "high"])],
+            engine=RoutingEngine(
+                order=["native", "openrouter"],
+                native_model="jev-1.13.0",
+                decision_model="cheap/decider",
+            ),
+        )
+        pick, engine, usage, detail = decide(
+            strategy, current_model=SONNET, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "native"
+        assert usage == (0, 0, None)
+        assert detail == "native 503"
+
+    def test_single_engine_openrouter_keyless_reports_openrouter_failed(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("keyless openrouter must not call transport")
+            ),
+        )
+        strategy = _strategy(
+            engine=RoutingEngine(
+                order=["openrouter"],
+                decision_model="cheap/decider",
+            )
+        )
+        pick, engine, usage, detail = decide(
+            strategy, current_model=SONNET, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "openrouter"
+        assert usage == (0, 0, None)
+        assert detail == "openrouter failed"
+
 
 class TestPhase27UnconditionalEffortValidation:
     def test_single_candidate_one_level_rejects_unsupported_effort_on_current_model(

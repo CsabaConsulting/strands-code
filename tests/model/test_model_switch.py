@@ -6461,3 +6461,105 @@ class TestModel10ProviderEndpointsAndDiscovery:
         ]
         assert seen_kwargs[0]["base_url"] == "http://127.0.0.1:8000/v1"
         assert seen_kwargs[0]["api_key"] == "not-required"
+
+    def test_litellm_gateway_api_key_whitespace_and_secondary_fallback(self):
+        from strands_code_cli.model.credentials import litellm_gateway_api_key
+
+        assert (
+            litellm_gateway_api_key(
+                "litellm/openrouter/x",
+                {"OPENROUTER_API_KEY": "   ", "LITELLM_API_KEY": "lt-k"},
+            )
+            == "lt-k"
+        )
+        assert (
+            litellm_gateway_api_key(
+                "litellm/my-model",
+                {"LITELLM_API_KEY": "   ", "OPENROUTER_API_KEY": "or-k"},
+            )
+            == "or-k"
+        )
+        assert (
+            litellm_gateway_api_key(
+                "litellm/my-model",
+                {"OPENROUTER_API_KEY": "or-k", "OPENAI_API_KEY": "oa-k"},
+            )
+            == "or-k"
+        )
+        assert (
+            litellm_gateway_api_key(
+                "litellm/openrouter/x",
+                {"OPENROUTER_API_KEY": "  \t ", "LITELLM_API_KEY": "   "},
+            )
+            is None
+        )
+
+    def test_effective_api_mode_for_rejects_malformed_url_and_non_openai(
+        self, monkeypatch
+    ):
+        from strands_code_cli.model.resolve import effective_api_mode_for
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "ftp://invalid.example/v1")
+        assert (
+            effective_api_mode_for("openai/gpt-4o", base_url=None, api_mode="chat")
+            is None
+        )
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
+        assert (
+            effective_api_mode_for(
+                "anthropic/claude-haiku-4-5", base_url=None, api_mode="chat"
+            )
+            is None
+        )
+        assert (
+            effective_api_mode_for("openai/gpt-4o", base_url=None, api_mode="chat")
+            == "chat"
+        )
+        assert (
+            effective_api_mode_for("openai/gpt-4o", base_url=None, api_mode=None)
+            is None
+        )
+
+    def test_meta_custom_base_url_and_anthropic_discovery_with_env_url(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import anthropic
+
+        from strands_code_cli.model.credentials import (
+            META_DEFAULT_BASE_URL,
+            meta_custom_base_url,
+        )
+        from strands_code_cli.model.discovery import (
+            _discover_anthropic_models,
+            _scoped_discovery_base_url,
+        )
+
+        assert meta_custom_base_url({"META_BASE_URL": META_DEFAULT_BASE_URL}) is None
+        assert (
+            meta_custom_base_url({"META_BASE_URL": "https://meta-proxy.local/v1/"})
+            == "https://meta-proxy.local/v1"
+        )
+
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "ftp://invalid.example/v1")
+        assert _scoped_discovery_base_url("anthropic") is None
+
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anth-proxy.local/v1/")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        seen: list[dict[str, Any]] = []
+
+        class _FakeAnthropicClient:
+            def __init__(self, **kw):
+                seen.append(kw)
+                self.models = SimpleNamespace(
+                    list=lambda: [SimpleNamespace(id="claude-custom-1")]
+                )
+
+        monkeypatch.setattr(anthropic, "Anthropic", _FakeAnthropicClient)
+        ids, ok = _discover_anthropic_models()
+        assert ok is True
+        assert ids == ["anthropic/claude-custom-1"]
+        assert seen[0]["base_url"] == "https://anth-proxy.local/v1"
+        assert seen[0]["api_key"] == "not-required"
