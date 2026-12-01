@@ -271,6 +271,30 @@ class SkillIndex:
         assert self._entries is not None
         return len(self._entries)
 
+    def _local_skill_dir_name(self, entry: SkillEntry) -> str | None:
+        if entry.path is None:
+            return entry.name
+        if entry.path.is_symlink() or (
+            entry.path.name.lower() == "skill.md" and entry.path.parent.is_symlink()
+        ):
+            return None
+        try:
+            root_resolved = self.skills_dir.resolve()
+            entry_resolved = entry.path.resolve()
+        except OSError:
+            return None
+        if entry_resolved.is_file() and entry_resolved.name.lower() == "skill.md":
+            entry_resolved = entry_resolved.parent
+        if entry_resolved.parent != root_resolved:
+            return None
+        if (self.skills_dir / entry_resolved.name).is_symlink():
+            return None
+        return entry_resolved.name
+
+    def _remove_local_entry(self, entry: SkillEntry) -> bool:
+        target_dir = self._local_skill_dir_name(entry)
+        return bool(target_dir and remove_skill(self.skills_dir, target_dir))
+
     def remove(self, name: str) -> bool:
         """Delete one local or marketplace skill; evict it from the index on success."""
         query = name.strip()
@@ -287,7 +311,7 @@ class SkillIndex:
                     return True
             return False
         if entry.source == SKILLS_SOURCE:
-            if not remove_skill(self.skills_dir, entry.name):
+            if not self._remove_local_entry(entry):
                 return False
         else:
             outcome = remove_installed_skill(

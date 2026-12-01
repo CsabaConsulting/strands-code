@@ -129,7 +129,10 @@ def _skills_reload(skills: SkillIndex, harness_refresh: Any) -> str:
             deferred_note = harness_refresh()
         except Exception as exc:
             return f"Skills reload failed to refresh the model registry: {exc}"
-    count = skills.reload()
+    try:
+        count = skills.reload()
+    except ValueError as exc:
+        return f"Skills reload failed: {sanitize_display(exc)}"
     reply = f"Reloaded {count} skill{'s' if count != 1 else ''}."
     if deferred_note:
         reply += f" ({deferred_note}.)"
@@ -241,12 +244,13 @@ _MARKETPLACE_SUBCOMMANDS = {
 
 
 def _skills_marketplace_cmd(arg: str) -> str:
-    if not arg:
-        return _marketplace_list_reply()
-    sub, _, rest = arg.partition(" ")
-    handler = _MARKETPLACE_SUBCOMMANDS.get(sub.lower())
-    if handler is None:
-        return "Usage: /skills marketplace [add|list|update|remove]"
+    if arg:
+        sub, _, rest = arg.partition(" ")
+        handler = _MARKETPLACE_SUBCOMMANDS.get(sub.lower())
+        if handler is None:
+            return "Usage: /skills marketplace [add|list|update|remove]"
+    else:
+        handler, rest = _marketplace_list_sub_reply, ""
     try:
         return handler(rest.strip())
     except ValueError as exc:

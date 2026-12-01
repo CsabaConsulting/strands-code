@@ -1412,3 +1412,75 @@ class TestBoundaryReviseAndQueueResolution:
         _write_memory(tmp_path, "## Build\nRun make.\n")
         assert _boundary_revise_seed(Proposal("p1", "Build", "s", "")) == "Run make."
         assert CurateQueue().resolve_revised("missing") is False
+
+    def test_revise_whitespace_tolerance_and_symlink_fail_soft(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        _write_memory(tmp_path, "## Build\nRun make.\n")
+        revise = ReviseState()
+        action, _msg = dispatch(
+            "/memory revise  Build  keep it short",
+            session_id="s1",
+            index=SimpleNamespace(),
+            revise=revise,
+        )
+        assert action == "agent"
+        assert revise.section == "Build"
+        assert revise.instruction == "keep it short"
+
+        outside_mem = tmp_path / "outside_memory.md"
+        outside_mem.write_text("## Build\nOutside\n", encoding="utf-8")
+        mem_path = tmp_path / ".agent" / "MEMORY.md"
+        mem_path.unlink()
+        mem_path.symlink_to(outside_mem)
+
+        rev_action, rev_msg = dispatch(
+            "/memory revise Build keep it short",
+            session_id="s1",
+            index=SimpleNamespace(),
+            revise=ReviseState(),
+        )
+        assert rev_action == "reply" and "symlink" in rev_msg.lower()
+
+        outside_strands = tmp_path / "outside_strands.md"
+        outside_strands.write_text("# Outside\n", encoding="utf-8")
+        (tmp_path / "STRANDS.md").symlink_to(outside_strands)
+        init_action, init_msg = dispatch(
+            "/init",
+            session_id="s1",
+            index=SimpleNamespace(),
+            init=InitState(),
+        )
+        assert init_action == "reply" and "symlink" in init_msg.lower()
+
+    def test_memory_review_peer_reload_and_boundary_revise_fail_soft(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import strands_code_cli.loop.memory_review as mr_mod
+        from strands_code_cli.memory.memory_file import MemorySnapshot
+
+        snap = MemorySnapshot(
+            root_text="", agent_text="", mtimes={Path("STRANDS.md"): 1.0}
+        )
+        monkeypatch.setattr(mr_mod, "sweep_memory_files", lambda _s: ["STRANDS.md"])
+        monkeypatch.setattr(
+            mr_mod,
+            "load_memory",
+            lambda *a, **k: (_ for _ in ()).throw(
+                ValueError("bad \x1b[31myaml\x1b[0m")
+            ),
+        )
+        assert mr_mod._reload_changed_memory(snap) is snap
+        out = capsys.readouterr().out
+        assert "Memory reload skipped: bad yaml" in out and "\x1b" not in out
+
+        monkeypatch.setattr(
+            mr_mod,
+            "read_memory_section",
+            lambda _s: (_ for _ in ()).throw(ValueError("symlinked memory")),
+        )
+        assert (
+            mr_mod._boundary_revise_seed(Proposal("p1", "Build", "s", "Draft body."))
+            == "Draft body."
+        )

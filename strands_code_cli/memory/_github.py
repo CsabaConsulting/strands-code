@@ -95,28 +95,40 @@ def _validate_github_segment(segment: str, kind: str) -> str:
     return segment
 
 
+def _has_invalid_git_ref_chars(ref: str) -> bool:
+    return (
+        has_unsafe_chars(ref)
+        or ".." in ref
+        or any(ch in ref for ch in ("\\", "?", "#", "@{"))
+        or ref.startswith("/")
+        or ref.endswith("/")
+        or "//" in ref
+    )
+
+
 def _validate_git_ref(ref: str | None) -> str | None:
     if ref is None:
         return None
-    if (
-        not ref
-        or has_unsafe_chars(ref)
-        or ".." in ref
-        or any(ch in ref for ch in ("\\", "?", "#", "@{"))
-    ):
+    if not ref or _has_invalid_git_ref_chars(ref):
         raise ValueError(f"Invalid git ref: {ref!r}")
     return ref
 
 
-def _split_repo_and_ref(raw_repo: str) -> tuple[str, str | None]:
-    if "@" in raw_repo:
-        repo_part, _, ref_part = raw_repo.partition("@")
-        ref = _validate_git_ref(ref_part)
-    else:
-        repo_part, ref = raw_repo, None
-    if repo_part.endswith(".git"):
-        repo_part = repo_part[:-4]
-    return _validate_github_segment(repo_part, "repo"), ref
+def _parse_owner_repo(repo_spec: str) -> tuple[str, str]:
+    parts = repo_spec.split("/")
+    if len(parts) != 2:
+        raise ValueError(f"Expected owner/repo[@ref], got: {repo_spec!r}")
+    owner = _validate_github_segment(parts[0], "owner")
+    repo = _validate_github_segment(parts[1].removesuffix(".git"), "repo")
+    return owner, repo
+
+
+def _clean_repo_and_ref(rel: str) -> tuple[str, str, str | None]:
+    repo_spec, has_at, ref_part = rel.partition("@")
+    ref = _validate_git_ref(ref_part) if has_at else None
+    cleaned_repo = repo_spec if has_at else repo_spec.rstrip("/")
+    owner, repo = _parse_owner_repo(cleaned_repo)
+    return owner, repo, ref
 
 
 def _extract_https_github_rel(spec: str) -> str:
@@ -134,7 +146,7 @@ def _extract_https_github_rel(spec: str) -> str:
         or parsed.fragment
     ):
         raise ValueError(f"Unsupported URL fields in GitHub spec: {spec!r}")
-    return parsed.path.strip("/")
+    return parsed.path.lstrip("/") if "@" in parsed.path else parsed.path.strip("/")
 
 
 def parse_github_spec(spec: str) -> tuple[str, str, str | None]:
@@ -144,13 +156,8 @@ def parse_github_spec(spec: str) -> tuple[str, str, str | None]:
     if has_unsafe_chars(spec) or "\\" in spec:
         raise ValueError(f"Invalid GitHub spec: {spec!r}")
 
-    rel = _extract_https_github_rel(spec) if "://" in spec else spec.strip("/")
-    parts = rel.split("/")
-    if len(parts) != 2:
-        raise ValueError(f"Expected owner/repo[@ref], got: {spec!r}")
-    owner = _validate_github_segment(parts[0], "owner")
-    repo, ref = _split_repo_and_ref(parts[1])
-    return owner, repo, ref
+    rel = _extract_https_github_rel(spec) if "://" in spec else spec.lstrip("/")
+    return _clean_repo_and_ref(rel)
 
 
 def canonical_github_repo_url(owner: str, repo: str) -> str:

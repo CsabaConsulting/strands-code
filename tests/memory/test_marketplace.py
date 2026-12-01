@@ -166,6 +166,32 @@ class TestConftestAndValidation:
             with pytest.raises(ValueError):
                 parse_github_spec(bad)
 
+    def test_parse_github_spec_slash_refs_and_edge_rejections(self):
+        assert parse_github_spec("owner/repo@feature/foo") == (
+            "owner",
+            "repo",
+            "feature/foo",
+        )
+        assert parse_github_spec("https://github.com/owner/repo@release/v1.0") == (
+            "owner",
+            "repo",
+            "release/v1.0",
+        )
+        bad_slash_specs = (
+            "owner/repo@",
+            "owner/repo@/foo",
+            "owner/repo@foo/",
+            "owner/repo@foo//bar",
+            "owner/repo@a..b",
+            "owner/repo/extra@main",
+            "owner/repo/@main",
+            "https://github.com/owner/repo@feature/foo/",
+            "https://user@github.com/owner/repo",
+        )
+        for bad in bad_slash_specs:
+            with pytest.raises(ValueError):
+                parse_github_spec(bad)
+
 
 class TestMarketplaceRegistryAndCatalogs:
     def test_ships_empty_and_persists_with_restricted_perms(self, tmp_path):

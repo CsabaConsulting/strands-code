@@ -28,6 +28,7 @@ from strands_code_cli.memory.memory_modes import (
     format_init_prompt,
     format_revise_prompt,
 )
+from strands_code_cli.ui.console import sanitize_display
 
 _MEMORY_USAGE = "Usage: /memory [mode [curate|silent]|list|approve <id>|deny <id>|approve-all|deny-all|revise <section> <instruction>]"
 _INIT_USAGE = "Usage: /init [deeper]"
@@ -207,11 +208,14 @@ def _memory_message(
 def _revise_action(rest: str, revise: ReviseState | None) -> tuple:
     """Handle /memory revise: arm a revise round and start its agent turn."""
     _verb, _, arg = rest.partition(" ")
-    section, _, instruction = arg.partition(" ")
+    section, _, instruction = arg.strip().partition(" ")
     section, instruction = section.strip(), instruction.strip()
     if not section or not instruction:
         return ("reply", _MEMORY_USAGE)
-    current = read_memory_section(section)
+    try:
+        current = read_memory_section(section)
+    except ValueError as exc:
+        return ("reply", sanitize_display(exc))
     if current is None:
         return ("reply", f"Unknown memory section {section!r}.")
     holder = revise if revise is not None else ReviseState()
@@ -226,8 +230,11 @@ def _init_action(rest: str, root: str | Path, init: InitState | None) -> tuple:
         return ("reply", _INIT_USAGE)
     depth = "deep" if word == "deeper" else "shallow"
     base = Path(root)
-    report = scan_repo(base, depth)
-    snapshot = load_memory(base / "STRANDS.md", base / ".agent" / "MEMORY.md")
+    try:
+        report = scan_repo(base, depth)
+        snapshot = load_memory(base / "STRANDS.md", base / ".agent" / "MEMORY.md")
+    except ValueError as exc:
+        return ("reply", sanitize_display(exc))
     stale = diff_sections(snapshot)
     if not stale:
         return ("reply", "Memory is fresh — no sections to draft.")

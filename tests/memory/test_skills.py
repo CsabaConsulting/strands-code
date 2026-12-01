@@ -1612,3 +1612,86 @@ class TestPhase18NyquistSkillsAndDispatch:
             dispatch("/skills reload extra", session_id="s1", index=s_idx)[1]
             == "Usage: /skills reload"
         )
+
+    def test_local_remove_uses_entry_path_not_name_and_refuses_symlinks(self, tmp_path):
+        from strands_code_cli.memory.skills import SkillEntry
+
+        skills_dir = tmp_path / ".agent" / "skills"
+        custom_dir = skills_dir / "custom_dir"
+        custom_dir.mkdir(parents=True)
+        (custom_dir / "SKILL.md").write_text(
+            "---\nname: greet-me\ndescription: Custom folder skill\n---\nHello\n",
+            encoding="utf-8",
+        )
+        unrelated_dir = skills_dir / "greet-me"
+        unrelated_dir.mkdir(parents=True)
+        (unrelated_dir / "marker.txt").write_text("keep me", encoding="utf-8")
+
+        idx = SkillIndex(skills_dir=skills_dir)
+        assert idx.remove("greet-me") is True
+        assert not custom_dir.exists()
+        assert unrelated_dir.is_dir()
+        assert (unrelated_dir / "marker.txt").read_text(encoding="utf-8") == "keep me"
+
+        outside = tmp_path / "outside_target"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text(
+            "---\nname: link-skill\ndescription: Outside\n---\nBody\n",
+            encoding="utf-8",
+        )
+        sym_dir = skills_dir / "link_dir"
+        sym_dir.symlink_to(outside)
+        idx2 = SkillIndex(skills_dir=skills_dir)
+        idx2._entries = {
+            "local:link-skill": SkillEntry(
+                name="link-skill",
+                path=sym_dir / "SKILL.md",
+            )
+        }
+        assert idx2.remove("link-skill") is False
+        assert outside.is_dir()
+        assert (outside / "SKILL.md").is_file()
+
+    def test_symlinked_marketplace_skill_warning_advises_removing_symlink(
+        self, tmp_path
+    ):
+        ws = tmp_path / "ws_sym_warn"
+        sym_parent = ws / ".agent" / "skills-marketplaces" / "acme"
+        sym_parent.mkdir(parents=True)
+        outside = tmp_path / "outside_skill"
+        outside.mkdir()
+        (sym_parent / "sym").symlink_to(outside)
+
+        idx = SkillIndex(skills_dir=ws / ".agent" / "skills")
+        assert any(
+            "Skipped symlinked marketplace skill 'acme:sym' — remove symlink to recover."
+            in w
+            for w in idx.warnings
+        )
+
+    def test_bare_marketplace_and_skills_reload_fail_soft_on_value_error(
+        self, tmp_path, monkeypatch
+    ):
+        import strands_code_cli.memory._catalog as catalog_mod
+
+        s_idx = _session_index(tmp_path)
+        bad_mp = tmp_path / "bad_marketplaces.yaml"
+        bad_mp.write_text(": [unclosed\n", encoding="utf-8")
+        monkeypatch.setattr(catalog_mod, "default_marketplaces_path", lambda: bad_mp)
+        action, msg = dispatch("/skills marketplace", session_id="s1", index=s_idx)
+        assert action == "reply" and msg
+
+        ws = tmp_path / "ws_reload_sym"
+        skills_dir = ws / ".agent" / "skills"
+        skills_dir.mkdir(parents=True)
+        idx = SkillIndex(skills_dir=skills_dir)
+        outside = tmp_path / "outside_skills"
+        outside.mkdir()
+        skills_dir.rmdir()
+        skills_dir.symlink_to(outside)
+
+        reload_action, reload_msg = dispatch(
+            "/skills reload", session_id="s1", index=s_idx, skills=idx
+        )
+        assert reload_action == "reply"
+        assert reload_msg is not None and reload_msg.startswith("Skills reload failed:")

@@ -123,7 +123,7 @@ from strands_code_cli.policy.policy_gate import (
     worker_cancelled,
 )
 from strands_code_cli.session.session_index import SessionIndex, rich_stash_path
-from strands_code_cli.ui.console import console
+from strands_code_cli.ui.console import console, sanitize_display
 from strands_code_cli.ui.output import output_context, print_plain
 
 logger = logging.getLogger(__name__)
@@ -545,25 +545,28 @@ def _dispatch_turn_input(
         text = f"/memory revise {revise_state.section} {revise_state.instruction}"
     else:
         codeact_before = interface.interface
-        action, message = dispatch(
-            text,
-            session_id=session_id,
-            index=index,
-            mode=mode,
-            current_model=current_model,
-            agent=agent,
-            session_turns=session_turns,
-            skills=skills,
-            harness_skills_refresh=harness_skills_refresh,
-            memory_mode=memory_mode,
-            curate=curate_queue,
-            revise=revise_state,
-            init=init_state,
-            routing=routing,
-            routing_events=routing_events,
-            interface=interface,
-            diff_mode=diff_mode,
-        )
+        try:
+            action, message = dispatch(
+                text,
+                session_id=session_id,
+                index=index,
+                mode=mode,
+                current_model=current_model,
+                agent=agent,
+                session_turns=session_turns,
+                skills=skills,
+                harness_skills_refresh=harness_skills_refresh,
+                memory_mode=memory_mode,
+                curate=curate_queue,
+                revise=revise_state,
+                init=init_state,
+                routing=routing,
+                routing_events=routing_events,
+                interface=interface,
+                diff_mode=diff_mode,
+            )
+        except ValueError as exc:
+            return "reply", sanitize_display(exc), text
         if action == "reply" and interface.interface != codeact_before:
             stint.reset()
     return action, message, text

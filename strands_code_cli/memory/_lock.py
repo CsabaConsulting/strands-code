@@ -272,7 +272,7 @@ def _verify_single_skill_dir(
     key = f"{ns_name}:{skill_dir.name}"
     if skill_dir.is_symlink():
         warnings.append(
-            f"Skipped symlinked marketplace skill '{key}' — run '/skills remove {key}'."
+            f"Skipped symlinked marketplace skill '{key}' — remove symlink to recover."
         )
         return None
     if not skill_dir.is_dir():

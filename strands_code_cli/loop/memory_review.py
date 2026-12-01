@@ -389,7 +389,11 @@ def _reload_changed_memory(memory_snapshot: MemorySnapshot) -> MemorySnapshot:
     """Reload changed memory files with one transcript note each."""
     changed = sweep_memory_files(memory_snapshot)
     if changed:
-        memory_snapshot = load_memory()
+        try:
+            memory_snapshot = load_memory()
+        except ValueError as exc:
+            print_plain(console, f"Memory reload skipped: {sanitize_display(exc)}")
+            return memory_snapshot
         for changed_path in changed:
             print_plain(console, MEMORY_RELOAD_NOTE.format(filename=changed_path))
     return memory_snapshot
@@ -403,7 +407,10 @@ def _print_review_lines(review_lines: list[str]) -> None:
 
 def _boundary_revise_seed(proposal: Any) -> str:
     """Build seed text from existing MEMORY.md section and/or proposal body."""
-    existing = (read_memory_section(proposal.section) or "").strip()
+    try:
+        existing = (read_memory_section(proposal.section) or "").strip()
+    except ValueError:
+        existing = ""
     draft = (getattr(proposal, "body", "") or "").strip()
     if not existing:
         return draft

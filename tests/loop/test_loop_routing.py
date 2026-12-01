@@ -2028,3 +2028,44 @@ class TestOptInEngineLoopAndBtw:
         agent_with_diff = SimpleNamespace(_diff_mode=existing)
         _, diff_st2, _ = loop_mod._load_initial_toggles(None, agent_with_diff)
         assert diff_st2 is existing
+
+    def test_dispatch_turn_input_catches_value_error_fail_soft(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.memory.memory_modes import (
+            CurateQueue,
+            InitState,
+            MemoryModeState,
+            ReviseState,
+        )
+        from strands_code_cli.policy.codeact import CodeactState, CodeactStint
+        from strands_code_cli.policy.mode import ModeState
+
+        monkeypatch.setattr(
+            loop_mod,
+            "dispatch",
+            lambda *a, **k: (_ for _ in ()).throw(
+                ValueError("boom \x1b[31mred\x1b[0m")
+            ),
+        )
+        action, message, returned_text = loop_mod._dispatch_turn_input(
+            SimpleNamespace(),
+            "/bad",
+            None,
+            ReviseState(),
+            "s1",
+            SessionIndex(tmp_path / "index"),
+            ModeState(),
+            NOVA_MICRO,
+            [],
+            None,
+            lambda: None,
+            MemoryModeState(),
+            CurateQueue(),
+            InitState(),
+            None,
+            None,
+            CodeactState(),
+            CodeactStint(cwd=tmp_path),
+        )
+        assert (action, message, returned_text) == ("reply", "boom red", "/bad")
