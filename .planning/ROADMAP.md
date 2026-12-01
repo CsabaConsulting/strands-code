@@ -112,7 +112,16 @@ Plans:
   2. `parse_github_spec("owner/repo@feature/foo")` parses slash-containing git refs cleanly, `SkillIndex.remove()` deletes by `entry.path.name` rather than `entry.name`, and `_lock.py` drift warnings never tell users to run `/skills remove` on a symlink.
   3. Bare `/skills marketplace`, `/init`, and `/memory revise` catch `ValueError` fail-soft without crashing `run_loop()`, and `/memory revise  Section  instr` parses with arbitrary whitespace.
 
-**Plans**: TBD — run `/gsd-discuss-phase 26` or `/gsd-plan-phase 26`
+**Plans**: 2 plans
+
+Plans:
+**Wave 1**
+
+- [ ] `26-01-PLAN.md` — Tracer: Strands Box `LITELLM_API_KEY` egress ref, full read-only cross-repo CLI venv wiring, `_first_non_writable_tool` `PATH` fallback, and `strands-agents/box v0.3.3` compatibility audit (`SANDBOX-03`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] `26-02-PLAN.md` — Slash-containing GitHub refs, containment-verified local skill removal, symlink drift warning alignment, fail-soft slash `ValueError` hardening + horizontal backport (`memory_review.py` & `loop/core.py`), `/memory revise` whitespace fix, todo archival & full CI gates (`SKILL-05`, `DISP-01`)
 
 ---
 
@@ -170,7 +179,7 @@ Plans:
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
 | 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 2/2 | Complete | 2026-11-30 |
-| 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
+| 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/2 | Planned | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
 | 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/? | Not started | - |
