@@ -5,10 +5,10 @@ current_phase: "25.1"
 current_phase_name: Strands Ecosystem Upgrade & Dependency Consolidation
 current_plan: 2
 status: verified
-stopped_at: Phase 25.1 UAT complete (4/4 passed on 4c8892b)
-last_updated: "2026-12-01T07:34:00Z"
+stopped_at: Phase 25.1 ASVS L1 security audit complete (SECURED, 0 open threats)
+last_updated: "2026-12-01T07:43:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Completed Phase 25.1 UAT (4/4 passed on 4c8892b)
+last_activity_desc: Completed Phase 25.1 ASVS L1 security audit (SECURED, 7/7 threats closed, 0 open)
 state_head: 4c8892b
 progress:
   total_phases: 7
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25.1 UAT complete (`4/4` passed on `4c8892b`) — ready for `/gsd-secure-phase 25.1`, `/gsd-validate-phase 25.1`, or `/gsd-discuss-phase 26`
+**Current focus:** Phase 25.1 UAT (`4/4`) & ASVS L1 security audit (`SECURED`, `7/7` threats closed) complete — ready for `/gsd-validate-phase 25.1` (or `/gsd-discuss-phase 26`)
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Verified (`PASSED`, UAT `4/4`)
+Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Verified (`PASSED`, UAT `4/4`, `SECURED`)
 Plan: 2 of 2 in Phase 25.1
-Status: Verified (`25.1-VERIFICATION.md` `PASSED`, `25.1-UAT.md` `4/4`, `DEPS-01`, `DEPS-02` complete)
-Last activity: 2026-11-30 — Completed Phase 25.1 UAT (`4/4` passed on `4c8892b`)
+Status: Verified (`25.1-VERIFICATION.md` `PASSED`, `25.1-UAT.md` `4/4`, `25.1-SECURITY.md` `SECURED`, `DEPS-01`, `DEPS-02` complete)
+Last activity: 2026-11-30 — Completed Phase 25.1 ASVS L1 security audit (`7/7` threats closed, `2,263` tests + `53` rig tests)
 
 Progress: [████░░░░░░] 43%
 
@@ -66,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T07:34:00Z
-Stopped at: Phase 25.1 UAT complete (4/4 passed on 4c8892b)
-Resume file: None — Run /gsd-secure-phase 25.1 and /gsd-validate-phase 25.1 next
+Last session: 2026-12-01T07:43:00Z
+Stopped at: Phase 25.1 ASVS L1 security audit complete (SECURED, 0 open threats)
+Resume file: None — Run /gsd-validate-phase 25.1 next
