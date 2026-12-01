@@ -158,18 +158,28 @@ def _has_redacted_content(payload: dict[str, Any]) -> bool:
     return isinstance(redacted, str) and bool(redacted.strip())
 
 
+def _has_provider_data(payload: dict[str, Any]) -> bool:
+    """True when ``providerData`` carries a non-blank Strands provider provenance tag."""
+    provider_data = payload.get("providerData")
+    return (
+        isinstance(provider_data, dict)
+        and isinstance(provider_data.get("provider"), str)
+        and bool(provider_data["provider"].strip())
+    )
+
+
 def _convert_reasoning_block(
     block: dict[str, Any], new_id: str, reasoning_ok: bool
 ) -> dict[str, Any] | None:
     """Convert one reasoningContent block: round-trip, trace text, or drop.
 
-    Only signed/redacted thinking round-trips; unsigned or foreign
-    thinking becomes labeled trace text (warn), empty traces drop
-    (blank text blocks are rejected downstream). Returns None when
-    the block drops.
+    Only signed, redacted, or provider-provenance thinking round-trips;
+    unsigned or foreign thinking becomes labeled trace text (warn), empty
+    traces drop (blank text blocks are rejected downstream). Returns None
+    when the block drops.
     """
     # LiteLLM precedent (BerriAI/litellm#9063, same crash class):
-    # only signed/redacted thinking round-trips; unsigned or
+    # only signed/redacted/providerData thinking round-trips; unsigned or
     # foreign thinking becomes text, empty traces are dropped
     # (blank text blocks are themselves rejected downstream).
     raw_payload = block.get("reasoningContent")
@@ -180,7 +190,9 @@ def _convert_reasoning_block(
     text = raw_text if isinstance(raw_text, str) else ""
     sig = reasoning_text.get("signature")
     signed = isinstance(sig, str) and bool(sig.strip())
-    if reasoning_ok and (signed or _has_redacted_content(payload)):
+    if reasoning_ok and (
+        signed or _has_redacted_content(payload) or _has_provider_data(payload)
+    ):
         return copy.deepcopy(block)
     _warn_dropped_reasoning(new_id, text, reasoning_ok, signed)
     if text.strip():

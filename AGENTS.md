@@ -10,7 +10,7 @@ Strands Code is a conversational coding CLI in the spirit of Claude Code and Cod
 
 ### Constraints
 
-- **Tech stack**: Python >=3.11, `uv` toolchain, Strands SDK (`>=1.66.0`) + Harness (`>=0.5.0`) + `pydantic-monty` — pad the CLI, don't fork the platform
+- **Tech stack**: Python >=3.11, `uv` toolchain, Strands SDK (`>=1.68.0`) + Harness (`>=0.6.0`) + `pydantic-monty` (`0.0.23` pinned by harness) — pad the CLI, don't fork the platform
 - **AWS posture**: AWS-optional, never AWS-required; `agentcore` stays an optional extra with lazy imports
 - **Compatibility**: no upper pins during the experimental phase; resync upstream deliberately, not continuously
 
@@ -29,11 +29,11 @@ Strands Code is a conversational coding CLI in the spirit of Claude Code and Cod
 
 - Python >=3.11 (classifiers cover 3.11–3.13; dev virtualenvs managed via `uv`)
 - uv
-- Lockfile: `uv.lock` (tracks `strands-agents>=1.66.0`, `strands-harness>=0.5.0`, `pydantic-monty`, `httpx>=0.27`, `pytest`, `ruff`, `xenon`, `import-linter`, `strands-agents-evals>=1.10`)
+- Lockfile: `uv.lock` (tracks `strands-agents>=1.68.0`, `strands-harness>=0.6.0`, `pydantic-monty`, `httpx>=0.27`, `pytest`, `ruff`, `xenon`, `import-linter`, `strands-agents-evals>=1.13.2`)
 
 ## Frameworks
 
-- strands-agents >=1.66.0 & strands-harness >=0.5.0 - Agent runtime + harness composition (`create_harness()`, `PolicyGateHandler`, `DecisionModel`, `AgentSkills`, `ContextManager`)
+- strands-agents >=1.68.0 & strands-harness >=0.6.0 - Agent runtime + harness composition (`create_harness()`, `PolicyGateHandler`, `DecisionModel`, `AgentSkills`, `ContextManager`)
 - pydantic-monty - Default crash-isolated Rust Python VM for CLI `python_repl` and `CodeactStint` (`strands_code_cli/policy/monty.py`)
 - smolagents >=1.24.0 - Sandboxed execution backend retained for untouched library `strands_code_agent/python_environments/local_sandboxed.py`
 - httpx >=0.27 - Async/sync HTTP client (`decision` transports, live pricing, GitHub skill marketplaces)
@@ -41,13 +41,13 @@ Strands Code is a conversational coding CLI in the spirit of Claude Code and Cod
 - Rich >=13.0 - Terminal rendering (`strands_code_agent/callback_handler.py` & `strands_code_cli/ui/`)
 - PyYAML >=6.0 - YAML strategy, capability, provider, marketplace, and memory parsing (`strands_code_cli/`)
 - pytest >=8 - Test runner (`integration` marker deselected by default in `pyproject.toml`)
-- strands-agents-evals >=1.10 (dev) - Trajectory & red-team eval suite (`scripts/evals/`, `tests/evals/`)
+- strands-agents-evals >=1.13.2 (dev) - Trajectory & red-team eval suite (`scripts/evals/`, `tests/evals/`)
 - hatchling - Build backend (`[build-system]` in `pyproject.toml`)
 - GitHub Actions `gates.yml` & `publish.yml` - CI gates (`pytest`, `ruff`, `xenon --max-absolute B`, `lint-imports`) and PyPI publish
 
 ## Key Dependencies
 
-- strands-agents >=1.66.0 / strands-harness >=0.5.0 - Core agent loop, tools, sessions, skills, `DecisionModel`
+- strands-agents >=1.68.0 / strands-harness >=0.6.0 - Core agent loop, tools, sessions, skills, `DecisionModel`
 - pydantic-monty - Process-isolated Python REPL VM in `strands_code_cli/policy/monty.py`
 - httpx >=0.27 - Decision API, pricing catalog, and GitHub marketplace client
 - smolagents / Jinja2 / Rich / PyYAML / Typer / prompt-toolkit / platformdirs - CLI & untouched library deps

@@ -18,9 +18,9 @@ last_mapped_at: 2026-11-28
 
 ## Core Dependencies (`pyproject.toml`)
 
-- `strands-agents>=1.66.0` — Core SDK (`Agent`, `InterventionHandler`, `HookProvider`, `Model.model_info`, `InjectedBlock`, `DecisionModel`, MCP client, OTel tracing)
-- `strands-harness>=0.5.0` — Agent harness (`create_harness()`, `AgentSkills`, `ContextManager`, built-in file/shell/web tools, subagent factory)
-- `pydantic-monty` — Crash-isolated Rust Python VM (`MontyPythonInterpreter` in `strands_code_cli/policy/monty.py`) backing CLI `python_repl` and `CodeactStint`
+- `strands-agents>=1.68.0` — Core SDK (`Agent`, `InterventionHandler`, `HookProvider`, `Model.model_info`, `InjectedBlock`, `DecisionModel`, MCP client, OTel tracing)
+- `strands-harness>=0.6.0` — Agent harness (`create_harness()`, `AgentSkills`, `ContextManager`, built-in file/shell/web tools, vended subagent factory)
+- `pydantic-monty` (`==0.0.23` pinned by `strands-harness 0.6.0`) — Crash-isolated Rust Python VM (`MontyPythonInterpreter` in `strands_code_cli/policy/monty.py`) backing CLI `python_repl` and `CodeactStint`
 - `httpx>=0.27` — Async/sync HTTP client (`follow_redirects=False`) for decision routing transports, live pricing catalogs, and GitHub skill marketplaces
 - `mcp>=1.30.0` — Model Context Protocol client dependency
 - `smolagents>=1.24.0` — Sandboxed execution backend retained solely for untouched library `strands_code_agent/python_environments/local_sandboxed.py` (`D-24`)
@@ -44,7 +44,7 @@ last_mapped_at: 2026-11-28
 ## Dev, Quality & Eval Tooling (`[dependency-groups] dev`)
 
 - `pytest>=8` (`addopts = "-m 'not integration'"` in `pyproject.toml`)
-- `strands-agents-evals>=1.10` (`1.12.1` locked; dev-only evals + `ActorSimulator` + `RedTeamExperiment` under `scripts/evals/` & `tests/evals/`)
+- `strands-agents-evals>=1.13.2` (`1.13.2` locked; dev-only evals + `ActorSimulator` + `RedTeamExperiment` under `scripts/evals/` & `tests/evals/`)
 - `ruff>=0.17.1` (`target-version = "py311"`, `select = ["E", "F", "I"]`, `ignore = ["E501"]`, excludes `strands_code_agent`)
 - `radon>=6.0.1` & `xenon>=0.9.3` (CI-enforced `xenon --max-absolute B`, `CC <= 10` across `strands_code_cli`, `tests`, `scripts`)
 - `import-linter>=2.15` (5 CI-enforced contracts across the 7-layer DAG in `[tool.importlinter]`)

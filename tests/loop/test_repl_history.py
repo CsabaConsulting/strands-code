@@ -73,3 +73,38 @@ def test_rich_history_refuses_symlink_parents_and_writes_private(tmp_path):
     (real_rh_dir / "s3.json").write_text(good_stash.read_text())
     loaded = loop.RichHistory.load(linked_rh_dir / "s3.json")
     assert loaded.messages is None
+
+
+def test_rich_history_roundtrips_strands_168_provider_data(tmp_path):
+    from strands_code_cli.model.history import canonical_prefix_hash
+
+    stash = tmp_path / "sess" / "rich_history" / "prov.json"
+    msgs = [
+        {"role": "user", "content": [{"text": "plan"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "reasoningContent": {
+                        "reasoningText": {"text": "step 1", "signature": "sig-a"},
+                        "providerData": {
+                            "provider": "anthropic",
+                            "modelId": "claude-sonnet-4-6",
+                            "data": {},
+                        },
+                    }
+                },
+                {"text": "done"},
+            ],
+        },
+    ]
+    rh = loop.RichHistory()
+    rh.messages = msgs
+    rh.model_id = "anthropic/claude-sonnet-4-6"
+    rh.length = len(msgs)
+    rh.prefix_hash = canonical_prefix_hash(msgs)
+    rh.save(stash)
+
+    loaded = loop.RichHistory.load(stash)
+    assert loaded.messages == msgs
+    assert canonical_prefix_hash(loaded.messages) == rh.prefix_hash

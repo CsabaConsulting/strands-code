@@ -6093,3 +6093,157 @@ class TestHist01NestedToolResultAndReasoningEdges:
             }
         ]
         assert canonical_prefix_hash(msgs) == canonical_prefix_hash(msgs)
+
+
+class TestProviderDataProvenance:
+    """#6608/#6604 providerData provenance round-trip & defense-in-depth stripping (D-04)."""
+
+    def test_provider_data_roundtrips_same_vendor_and_strips_cross_vendor(self):
+        from strands_code_cli.model.history import (
+            canonical_prefix_hash,
+            from_stash_json,
+            to_stash_json,
+        )
+
+        anth_block = {
+            "reasoningContent": {
+                "reasoningText": {"text": "claude trace", "signature": "sig-c"},
+                "providerData": {
+                    "provider": "anthropic",
+                    "modelId": "claude-sonnet-4-6",
+                    "data": {},
+                },
+            }
+        }
+        oai_stateless = {
+            "reasoningContent": {
+                "reasoningText": {"text": "oai summary"},
+                "providerData": {
+                    "provider": "openai_responses",
+                    "modelId": "gpt-5.4",
+                    "data": {"id": "rs_1", "summary": [], "encrypted_content": "enc"},
+                },
+            }
+        }
+        for old_id, new_same, blk in (
+            ("anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-5", anth_block),
+            ("openai/gpt-5.4", "openai/gpt-5.4", oai_stateless),
+        ):
+            msgs = [
+                {"role": "user", "content": [{"text": "q"}]},
+                {"role": "assistant", "content": [blk, {"text": "a"}]},
+            ]
+            assert from_stash_json(to_stash_json(msgs)) == msgs
+            kept = convert_history(msgs, old_id, new_same)
+            assert kept[1]["content"][0] == blk
+            assert canonical_prefix_hash(kept) == canonical_prefix_hash(msgs)
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                stripped = convert_history(msgs, old_id, "google/gemini-2.5-pro")
+            assert _reasoning_blocks(stripped) == []
+            assert "providerData" not in str(stripped[1]["content"][0])
+            assert canonical_prefix_hash(stripped) == canonical_prefix_hash(msgs)
+
+    def test_untagged_pre_168_and_tool_use_signature_defense_in_depth(self):
+        pre_168_msgs = [
+            {"role": "user", "content": [{"text": "hi"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "reasoningContent": {
+                            "reasoningText": {"text": "legacy", "signature": "sig-old"}
+                        }
+                    },
+                    {
+                        "toolUse": {
+                            "toolUseId": "t1",
+                            "name": "read",
+                            "input": {},
+                            "reasoningSignature": b"gem-sig",
+                        }
+                    },
+                ],
+            },
+        ]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = convert_history(
+                pre_168_msgs,
+                "google/gemini-2.5-pro",
+                "litellm/openrouter/anthropic/claude-sonnet-4",
+            )
+        assert _reasoning_blocks(out) == []
+        assert "reasoningSignature" not in out[1]["content"][1]["toolUse"]
+
+
+class TestOpenAI3xAndBridgeCompatibility:
+    """Verify openai >=3.51.0 (3.61.0) across resolve, discovery, and meta paths (D-01)."""
+
+    def test_openai_3x_resolve_and_config(self, monkeypatch):
+        import openai
+        from packaging.version import Version
+        from strands.models.openai import OpenAIModel
+        from strands.models.openai_responses import OpenAIResponsesModel
+
+        from strands_code_cli.model.resolve import (
+            build_meta_model,
+            configure_base_url_for_model,
+            configure_openai_for_model,
+            resolve_harness_model,
+        )
+
+        assert Version(openai.__version__) >= Version("3.51.0")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-3x")
+        monkeypatch.setenv("MODEL_API_KEY", "meta-test-3x")
+
+        m_resp = resolve_harness_model("openai/gpt-5.4", effort="high", caching=False)
+        assert isinstance(m_resp, OpenAIResponsesModel)
+        configure_openai_for_model("openai/gpt-5.4", m_resp)
+
+        m_chat = resolve_harness_model(
+            "openai/gpt-5.4", base_url="https://proxy.example/v1", api_mode="chat"
+        )
+        assert isinstance(m_chat, OpenAIModel)
+        configure_base_url_for_model(
+            "openai/gpt-5.4", m_chat, base_url="https://proxy.example/v1"
+        )
+        assert m_chat.client_args["base_url"] == "https://proxy.example/v1"
+
+        m_meta = build_meta_model("meta/muse-spark-1.3-contributor", effort="high")
+        assert isinstance(m_meta, OpenAIResponsesModel)
+        assert m_meta.client_args["base_url"] == "https://api.meta.ai/v1"
+
+    def test_openai_3x_discovery_and_meta(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import openai
+
+        from strands_code_cli.model.discovery import (
+            _discover_meta_models,
+            _discover_openai_models,
+        )
+
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-3x")
+        monkeypatch.setenv("MODEL_API_KEY", "meta-test-3x")
+        seen_kwargs: list[dict[str, Any]] = []
+
+        class _FakeClient:
+            def __init__(self, **kw):
+                seen_kwargs.append(kw)
+                self.models = SimpleNamespace(
+                    list=lambda: [
+                        SimpleNamespace(id="gpt-5.4"),
+                        SimpleNamespace(id="muse-spark-1.3-contributor"),
+                    ]
+                )
+
+        monkeypatch.setattr(openai, "OpenAI", _FakeClient)
+        oai_ids, oai_ok = _discover_openai_models()
+        meta_ids, meta_ok = _discover_meta_models()
+        assert oai_ok is True
+        assert "openai/gpt-5.4" in oai_ids
+        assert meta_ok is True
+        assert "meta/muse-spark-1.3-contributor" in meta_ids
+        assert len(seen_kwargs) == 2
