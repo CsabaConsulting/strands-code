@@ -540,9 +540,7 @@ def _decide_single_candidate(
             effort_confidence=None,
             tie_break=False,
         )
-        if only.id != current_model and not validate_routed_effort(
-            fast, strategy.candidates
-        ):
+        if not validate_routed_effort(fast, strategy.candidates):
             return (
                 None,
                 "none",
@@ -578,9 +576,7 @@ def _decide_single_candidate(
         effort_confidence=effort_confidence,
         tie_break=False,
     )
-    if only.id != current_model and not validate_routed_effort(
-        fast, strategy.candidates
-    ):
+    if not validate_routed_effort(fast, strategy.candidates):
         return (
             None,
             name,
@@ -712,9 +708,7 @@ def _evaluate_model_answer(
         tie_break=tie_break,
     )
     shrunk = truncated_any or effort_truncated
-    if model_id != current_model and not validate_routed_effort(
-        pick, strategy.candidates
-    ):
+    if not validate_routed_effort(pick, strategy.candidates):
         return True, (
             None,
             name,

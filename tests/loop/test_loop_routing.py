@@ -98,6 +98,7 @@ def _table_result(
 @pytest.fixture(autouse=True)
 def _hermetic_fact_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(loop_mod, "MEMORY_FACT_DIR", tmp_path / "memory")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
 
 def _drive(monkeypatch, prompts, agent, index, model_id, invoke):
@@ -217,15 +218,17 @@ class TestPreTurnHook:
             routing_mod,
             "decide_via_openrouter",
             lambda **kw: _table_result(
-                NOVA_MICRO, probs={HAIKU: 0.15, NOVA_MICRO: 0.85}
+                HAIKU, probs={HAIKU: 0.85, NOVA_MICRO: 0.15}, effort="low"
             ),
         )
         saved: list[str] = []
         _no_persist(monkeypatch, saved)
-        agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
+        agent = SimpleNamespace(
+            messages=[], model="sentinel", _active_effort="low", _session_manager=None
+        )
         index = SessionIndex(tmp_path / "index")
         calls: list = []
-        _drive(monkeypatch, ["hello"], agent, index, NOVA_MICRO, _serving_invoke(calls))
+        _drive(monkeypatch, ["hello"], agent, index, HAIKU, _serving_invoke(calls))
         assert saved == []  # no-op fast path: no switch, no persistence
         assert agent.model == "sentinel"
         assert len(_routed_lines(capsys.readouterr().out)) == 1
@@ -1470,27 +1473,33 @@ class TestSideRouting:
         assert events[0]["engine"] == "resolve"
 
     def test_same_model_pick_skips_resolve_and_still_routes(self, monkeypatch, capsys):
-        # Same-model stay picks never resolve: the hook applies no
-        # switch and no effort, so there is nothing to judge.
+        # Same-model stay picks with matching _active_effort skip resolve cleanly.
         import strands_harness.models as harness_models
 
         def _boom(*args, **kwargs):
-            raise AssertionError("same-model pick must not resolve")
+            raise AssertionError("same-model unchanged-effort pick must not resolve")
 
         monkeypatch.setattr(harness_models, "resolve_model", _boom)
         strategy = _strategy(
             candidates=[
-                RoutingCandidate(id=HAIKU, tier="small", levels=["low", "high"]),
+                RoutingCandidate(id=HAIKU, tier="small", levels=["low"]),
                 RoutingCandidate(id=NOVA_MICRO, tier="tiny", levels=["low"]),
             ]
         )
         events: list = []
-        agent = _side_agent()  # live model resolves to NOVA_MICRO
+        live = SimpleNamespace(config=SimpleNamespace(model_id=HAIKU))
+        agent = SimpleNamespace(
+            messages=[],
+            model=live,
+            _active_effort="low",
+            _harness_kwargs={"model": live, "session": True},
+            _session_manager=None,
+        )
         ctx, builds = _side_ctx(
             monkeypatch,
             agent,
             lambda **kw: _table_result(
-                NOVA_MICRO, probs={HAIKU: 0.15, NOVA_MICRO: 0.85}
+                HAIKU, probs={HAIKU: 0.85, NOVA_MICRO: 0.15}, effort="low"
             ),
             events,
             strategy,
@@ -2069,3 +2078,208 @@ class TestOptInEngineLoopAndBtw:
             CodeactStint(cwd=tmp_path),
         )
         assert (action, message, returned_text) == ("reply", "boom red", "/bad")
+
+
+class TestPhase27SameModelEffort:
+    def test_single_candidate_effort_shifts_apply_switch_without_history_churn(
+        self, tmp_path, monkeypatch
+    ):
+        strategy = _strategy(
+            candidates=[RoutingCandidate(id=HAIKU, levels=["low", "high", "off"])]
+        )
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
+        planned = iter(["low", "high", "high", "off"])
+
+        def _fake_effort(**_kw):
+            lvl = next(planned)
+            probs = {k: (0.8 if k == lvl else 0.1) for k in ("low", "high", "off")}
+            return EngineResult(
+                answers={
+                    "pick_effort": {
+                        "type": "choice",
+                        "choice": lvl,
+                        "probabilities": probs,
+                        "confidence": 0.9,
+                    }
+                },
+                input_tokens=10,
+                output_tokens=2,
+                cost=0.0001,
+                model="cheap/decider",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_effort)
+        switches: list[tuple[str, str, str | None]] = []
+
+        def _spy_switch(agent, new_string, default=None, *, effort=None, **_kw):
+            switches.append((new_string, default, effort))
+            agent.model = SimpleNamespace(
+                config=SimpleNamespace(model_id=new_string), _effort=effort
+            )
+            return (agent.model, new_string)
+
+        monkeypatch.setattr(loop_routing_mod, "apply_switch", _spy_switch)
+        monkeypatch.setattr(
+            loop_routing_mod,
+            "apply_model_action",
+            lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("same-model effort must not call apply_model_action")
+            ),
+        )
+        saves: list = []
+        rich = SimpleNamespace(save=lambda p: saves.append(p))
+        agent = SimpleNamespace(messages=[], model="initial", _session_manager=None)
+        index = SessionIndex(tmp_path / "index")
+        events: list = []
+
+        for expected in ("low", "high", "high", "off"):
+            served = loop_routing_mod._route_pre_turn(
+                agent,
+                current_model=HAIKU,
+                ask_text="work",
+                rich=rich,
+                index=index,
+                session_id="s1",
+                stash_path=tmp_path / "rich.json",
+                routing=RoutingState(initial="on"),
+                routing_events=events,
+            )
+            assert served == HAIKU
+            assert agent._active_effort == expected
+
+        assert switches == [
+            (HAIKU, HAIKU, "low"),
+            (HAIKU, HAIKU, "high"),
+            (HAIKU, HAIKU, "off"),
+        ]
+        assert saves == []
+        assert [e["effort"] for e in events] == ["low", "high", "high", "off"]
+
+    def test_multi_candidate_same_model_effort_shift_applies_and_tracks_active_effort(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: _strategy()
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **kw: _table_result(
+                HAIKU,
+                probs={HAIKU: 0.9, NOVA_MICRO: 0.1},
+                effort="high",
+                effort_probs={"low": 0.2, "high": 0.8},
+            ),
+        )
+        switches: list[str | None] = []
+
+        def _spy_switch(agent, new_string, default=None, *, effort=None, **_kw):
+            switches.append(effort)
+            agent.model = SimpleNamespace(config=SimpleNamespace(model_id=new_string))
+            return (agent.model, new_string)
+
+        monkeypatch.setattr(loop_routing_mod, "apply_switch", _spy_switch)
+        monkeypatch.setattr(
+            loop_routing_mod,
+            "apply_model_action",
+            lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("same-model effort must not call apply_model_action")
+            ),
+        )
+        agent = SimpleNamespace(
+            messages=[], model="initial", _active_effort="low", _session_manager=None
+        )
+        events: list = []
+        served = loop_routing_mod._route_pre_turn(
+            agent,
+            current_model=HAIKU,
+            ask_text="deep refactor",
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=RoutingState(initial="on"),
+            routing_events=events,
+        )
+        assert served == HAIKU
+        assert switches == ["high"]
+        assert agent._active_effort == "high"
+        assert events[0]["held"] is False
+
+    def test_same_model_effort_holds_cleanly_on_resolve_failure(
+        self, monkeypatch, capsys
+    ):
+        def _boom(*_a, **_k):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(loop_routing_mod, "apply_switch", _boom)
+        agent = SimpleNamespace(
+            messages=[], model="orig", _active_effort="low", _session_manager=None
+        )
+        events: list = []
+        pick_high = routing_strategy_mod.RoutingPick(
+            model=HAIKU,
+            effort="high",
+            model_confidence=None,
+            effort_confidence=0.9,
+            tie_break=False,
+        )
+        ok_err = loop_routing_mod._apply_same_model_effort(
+            agent, pick_high, _strategy(), HAIKU, "openrouter", (1, 1, None), events
+        )
+        assert ok_err is False
+        assert agent.model == "orig"
+        assert agent._active_effort == "low"
+        assert events[-1]["held"] is True
+        assert events[-1]["engine"] == "resolve"
+        assert "resolve failed" in " ".join(capsys.readouterr().out.split())
+
+    def test_same_model_effort_holds_cleanly_on_unsupported(self, capsys):
+        agent = SimpleNamespace(
+            messages=[], model="orig", _active_effort="low", _session_manager=None
+        )
+        events: list = []
+        pick_bad = routing_strategy_mod.RoutingPick(
+            model=HAIKU,
+            effort="max",
+            model_confidence=None,
+            effort_confidence=0.9,
+            tie_break=False,
+        )
+        ok_unsup = loop_routing_mod._apply_same_model_effort(
+            agent, pick_bad, _strategy(), HAIKU, "openrouter", (2, 1, None), events
+        )
+        assert ok_unsup is False
+        assert agent._active_effort == "low"
+        assert events[-1]["held"] is True
+        assert events[-1]["engine"] == "openrouter"
+        assert "unsupported" in capsys.readouterr().out
+
+    def test_explicit_model_switch_clears_active_effort(self, tmp_path, monkeypatch):
+        from strands_code_cli.loop.history import RichHistory
+
+        agent = SimpleNamespace(
+            messages=[], model="sentinel", _active_effort="high", _session_manager=None
+        )
+        monkeypatch.setattr(
+            loop_mod.loop_history_mod,
+            "apply_model_action",
+            lambda *a, **k: (HAIKU, f"Switched to {HAIKU}"),
+        )
+        monkeypatch.setattr(ProviderConfig, "save_model_choice", lambda self, m: None)
+        monkeypatch.setattr(loop_mod, "_finish_model_switch", lambda *a, **k: None)
+        out_model = loop_mod._handle_model_switch_action(
+            agent,
+            "model",
+            HAIKU,
+            current_model=SONNET,
+            rich=RichHistory(),
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=None,
+        )
+        assert out_model == HAIKU
+        assert agent._active_effort is None

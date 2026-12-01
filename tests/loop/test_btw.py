@@ -2323,3 +2323,114 @@ class TestBtwErrorCancelAndClearHygiene:
         with pytest.raises(BaseException) as exc_info:
             loop_mod._handle_turn_attempt_exception(SystemExit(2), btw, "m", [])
         assert isinstance(exc_info.value, SystemExit)
+
+
+class TestPhase27BtwSameModelEffortAndEndpoint:
+    def test_btw_same_model_changed_effort_rebuilds_model_and_sets_effort(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.loop.routing_hook as loop_routing_mod
+        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
+        from strands_code_cli.routing.strategy import (
+            RoutingCandidate,
+            RoutingEngine,
+            RoutingState,
+            RoutingStrategy,
+        )
+        from strands_code_cli.routing.transports import EngineResult
+
+        haiku = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        strategy = RoutingStrategy(
+            candidates=[RoutingCandidate(id=haiku, levels=["low", "high"])],
+            directives="x",
+            engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider"),
+        )
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **kw: EngineResult(
+                answers={
+                    "pick_effort": {
+                        "type": "choice",
+                        "choice": "high",
+                        "probabilities": {"low": 0.1, "high": 0.9},
+                        "confidence": 0.9,
+                    }
+                },
+                input_tokens=10,
+                output_tokens=2,
+                cost=0.0001,
+                model="cheap/decider",
+            ),
+        )
+        sentinel = object()
+        monkeypatch.setattr(
+            loop_routing_mod, "_resolve_side_routed_model", lambda pick, kw: sentinel
+        )
+        builds: list = []
+        monkeypatch.setattr(
+            loop_mod,
+            "build_btw_agent",
+            lambda kw, hist, q: (
+                builds.append((dict(kw), hist, q)) or (SimpleNamespace(), [])
+            ),
+        )
+        live = SimpleNamespace(config=SimpleNamespace(model_id=haiku))
+        agent = SimpleNamespace(
+            messages=[],
+            model=live,
+            _active_effort="low",
+            _harness_kwargs={"model": live, "session": True},
+        )
+        events: list = []
+        ctx = loop_mod._btw_context_for(
+            agent, routing=RoutingState(initial="on"), routing_events=events
+        )
+        ctx.build("deep question")
+        assert len(builds) == 1
+        assert builds[0][0]["model"] is sentinel
+        assert builds[0][0]["effort"] == "high"
+        assert events[0]["held"] is False and events[0]["effort"] == "high"
+
+    def test_resolve_side_routed_model_preserves_chat_mode_under_openai_base_url(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.routing_hook as loop_routing_mod
+        from strands_code_cli.routing.strategy import RoutingPick
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://custom.oai.example/v1")
+        seen: list[dict] = []
+
+        def _fake_resolve(model_ref, default=None, **kwargs):
+            seen.append({"model_ref": model_ref, **kwargs})
+            return SimpleNamespace(model_id=model_ref)
+
+        monkeypatch.setattr(loop_routing_mod, "resolve_harness_model", _fake_resolve)
+        loop_routing_mod._resolve_side_routed_model(
+            RoutingPick(
+                model="openai/gpt-5",
+                effort="low",
+                model_confidence=0.9,
+                effort_confidence=0.8,
+                tie_break=False,
+            ),
+            {"_api_mode": "chat"},
+        )
+        loop_routing_mod._resolve_side_routed_model(
+            RoutingPick(
+                model="anthropic/claude-haiku-4-5",
+                effort="low",
+                model_confidence=0.9,
+                effort_confidence=0.8,
+                tie_break=False,
+            ),
+            {"_api_mode": "chat"},
+        )
+        assert seen[0]["base_url"] is None and seen[0]["api_mode"] == "chat"
+        assert seen[1]["base_url"] is None and seen[1]["api_mode"] is None

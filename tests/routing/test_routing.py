@@ -942,7 +942,7 @@ class TestEngineChain:
         assert engine == "openrouter"
         assert detail == f"picked candidate {HAIKU} advertises no levels"
 
-    def test_same_model_pick_skips_effort_validation(self, monkeypatch):
+    def test_same_model_pick_enforces_effort_validation(self, monkeypatch):
         def _fake(request):
             return _json_response(
                 _route_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
@@ -952,10 +952,9 @@ class TestEngineChain:
         pick, engine, _, detail = decide(
             _strategy(), current_model=NOVA_MICRO, side=False, ask="hi"
         )
-        assert pick is not None and pick.model == NOVA_MICRO
-        assert pick.effort == "low"
+        assert pick is None
         assert engine == "openrouter"
-        assert detail == ""
+        assert "unsupported" in detail
 
     def test_registry_orders_openrouter_first(self):
         assert _ENGINE_REGISTRY and _ENGINE_REGISTRY[0][0] == "openrouter"
@@ -1020,15 +1019,21 @@ class TestEngineChain:
             if step is not None:
                 return step
             return _json_response(
-                _route_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
+                _route_payload(choice=HAIKU, probs={HAIKU: 0.9, NOVA_MICRO: 0.1})
             )
 
+        strategy = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, tier="small", levels=["low"]),
+                RoutingCandidate(id=NOVA_MICRO, tier="tiny", levels=["low"]),
+            ]
+        )
         _mock_httpx(monkeypatch, _fake)
         pick, engine, _, detail = decide(
-            _strategy(), current_model=NOVA_MICRO, side=False, ask="hi"
+            strategy, current_model=NOVA_MICRO, side=False, ask="hi"
         )
         assert len(calls) == 2  # initial plus the one retry, then route
-        assert pick is not None and pick.model == NOVA_MICRO
+        assert pick is not None and pick.model == HAIKU
         assert pick.effort == "low" and pick.effort_confidence is None
         assert engine == "openrouter"
         assert detail == ""
@@ -3308,6 +3313,58 @@ class TestPhase27OpenRouterKeylessSkip:
         assert engine == "local"
         assert usage == (0, 0, None)
         assert detail == "local unready (daemon version or tag not ready)"
+
+
+class TestPhase27UnconditionalEffortValidation:
+    def test_single_candidate_one_level_rejects_unsupported_effort_on_current_model(
+        self,
+    ):
+        strategy = _strategy(
+            candidates=[RoutingCandidate(id=NOVA_MICRO, levels=["low"])]
+        )
+        pick, engine, _, detail = decide(
+            strategy, current_model=NOVA_MICRO, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "none"
+        assert detail == f"effort 'low' unsupported by {NOVA_MICRO}"
+
+    def test_single_candidate_multi_level_rejects_unsupported_effort_on_current_model(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        _mock_httpx(
+            monkeypatch,
+            lambda _req: _json_response(
+                _effort_payload("max", {"low": 0.1, "max": 0.9})
+            ),
+        )
+        strategy = _strategy(
+            candidates=[RoutingCandidate(id=HAIKU, levels=["low", "high"])]
+        )
+        pick, engine, _, detail = decide(
+            strategy, current_model=HAIKU, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "openrouter"
+        assert detail == f"effort 'max' unsupported by {HAIKU}"
+
+    def test_multi_candidate_rejects_unsupported_effort_on_current_model(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        _mock_httpx(
+            monkeypatch,
+            lambda _req: _json_response(
+                _route_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
+            ),
+        )
+        pick, engine, _, detail = decide(
+            _strategy(), current_model=NOVA_MICRO, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "openrouter"
+        assert detail == f"effort 'low' unsupported by {NOVA_MICRO}"
 
 
 def _pick_live_llm_model() -> str | None:

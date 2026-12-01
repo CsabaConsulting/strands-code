@@ -1198,6 +1198,7 @@ def _handle_model_switch_action(
         print_plain(console, reply)
         if resolved_id is not None:
             current_model = message
+            loop_routing_mod._set_active_effort(agent, None)
             _clear_agent_base_url_on_provider_change(agent, message)
             try:
                 ProviderConfig.load().save_model_choice(message)

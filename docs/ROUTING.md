@@ -50,17 +50,23 @@ exactly as before.
 
 1. Run `/route setup` and follow the guided flow: scope, an ordered
    engines list across all 5 engines (`native`, `decisions_api`, `openrouter`,
-   `local`, `llm`), candidate picks from the live OpenRouter chat catalog,
+   `local`, `llm`), candidate picks from the live OpenRouter chat catalog
+   (automatically prefixed with `litellm/openrouter/` for harness resolution
+   and populated with default `levels` derived from each candidate's supported
+   reasoning efforts, or `["off"]` for non-reasoning/aggregator targets),
    model ids for the listed engines only (an explicit decision-model
    choice from the separate decisions catalog, your Ollama tag, the
    pinned Jev list, or `llm_model`), then your directives. Setup auto-detects
    available keys — proposing `native` when `TYPESAFE_API_KEY` is set and
    `decisions_api` when `JEV_API_KEY` is set, alongside `openrouter` and
    `local` — and an empty line accepts the proposal.
-2. Run `/route validate` to check the written file.
-3. Ask normally — each ask routes pre-turn. `/route off` disables routing for
-   the session; `/route on` re-enables it; `/route status` reports the toggle
-   plus the winning strategy file.
+2. Run `/route validate` to check the written file (candidates require
+   non-empty, unique `levels`, unique IDs, and resolvable provider prefixes).
+3. Ask normally — each ask routes pre-turn, including live same-model and
+   single-candidate effort updates (`agent.model` and `/btw` side spawns)
+   and unconditional effort validation against the target model. `/route off`
+   disables routing for the session; `/route on` re-enables it; `/route status`
+   reports the toggle plus the winning strategy file.
 
 ## Native engine
 
@@ -196,15 +202,18 @@ Manual file edits are allowed and expected — the schema is plain YAML:
   `engine` (mapping), `quiet` (true/false), `tie_margin` and
   `confidence_threshold` (0..1 numbers; omit to inherit the defaults).
   Unknown top-level keys are ignored with a warning.
-- Each candidate needs `id` plus optional `tier`, `note`, `levels`,
-  `criteria`, and `benchmarks`. `criteria` is the prose the decision
+- Each candidate needs `id` plus non-empty unique `levels` (and optional
+  `tier`, `note`, `criteria`, `benchmarks`; `load_strategy()` also
+  order-preservingly deduplicates any duplicate candidate IDs or `levels`).
+  `criteria` is the prose the decision
   call judges (cost words like "cheapest" plus role notes); without it
   the note, tier, or bare id stands in. Unknown keys skip that entry
   only — `/route validate` reports the skip reason with a fix.
 - `levels` should use the harness effort names (`low`, `medium`, `high`,
-  …); a routed level the model cannot serve holds the current model instead
-  of coercing down. A picked candidate with no levels holds — advertise at
-  least one level per candidate.
+  `off`, …); `validate_routed_effort()` runs unconditionally on every routed
+  pick (including same-model picks) and holds the current model cleanly
+  instead of coercing down when unsupported. A candidate with missing or
+  empty `levels` or an unknown provider prefix fails `/route validate`.
 - `benchmarks` is a user-editable snapshot (`swe_verified`, `lmarena_coding`,
   `aa_index`) stamped with a `pulled:` date; live prices come from the
   catalog at decision time, never from the snapshot.

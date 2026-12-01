@@ -13,7 +13,11 @@ import strands_code_cli.routing.transports as routing_transports_mod
 from strands_code_cli.loop.history import RichHistory, apply_model_action
 from strands_code_cli.loop.metrics import explicit_save
 from strands_code_cli.model.model_switch import scoped_base_url
-from strands_code_cli.model.resolve import resolve_harness_model
+from strands_code_cli.model.resolve import (
+    apply_switch,
+    effective_api_mode_for,
+    resolve_harness_model,
+)
 from strands_code_cli.session.session_index import SessionIndex
 from strands_code_cli.ui.console import console
 from strands_code_cli.ui.output import print_plain
@@ -200,6 +204,20 @@ def _validate_effort_for_pick(
         return False
 
 
+def _active_effort_of(agent: Any) -> str | None:
+    """Return the active routed effort recorded on ``agent`` (None when unset)."""
+    val = getattr(agent, "_active_effort", None)
+    return val if isinstance(val, str) and val else None
+
+
+def _set_active_effort(agent: Any, effort: str | None) -> None:
+    """Record or clear the active routed effort on ``agent``."""
+    try:
+        agent._active_effort = effort
+    except (AttributeError, TypeError):
+        pass
+
+
 def _resolve_side_routed_model(
     pick: routing_strategy_mod.RoutingPick,
     kwargs: dict[str, Any],
@@ -216,7 +234,11 @@ def _resolve_side_routed_model(
             pick.model,
             effort=pick.effort,
             base_url=side_base_url,
-            api_mode=(kwargs.get("_api_mode") if side_base_url is not None else None),
+            api_mode=effective_api_mode_for(
+                pick.model,
+                base_url=side_base_url,
+                api_mode=kwargs.get("_api_mode"),
+            ),
         )
     except Exception:  # noqa: BLE001 — resolve failure holds to the live model
         return None
@@ -335,8 +357,10 @@ def _apply_side_pick(
     usage: tuple[int, int, float | None],
     routing_events: list | None,
 ) -> bool:
-    """Validate effort and resolve side model when ``pick.model != current_model``."""
-    if pick.model == current_model:
+    """Validate effort and resolve side model when model or effort changes."""
+    if pick.model == current_model and pick.effort == _active_effort_of(
+        kwargs.get("_parent_agent")
+    ):
         return True
     if not _validate_effort_for_pick(pick, strategy, current_model):
         _record_held_event(
@@ -366,6 +390,79 @@ def _apply_side_pick(
     return True
 
 
+def _hold_main_pick(
+    routing_events: list | None,
+    *,
+    strategy: routing_strategy_mod.RoutingStrategy,
+    current_model: str,
+    event_engine: str,
+    decision_engine: str,
+    usage: tuple[int, int, float | None],
+    detail: str,
+) -> None:
+    """Record a held main-turn routing event and print the formatted hold line."""
+    _record_held_event(
+        routing_events,
+        strategy=strategy,
+        side=False,
+        current_model=current_model,
+        engine=event_engine,
+        decision_engine=decision_engine,
+        usage=usage,
+    )
+    print_plain(
+        console,
+        routing_questions_mod.format_hold_line(current=current_model, detail=detail),
+    )
+
+
+def _apply_same_model_effort(
+    agent: Any,
+    pick: routing_strategy_mod.RoutingPick,
+    strategy: routing_strategy_mod.RoutingStrategy,
+    current_model: str,
+    engine: str,
+    usage: tuple[int, int, float | None],
+    routing_events: list | None,
+) -> bool:
+    """Apply a same-model routed effort change directly on ``agent.model`` (D-01)."""
+    if not _validate_effort_for_pick(pick, strategy, current_model):
+        logger.warning(
+            "Routed effort %r unsupported by %s; holding %s",
+            pick.effort,
+            pick.model,
+            current_model,
+        )
+        _hold_main_pick(
+            routing_events,
+            strategy=strategy,
+            current_model=current_model,
+            event_engine=engine,
+            decision_engine=engine,
+            usage=usage,
+            detail=f"effort {pick.effort!r} unsupported by {pick.model}",
+        )
+        return False
+    try:
+        apply_switch(agent, pick.model, pick.model, effort=pick.effort)
+    except Exception as exc:  # noqa: BLE001 — switch-first: live model untouched
+        logger.warning(
+            "Same-model effort resolve failed (%s); holding %s", exc, current_model
+        )
+        _hold_main_pick(
+            routing_events,
+            strategy=strategy,
+            current_model=current_model,
+            event_engine="resolve",
+            decision_engine=engine,
+            usage=usage,
+            detail="resolve failed",
+        )
+        return False
+    _set_active_effort(agent, pick.effort)
+    return True
+
+
 def _apply_routed_pick(
     agent: Any,
     pick: routing_strategy_mod.RoutingPick,
@@ -387,21 +484,14 @@ def _apply_routed_pick(
             pick.model,
             current_model,
         )
-        _record_held_event(
+        _hold_main_pick(
             routing_events,
             strategy=strategy,
-            side=False,
             current_model=current_model,
-            engine=engine,
+            event_engine=engine,
             decision_engine=engine,
             usage=usage,
-        )
-        print_plain(
-            console,
-            routing_questions_mod.format_hold_line(
-                current=current_model,
-                detail=f"effort {pick.effort!r} unsupported by {pick.model}",
-            ),
+            detail=f"effort {pick.effort!r} unsupported by {pick.model}",
         )
         return (current_model, False)
     try:
@@ -426,23 +516,60 @@ def _apply_routed_pick(
         index.set_model(session_id, current_model)
         if rich is not None and stash_path is not None:
             rich.save(stash_path)
+        _set_active_effort(agent, pick.effort)
         return (current_model, True)
-    _record_held_event(
+    _hold_main_pick(
         routing_events,
         strategy=strategy,
-        side=False,
         current_model=current_model,
-        engine="resolve",
+        event_engine="resolve",
         decision_engine=engine,
         usage=usage,
-    )
-    print_plain(
-        console,
-        routing_questions_mod.format_hold_line(
-            current=current_model, detail="resolve failed"
-        ),
+        detail="resolve failed",
     )
     return (current_model, False)
+
+
+def _apply_pick_for_turn(
+    agent: Any,
+    pick: routing_strategy_mod.RoutingPick,
+    strategy: routing_strategy_mod.RoutingStrategy,
+    current_model: str,
+    rich: RichHistory | None,
+    index: SessionIndex,
+    session_id: str,
+    stash_path: Path | None,
+    engine: str,
+    usage: tuple[int, int, float | None],
+    routing_events: list | None,
+) -> tuple[str, bool]:
+    """Apply cross-model or same-model effort changes for one pre-turn pick (D-01)."""
+    if pick.model != current_model:
+        return _apply_routed_pick(
+            agent,
+            pick,
+            strategy,
+            current_model,
+            rich,
+            index,
+            session_id,
+            stash_path,
+            engine,
+            usage,
+            routing_events,
+        )
+    if pick.effort == _active_effort_of(agent):
+        return (current_model, True)
+    ok = _apply_same_model_effort(
+        agent,
+        pick,
+        strategy,
+        current_model,
+        engine,
+        usage,
+        routing_events,
+    )
+    return (current_model, ok)
 
 
 def _print_routed_note(
@@ -504,21 +631,19 @@ def _route_pre_turn(
     if pick is None:
         return current_model
     prev_model = current_model
-    applied = True
-    if pick.model != current_model:
-        current_model, applied = _apply_routed_pick(
-            agent,
-            pick,
-            strategy,
-            current_model,
-            rich,
-            index,
-            session_id,
-            stash_path,
-            engine,
-            usage,
-            routing_events,
-        )
+    current_model, applied = _apply_pick_for_turn(
+        agent,
+        pick,
+        strategy,
+        current_model,
+        rich,
+        index,
+        session_id,
+        stash_path,
+        engine,
+        usage,
+        routing_events,
+    )
     if applied:
         _record_routing_event(
             routing_events,

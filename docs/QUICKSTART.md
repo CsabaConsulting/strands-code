@@ -102,7 +102,10 @@ strands-code --model openai/gpt-6.2-sol   # or omit --model to auto-pick from en
   Harness features (`effort`, prompt caching, native `web_search`, and `web_fetch`)
   remain active and `base_url` is post-applied on `client_args`. Set
   `api_mode: chat` only for legacy Chat-Completions-only gateways (builds
-  `OpenAIModel` with the `openai/` prefix stripped).
+  `OpenAIModel` with the `openai/` prefix stripped) — `api_mode: chat` is
+  preserved consistently whether the endpoint comes from `config.yaml`
+  `base_url` or the `OPENAI_BASE_URL` env var across launch, `/model`, `/btw`,
+  routing, and `subagent`.
 - **Mannerisms & API extras:**
   - `configure_openai_for_model()` strips `reasoning.effort` on non-reasoning
     models (`gpt-4o`, `gpt-4.1*`, `gpt-4-turbo`, `chat-latest`, `gpt-3.5*`) and
@@ -113,9 +116,13 @@ strands-code --model openai/gpt-6.2-sol   # or omit --model to auto-pick from en
     `prompt_cache_options`, `use_native_token_count`) work via `params` / SDK
     model config; see upstream `#3389` for stateless encrypted reasoning item
     replay across client-side `OpenAIResponsesModel` turns.
-  - `/model` discovery lists only Responses-capable chat/reasoning models
-    (filtering out embeddings, Whisper/TTS/audio/transcribe/realtime,
-    DALL-E/gpt-image, Sora, moderation, and legacy completions).
+  - `/model` discovery lists Responses-capable chat/reasoning models on the
+    public OpenAI API (filtering out embeddings, Whisper/TTS/audio/transcribe/realtime,
+    DALL-E/gpt-image, Sora, moderation, and legacy completions), and preserves
+    non-OpenAI chat model IDs (such as `Qwen/...` or `meta-llama/...`) when
+    `base_url` / `OPENAI_BASE_URL` points at a custom OpenAI-compatible host
+    (similarly, `ANTHROPIC_BASE_URL` and `META_BASE_URL` env fallbacks work for
+    custom Anthropic and Meta discovery).
 
 ### Anthropic (zero AWS required)
 
@@ -233,15 +240,21 @@ export OPENROUTER_API_KEY="<key>"
 strands-code --model litellm/openrouter/anthropic/claude-sonnet-4.6
 ```
 
-Custom OpenAI-compatible endpoints read two env vars (never stored in the repo):
+Custom OpenAI-compatible and LiteLLM gateway endpoints read two env vars (never
+stored in the repo; `LITELLM_BASE_URL` also authorizes keyless
+`--model litellm/openrouter/...` launches):
 
 ```bash
 export LITELLM_BASE_URL="https://openrouter.ai/api/v1"
 export LITELLM_API_KEY="<key>"
 ```
 
-then `/model litellm/openrouter/<vendor>/<model>`. Local Ollama runs without API
-keys via `--model ollama/<model>` (or `--model litellm/ollama_chat/<model>`).
+then `/model litellm/openrouter/<vendor>/<model>`. On custom `litellm/` gateways,
+`litellm/openrouter/...` checks `OPENROUTER_API_KEY` then `LITELLM_API_KEY`
+(other `litellm/...` models check `LITELLM_API_KEY` then `OPENROUTER_API_KEY`),
+never leaking `OPENAI_API_KEY` and defaulting to `"not-required"` when keyless.
+Local Ollama runs without API keys via `--model ollama/<model>` (or
+`--model litellm/ollama_chat/<model>`).
 
 - **Other multi-model gateways & neocloud aggregators (BYO `base_url`):**
   OpenAI-compatible routers and aggregators — such as **Respan**
