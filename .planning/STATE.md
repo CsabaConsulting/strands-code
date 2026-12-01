@@ -1,15 +1,15 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.1
-current_phase: "27"
-current_phase_name: "Routing Setup, Same-Model Effort & Provider Endpoint Fixes"
-current_plan: 3
-status: complete
-stopped_at: Phase 27 complete (verified, UAT 4/4, SECURED, Nyquist validated)
-last_updated: "2026-12-01T22:14:00Z"
+current_phase: "28"
+current_phase_name: "Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)"
+current_plan: 0
+status: discussed
+stopped_at: Phase 28 context locked (28-CONTEXT.md)
+last_updated: "2026-12-01T22:42:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Completed Phase 27 Nyquist validation and edge-case gap fill (27-VALIDATION.md COMPLIANT, 2324 tests passing)
-state_head: d63fdab
+last_activity_desc: Locked Phase 28 context and design decisions (28-CONTEXT.md, D-01..D-05)
+state_head: 6eced4a
 progress:
   total_phases: 7
   completed_phases: 5
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 27 complete (`27-VERIFICATION.md` PASSED, `27-UAT.md` 4/4, `27-SECURITY.md` SECURED, `27-VALIDATION.md` COMPLIANT) — ready for `/gsd-discuss-phase 28`
+**Current focus:** Phase 28 (`28-CONTEXT.md` locked, `D-01`..`D-05`) — ready for `/gsd-plan-phase 28`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 27 (Routing Setup, Same-Model Effort & Provider Endpoint Fixes) — Complete
-Plan: 3 of 3 in Phase 27
-Status: Complete (`27-VERIFICATION.md` PASSED; `27-UAT.md` 4/4; `27-SECURITY.md` SECURED; `27-VALIDATION.md` COMPLIANT)
-Last activity: 2026-12-01 — Completed Phase 27 Nyquist validation & gap-fill (`2,324` default tests + `153` rig/hygiene tests green)
+Phase: 28 (Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)) — Discussed
+Plan: 0 of TBD
+Status: Context locked (`28-CONTEXT.md`)
+Last activity: 2026-12-01 — Locked Phase 28 context and design decisions (`28-CONTEXT.md`, `D-01`..`D-05`)
 
 Progress: [███████░░░] 71%
 
@@ -51,6 +51,7 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 - **Phase 25.1 (`D-01`..`D-05`):** Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` + Dependabot `#23`–`#26` (including `openai 3.51.0`), strict `"manage_background_task"` rename (`#6528`), defense-in-depth signature stripping + `providerData` preservation (`#6608`), and keep `pydantic-monty==0.0.23` via upstream harness pin.
 - **Phase 26 (`D-01`..`D-05`):** Closed all 8 sandbox `box init`, skills marketplace/registry, and slash-dispatch findings (`SANDBOX-03`, `SKILL-05`, `DISP-01`) across `sandbox/{providers,render}.py`, `memory/{_github,skills,_lock}.py`, `dispatch/{skills_cmd,memory_cmd}.py`, `loop/{memory_review,core}.py`, and `docs/QUICKSTART.md` + `strands-agents/box v0.3.3` compatibility verification; archived `2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md`.
 - **Phase 27 (`D-01`..`D-05`):** Closed all 11 routing setup, same-model effort, and provider endpoint findings (`ROUTE-04`, `ROUTE-05`, `MODEL-10`) across `routing/{core,strategy,validate}.py`, `loop/{routing_hook,core,subagent}.py`, `dispatch/{route_setup,model_picker}.py`, `model/{credentials,resolve,provider_id,model_capabilities,discovery}.py`, `entry/{main,first_run}.py`, and `docs/{ROUTING,QUICKSTART}.md`; archived both Phase 27 todos (`27-VERIFICATION.md` PASSED).
+- **Phase 28 (`D-01`..`D-05`):** Locked single declarative capability table + `model-capabilities.yaml` (`images`/`documents`/`effort_levels`) + Meta bypass closure + `MODEL_LIMITS` OpenAI alignment (`D-01`), zero-file-read `inspect_turn_attachments()` (`D-02`), 80% `AUTO_COMPACT_PCT` + modality deterministic pre-filtering via `RoutingTurnSignals` (`D-03`), 1-survivor single-candidate & 0-survivor hold behavior (`D-04`), and context-only pre-filtering for `/btw` (`D-05`).
 
 ### Pending Todos
 
@@ -65,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T22:14:00Z
-Stopped at: Phase 27 complete (verified, UAT 4/4, SECURED, Nyquist validated)
-Resume file: None — Run /gsd-discuss-phase 28 next
+Last session: 2026-12-01T22:42:00Z
+Stopped at: Phase 28 context locked (28-CONTEXT.md)
+Resume file: None — Run /gsd-plan-phase 28 next
