@@ -1912,3 +1912,53 @@ class TestPhase26BoxInitFixes:
                 "TRUE",
             )
         ]
+
+    def test_uv_symlinked_cli_venv_tools_can_read_cli_venv_readonly(
+        self, tmp_path, monkeypatch
+    ):
+        home = tmp_path / "home"
+        uv_py = (
+            home
+            / ".local"
+            / "share"
+            / "uv"
+            / "python"
+            / "cpython-3.12"
+            / "bin"
+            / "python3.12"
+        )
+        uv_py.parent.mkdir(parents=True)
+        uv_py.write_text("#!/bin/sh\n", encoding="utf-8")
+        uv_py.chmod(0o755)
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, home)
+
+        repo = tmp_path / "target_repo"
+        (repo / ".venv" / "bin").mkdir(parents=True)
+        for name in ("pytest", "ruff"):
+            p = repo / ".venv" / "bin" / name
+            p.write_text("#!/bin/sh\n", encoding="utf-8")
+            p.chmod(0o755)
+
+        cli_venv = tmp_path / "cli_venv"
+        (cli_venv / "bin").mkdir(parents=True)
+        (cli_venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
+        cli_py = cli_venv / "bin" / "python"
+        cli_py.symlink_to(uv_py)
+        for name in ("strands-code", "pytest", "ruff", "uv"):
+            p = cli_venv / "bin" / name
+            p.write_text(f"#!{cli_py}\n", encoding="utf-8")
+            p.chmod(0o755)
+
+        res = init_box_config(
+            repo,
+            python_executable=cli_py,
+            home=home,
+            env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        )
+        parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
+        cli_read = str(cli_venv.resolve())
+        for name in ("pytest", "ruff", "uv"):
+            tool_tbl = parsed["tool"][name]
+            assert tool_tbl["command"] == [str((cli_venv / "bin" / name).resolve())]
+            assert cli_read in tool_tbl["filesystem"]["read"]
+            assert cli_read not in tool_tbl["filesystem"]["write"]

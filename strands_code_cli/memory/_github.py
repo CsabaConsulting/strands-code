@@ -100,9 +100,7 @@ def _has_invalid_git_ref_chars(ref: str) -> bool:
         has_unsafe_chars(ref)
         or ".." in ref
         or any(ch in ref for ch in ("\\", "?", "#", "@{"))
-        or ref.startswith("/")
-        or ref.endswith("/")
-        or "//" in ref
+        or any(seg in ("", ".") for seg in ref.split("/"))
     )
 
 

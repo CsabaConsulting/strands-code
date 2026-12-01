@@ -102,7 +102,7 @@ def _tool_read_dirs(tool_name: str, runtime: Mapping[str, Any]) -> list[Path]:
     tool_read: list[Path] = [ws]
     if tool_name not in ("pytest", "ruff", "uv"):
         return tool_read
-    cands: list[Path | None] = [runtime.get("venv_dir")]
+    cands: list[Path | None] = [runtime.get("venv_dir"), runtime.get("cli_venv_dir")]
     if tool_name == "pytest":
         cands.extend(
             [
