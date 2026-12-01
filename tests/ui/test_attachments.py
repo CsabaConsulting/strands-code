@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import builtins
+import os
 import subprocess
 from pathlib import Path
 
@@ -689,3 +691,175 @@ class TestTokenResolutionAndSecurityFloor:
         )
         assert out_sib is None and err_sib is not None
         assert "outside the allowed roots" in err_sib
+
+
+class TestInspectTurnAttachments:
+    def test_inspect_detects_images_docs_and_text_without_file_reads(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (ws / "photo.jpg").write_bytes(b"\xff\xd8\xff")
+        (ws / "pic.webp").write_bytes(b"RIFF")
+        (ws / "spec.pdf").write_bytes(b"%PDF-1.4")
+        (ws / "report.docx").write_bytes(b"PK\x03\x04")
+        (ws / "sheet.xlsx").write_bytes(b"PK\x03\x04")
+        notes_bytes = b"def hello():\n    return 'world-payload-123'\n"
+        (ws / "notes.py").write_bytes(notes_bytes)
+
+        def _forbid(*_args, **_kwargs):
+            raise AssertionError("pre-routing inspection must not read file bytes")
+
+        raw_ask = "check @shot.png and @spec.pdf and @notes.py"
+        with monkeypatch.context() as mp:
+            mp.setattr(builtins, "open", _forbid)
+            mp.setattr(os, "open", _forbid)
+            mp.setattr(Path, "read_bytes", _forbid)
+            mp.setattr(Path, "read_text", _forbid)
+
+            img_only = attachments.inspect_turn_attachments("see @photo.jpg", cwd=ws)
+            webp_only = attachments.inspect_turn_attachments("see @pic.webp", cwd=ws)
+            doc_only = attachments.inspect_turn_attachments("read @spec.pdf", cwd=ws)
+            docx_only = attachments.inspect_turn_attachments(
+                "read @report.docx", cwd=ws
+            )
+            xlsx_only = attachments.inspect_turn_attachments("read @sheet.xlsx", cwd=ws)
+            combined = attachments.inspect_turn_attachments(raw_ask, cwd=ws)
+
+        assert img_only == attachments.TurnAttachmentSignals(
+            has_images=True, has_documents=False, estimated_text_tokens=0
+        )
+        assert webp_only == attachments.TurnAttachmentSignals(
+            has_images=True, has_documents=False, estimated_text_tokens=0
+        )
+        assert doc_only == attachments.TurnAttachmentSignals(
+            has_images=False, has_documents=True, estimated_text_tokens=0
+        )
+        assert docx_only == attachments.TurnAttachmentSignals(
+            has_images=False, has_documents=True, estimated_text_tokens=0
+        )
+        assert xlsx_only == attachments.TurnAttachmentSignals(
+            has_images=False, has_documents=True, estimated_text_tokens=0
+        )
+        assert combined == attachments.TurnAttachmentSignals(
+            has_images=True,
+            has_documents=True,
+            estimated_text_tokens=len(notes_bytes) // 4,
+        )
+        assert raw_ask == "check @shot.png and @spec.pdf and @notes.py"
+
+    def test_inspect_respects_bounds_and_fail_soft_on_symlinks_and_sensitive_paths(
+        self, tmp_path, monkeypatch
+    ):
+        home = tmp_path / "fakehome"
+        (home / ".ssh").mkdir(parents=True)
+        (home / ".ssh" / "id_rsa").write_text("SECRET_KEY", encoding="utf-8")
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "shot.png").write_bytes(b"\x89PNG")
+        (ws / "empty.txt").write_bytes(b"")
+        (ws / "zero.png").write_bytes(b"")
+        (ws / ".env").write_text("TOKEN=1\n", encoding="utf-8")
+        outside_img = tmp_path / "outside.png"
+        outside_img.write_bytes(b"\x89PNG")
+        (ws / "link.png").symlink_to(outside_img)
+        (ws / "denied.png").write_bytes(b"\x89PNG")
+        (ws / ".agent").mkdir()
+        (ws / ".agent" / "policy.toml").write_text(
+            '[[deny]]\ntool = "read"\npath = "denied.png"\n',
+            encoding="utf-8",
+        )
+        (ws / "huge.txt").write_bytes(
+            b"x" * (attachments.ATTACHMENT_MAX_FILE_BYTES + 1)
+        )
+
+        assert (
+            attachments.inspect_turn_attachments(
+                "check @shot.png", cwd=ws, scan_attachments=False
+            )
+            == attachments.TurnAttachmentSignals()
+        )
+        assert (
+            attachments.inspect_turn_attachments("check @empty.txt", cwd=ws)
+            == attachments.TurnAttachmentSignals()
+        )
+        assert attachments.inspect_turn_attachments(
+            "check @zero.png", cwd=ws
+        ) == attachments.TurnAttachmentSignals(has_images=True)
+        assert (
+            attachments.inspect_turn_attachments(
+                "Explain @dataclass and @missing.png", cwd=ws
+            )
+            == attachments.TurnAttachmentSignals()
+        )
+        assert (
+            attachments.inspect_turn_attachments(
+                "check @link.png @.env @~/.ssh/id_rsa @denied.png @huge.txt", cwd=ws
+            )
+            == attachments.TurnAttachmentSignals()
+        )
+
+        refs = []
+        for idx in range(attachments.ATTACHMENT_MAX_COUNT):
+            (ws / f"f{idx}.txt").write_bytes(b"abcdefgh")
+            refs.append(f"@f{idx}.txt")
+        (ws / "ninth.png").write_bytes(b"\x89PNG")
+        ask_many = " ".join([*refs, "@f0.txt", "@ninth.png"])
+        assert attachments.inspect_turn_attachments(
+            ask_many, cwd=ws
+        ) == attachments.TurnAttachmentSignals(
+            has_images=False,
+            has_documents=False,
+            estimated_text_tokens=attachments.ATTACHMENT_MAX_COUNT * 2,
+        )
+
+    def test_inspect_respects_total_bytes_cap_directory_outside_and_broken_policy(
+        self, tmp_path, monkeypatch
+    ):
+        import strands_code_cli.policy.core as policy_core
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        monkeypatch.setattr(
+            policy_core,
+            "_default_scope_roots",
+            lambda base: [Path(os.path.realpath(base))],
+        )
+
+        (ws / "subdir").mkdir()
+        outside = tmp_path / "outside.png"
+        outside.write_bytes(b"\x89PNG")
+        assert (
+            attachments.inspect_turn_attachments(
+                f"check @subdir @../outside.png @{outside}", cwd=ws
+            )
+            == attachments.TurnAttachmentSignals()
+        )
+
+        chunk = b"a" * attachments.ATTACHMENT_MAX_FILE_BYTES
+        for idx in range(4):
+            (ws / f"big{idx}.txt").write_bytes(chunk)
+        (ws / "overflow.png").write_bytes(b"\x89PNG")
+        sig = attachments.inspect_turn_attachments(
+            "@big0.txt @big1.txt @big2.txt @big3.txt @overflow.png", cwd=ws
+        )
+        assert sig == attachments.TurnAttachmentSignals(
+            has_images=False,
+            has_documents=False,
+            estimated_text_tokens=4 * (attachments.ATTACHMENT_MAX_FILE_BYTES // 4),
+        )
+
+        (ws / ".agent").mkdir()
+        bad_pol = tmp_path / "ext_policy.toml"
+        bad_pol.write_text("", encoding="utf-8")
+        (ws / ".agent" / "policy.toml").symlink_to(bad_pol)
+        (ws / "ok.png").write_bytes(b"\x89PNG")
+        assert (
+            attachments.inspect_turn_attachments("check @ok.png", cwd=ws)
+            == attachments.TurnAttachmentSignals()
+        )

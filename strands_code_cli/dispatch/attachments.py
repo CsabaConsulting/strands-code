@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,16 @@ ATTACHMENT_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 
 ATTACHMENT_MAX_COUNT = 8
 """Maximum distinct file attachments permitted in a single turn."""
+
+
+@dataclass(frozen=True)
+class TurnAttachmentSignals:
+    """Zero-file-read pre-routing attachment modality and size signals (ROUTE-07)."""
+
+    has_images: bool = False
+    has_documents: bool = False
+    estimated_text_tokens: int = 0
+
 
 IMAGE_EXT_FORMATS: dict[str, str] = {
     ".png": "png",
@@ -640,3 +651,100 @@ def prepare_turn_prompt(
     if binary_blocks and not supports_media(current_model):
         return (None, _media_rejection_message(current_model, binary_names))
     return (_format_attached_prompt(agent_text, text_blocks, binary_blocks), None)
+
+
+def _stat_regular_within_bounds(
+    target: Path, total_bytes: int
+) -> tuple[int, int] | None:
+    """Return `(file_size, new_total)` for regular files within attachment byte caps."""
+    try:
+        st = os.lstat(target)
+    except OSError:
+        return None
+    if (
+        not stat.S_ISREG(st.st_mode)
+        or st.st_size < 0
+        or st.st_size > ATTACHMENT_MAX_FILE_BYTES
+    ):
+        return None
+    new_total = total_bytes + st.st_size
+    if new_total > ATTACHMENT_MAX_TOTAL_BYTES:
+        return None
+    return (st.st_size, new_total)
+
+
+def _classify_inspected_target(
+    target: Path, total_bytes: int
+) -> tuple[bool, bool, int, int]:
+    """Classify one resolved attachment via stat + suffix without opening file bytes."""
+    bounded = _stat_regular_within_bounds(target, total_bytes)
+    if bounded is None:
+        return (False, False, total_bytes, 0)
+    file_size, new_total = bounded
+    suffix = target.suffix.lower()
+    if suffix in IMAGE_EXT_FORMATS:
+        return (True, False, new_total, 0)
+    if suffix in BINARY_DOC_EXT_FORMATS:
+        return (False, True, new_total, 0)
+    return (False, False, new_total, file_size // 4)
+
+
+def _collect_inspected_signals(
+    tokens: list[str],
+    real_base: Path,
+    policy: PolicyConfig,
+    raw_cwd: Path,
+) -> TurnAttachmentSignals:
+    """Accumulate attachment modality and size signals across resolved tokens."""
+    roots = tuple(effective_roots(real_base, policy, tool_name="read"))
+    extra_roots = tuple(r for r in roots if r != real_base)
+    seen: set[Path] = set()
+    has_images = False
+    has_documents = False
+    total_bytes = 0
+    text_tokens = 0
+    for tok in tokens:
+        if len(seen) >= ATTACHMENT_MAX_COUNT:
+            break
+        target, err = _resolve_attachment_target(
+            tok,
+            real_base=real_base,
+            roots=roots,
+            extra_roots=extra_roots,
+            policy=policy,
+            raw_cwd=raw_cwd,
+        )
+        if err is not None or target is None or target in seen:
+            continue
+        seen.add(target)
+        is_img, is_doc, total_bytes, tok_est = _classify_inspected_target(
+            target, total_bytes
+        )
+        has_images |= is_img
+        has_documents |= is_doc
+        text_tokens += tok_est
+    return TurnAttachmentSignals(
+        has_images=has_images,
+        has_documents=has_documents,
+        estimated_text_tokens=text_tokens,
+    )
+
+
+def inspect_turn_attachments(
+    raw_ask: str,
+    *,
+    cwd: str | Path | None = None,
+    scan_attachments: bool = True,
+) -> TurnAttachmentSignals:
+    """Inspect `@file` tokens pre-routing via stat and policy checks with zero file reads."""
+    tokens = extract_at_tokens(raw_ask) if scan_attachments else []
+    if not tokens:
+        return TurnAttachmentSignals()
+
+    raw_cwd = Path(cwd or Path.cwd())
+    real_base = Path(os.path.realpath(raw_cwd))
+    policy, pol_err = _load_read_policy(real_base)
+    if pol_err is not None or policy is None:
+        return TurnAttachmentSignals()
+
+    return _collect_inspected_signals(tokens, real_base, policy, raw_cwd)
