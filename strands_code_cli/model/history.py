@@ -16,6 +16,7 @@ from strands_code_cli.model.model_switch import (
     SUMMARY_LABEL,
     TRACE_LABEL,
     _provider_of,
+    _vendor_of,
     normalize_model_ref,
     same_provider,
     same_vendor,
@@ -158,13 +159,55 @@ def _has_redacted_content(payload: dict[str, Any]) -> bool:
     return isinstance(redacted, str) and bool(redacted.strip())
 
 
-def _has_provider_data(payload: dict[str, Any]) -> bool:
-    """True when ``providerData`` carries a non-blank Strands provider provenance tag."""
+def _expected_reasoning_provider(new_id: str) -> str | None:
+    """Return Strands ``providerData.provider`` tag accepted by ``new_id``."""
+    norm = normalize_model_ref(new_id)
+    provider = _provider_of(norm)
+    if provider in ("openai", "bedrock-mantle", "meta"):
+        return "openai_responses"
+    vendor = _vendor_of(norm)
+    if vendor in ("anthropic", "google"):
+        return vendor
+    return None
+
+
+def _provider_data_matches_target(payload: dict[str, Any], new_id: str) -> bool:
+    """True when ``providerData`` is absent (legacy) or names ``new_id``'s provider."""
+    provider_data = payload.get("providerData")
+    if provider_data is None:
+        return True
+    if not isinstance(provider_data, dict):
+        return False
+    tag = provider_data.get("provider")
+    return (
+        isinstance(tag, str)
+        and bool(tag.strip())
+        and tag.strip() == _expected_reasoning_provider(new_id)
+    )
+
+
+def _has_replayable_provider_data(payload: dict[str, Any], new_id: str) -> bool:
+    """True for stateless ``openai_responses`` ``providerData`` with non-empty ``data``."""
     provider_data = payload.get("providerData")
     return (
         isinstance(provider_data, dict)
-        and isinstance(provider_data.get("provider"), str)
-        and bool(provider_data["provider"].strip())
+        and provider_data.get("provider") == "openai_responses"
+        and _expected_reasoning_provider(new_id) == "openai_responses"
+        and isinstance(provider_data.get("data"), dict)
+        and bool(provider_data["data"])
+    )
+
+
+def _can_preserve_reasoning_block(
+    payload: dict[str, Any], new_id: str, reasoning_ok: bool, signed: bool
+) -> bool:
+    """True when ``reasoningContent`` matches ``new_id`` and holds replay proof."""
+    if not reasoning_ok or not _provider_data_matches_target(payload, new_id):
+        return False
+    return (
+        signed
+        or _has_redacted_content(payload)
+        or _has_replayable_provider_data(payload, new_id)
     )
 
 
@@ -173,15 +216,13 @@ def _convert_reasoning_block(
 ) -> dict[str, Any] | None:
     """Convert one reasoningContent block: round-trip, trace text, or drop.
 
-    Only signed, redacted, or provider-provenance thinking round-trips;
-    unsigned or foreign thinking becomes labeled trace text (warn), empty
-    traces drop (blank text blocks are rejected downstream). Returns None
-    when the block drops.
+    Only target-matched signed, redacted, or replayable ``providerData``
+    thinking round-trips; unsigned, foreign, or malformed thinking becomes
+    labeled trace text (warn), and empty traces drop.
     """
     # LiteLLM precedent (BerriAI/litellm#9063, same crash class):
-    # only signed/redacted/providerData thinking round-trips; unsigned or
-    # foreign thinking becomes text, empty traces are dropped
-    # (blank text blocks are themselves rejected downstream).
+    # only target-matched signed/redacted/replayable thinking round-trips;
+    # unsigned or foreign thinking becomes text, empty traces drop.
     raw_payload = block.get("reasoningContent")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
     raw_rt = payload.get("reasoningText")
@@ -190,9 +231,7 @@ def _convert_reasoning_block(
     text = raw_text if isinstance(raw_text, str) else ""
     sig = reasoning_text.get("signature")
     signed = isinstance(sig, str) and bool(sig.strip())
-    if reasoning_ok and (
-        signed or _has_redacted_content(payload) or _has_provider_data(payload)
-    ):
+    if _can_preserve_reasoning_block(payload, new_id, reasoning_ok, signed):
         return copy.deepcopy(block)
     _warn_dropped_reasoning(new_id, text, reasoning_ok, signed)
     if text.strip():

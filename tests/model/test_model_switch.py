@@ -6177,6 +6177,71 @@ class TestProviderDataProvenance:
         assert _reasoning_blocks(out) == []
         assert "reasoningSignature" not in out[1]["content"][1]["toolUse"]
 
+    def test_provider_data_rejects_unsigned_empty_foreign_and_malformed(self):
+        cases = [
+            (
+                "anthropic/claude-sonnet-4-6",
+                "anthropic/claude-opus-4-6",
+                {
+                    "reasoningText": {"text": "unsigned claude"},
+                    "providerData": {
+                        "provider": "anthropic",
+                        "modelId": "claude-sonnet-4-6",
+                        "data": {},
+                    },
+                },
+                f"{TRACE_LABEL}\nunsigned claude",
+            ),
+            (
+                "openai/gpt-5.4",
+                "openai/gpt-5.4",
+                {
+                    "reasoningText": {"text": "stale claude", "signature": "sig-old"},
+                    "providerData": {
+                        "provider": "anthropic",
+                        "modelId": "claude-sonnet-4-6",
+                        "data": {},
+                    },
+                },
+                f"{TRACE_LABEL}\nstale claude",
+            ),
+            (
+                "openai/gpt-5.4",
+                "openai/gpt-5.4",
+                {
+                    "reasoningText": {"text": "empty oai"},
+                    "providerData": {
+                        "provider": "openai_responses",
+                        "modelId": "gpt-5.4",
+                        "data": {},
+                    },
+                },
+                f"{TRACE_LABEL}\nempty oai",
+            ),
+            (
+                "anthropic/claude-sonnet-4-6",
+                "anthropic/claude-opus-4-6",
+                {
+                    "reasoningText": {"text": "bad pd", "signature": "sig-1"},
+                    "providerData": "not-a-dict",
+                },
+                f"{TRACE_LABEL}\nbad pd",
+            ),
+        ]
+        for old_id, new_id, payload, expected_text in cases:
+            msgs = [
+                {"role": "user", "content": [{"text": "hi"}]},
+                {
+                    "role": "assistant",
+                    "content": [{"reasoningContent": payload}, {"text": "ans"}],
+                },
+            ]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                out = convert_history(msgs, old_id, new_id)
+            assert _reasoning_blocks(out) == []
+            assert out[1]["content"][0] == {"text": expected_text}
+
 
 class TestOpenAI3xAndBridgeCompatibility:
     """Verify openai >=3.51.0 (3.61.0) across resolve, discovery, and meta paths (D-01)."""
