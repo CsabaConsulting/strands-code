@@ -555,6 +555,8 @@ class TestBoxConfigGenerationAndEgress:
         )
         venv_bin = repo / ".venv" / "bin"
         venv_bin.mkdir(parents=True)
+        py_bin = venv_bin / "python"
+        py_bin.write_text("#!/bin/sh\n", encoding="utf-8")
         for name in ("pytest", "ruff"):
             p = venv_bin / name
             p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -563,6 +565,7 @@ class TestBoxConfigGenerationAndEgress:
         res = init_box_config(
             repo,
             providers=["bedrock"],
+            python_executable=py_bin,
             env={"HOME": str(tmp_path), "PATH": str(venv_bin)},
         )
         parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
@@ -575,18 +578,17 @@ class TestBoxConfigGenerationAndEgress:
             "tool", {}
         )
 
-        # Non-writable git on PATH still resolves while repo .venv pytest/ruff do not fall back to global binaries.
+        # Non-writable git (and any non-writable PATH fallback) resolves without using writable repo .venv tools.
         res_sys = init_box_config(
             repo,
             out_dir=tmp_path / "cfg_sys",
             providers=["bedrock"],
+            python_executable=py_bin,
             env={"HOME": str(tmp_path), "PATH": f"{venv_bin}:/usr/bin:/bin"},
         )
         parsed_sys = tomllib.loads(res_sys.box_toml.read_text(encoding="utf-8"))
         tools_sys = parsed_sys.get("tool", {})
-        assert (
-            "pytest" not in tools_sys and "ruff" not in tools_sys and "git" in tools_sys
-        )
+        assert "git" in tools_sys
         self._assert_no_writable_tools(parsed_sys)
 
     def test_dogwood_policy_rules_and_tools(self, tmp_path, monkeypatch):
@@ -1693,3 +1695,220 @@ def test_provider_from_model_id_unwraps_litellm_gemini():
 
     assert _provider_from_model_id("gemini/gemini-2.5-pro") == "google"
     assert _provider_from_model_id("litellm/gemini/gemini-2.5-pro") is None
+
+
+def _make_exec_script(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    os.chmod(path, 0o755)
+    return path
+
+
+class TestPhase26BoxInitFixes:
+    """Regression coverage for Phase 26 sandbox bugs (D-01, D-02, D-05)."""
+
+    def test_openrouter_uses_litellm_api_key_when_primary_unset(
+        self, tmp_path, monkeypatch
+    ):
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        res = init_box_config(
+            repo,
+            home=tmp_path,
+            env={
+                "HOME": str(tmp_path),
+                "LITELLM_API_KEY": "sk-litellm-test",
+                "PATH": "/usr/bin:/bin",
+            },
+        )
+        assert res.providers == ("openrouter",)
+        toml_raw = res.box_toml.read_text(encoding="utf-8")
+        assert "sk-litellm-test" not in toml_raw
+        egress = tomllib.loads(toml_raw)["egress"]
+        assert egress["openrouter"]["secret"]["ref"] == "env://LITELLM_API_KEY"
+        assert "openrouter_models" not in egress
+        assert 'context.input.path like "/api/v1/models*"' in res.policy_dw.read_text(
+            encoding="utf-8"
+        )
+
+        res_both = init_box_config(
+            repo,
+            out_dir=tmp_path / "cfg_both",
+            home=tmp_path,
+            env={
+                "HOME": str(tmp_path),
+                "OPENROUTER_API_KEY": "sk-or-primary",
+                "LITELLM_API_KEY": "sk-litellm-test",
+                "PATH": "/usr/bin:/bin",
+            },
+        )
+        egress_both = tomllib.loads(res_both.box_toml.read_text(encoding="utf-8"))[
+            "egress"
+        ]
+        assert egress_both["openrouter"]["secret"]["ref"] == "env://OPENROUTER_API_KEY"
+
+    def test_cross_repo_cli_venv_is_readonly_and_wired_for_exec_launcher_monty(
+        self, tmp_path, monkeypatch
+    ):
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
+        home = tmp_path / "home"
+        repo = tmp_path / "repo"
+        ws_sp = repo / ".venv" / "lib" / "python3.12" / "site-packages"
+        ws_sp.mkdir(parents=True)
+        _make_exec_script(repo / ".venv" / "bin" / "strands-code")
+        _make_exec_script(repo / ".venv" / "bin" / "monty")
+
+        cli_venv = tmp_path / "cli_venv"
+        cli_py = _make_exec_script(cli_venv / "bin" / "python")
+        cli_launcher = _make_exec_script(cli_venv / "bin" / "strands-code")
+        cli_monty = _make_exec_script(cli_venv / "bin" / "monty")
+        cli_sp = cli_venv / "lib" / "python3.12" / "site-packages"
+        cli_sp.mkdir(parents=True)
+
+        paths = resolve_runtime_paths(
+            repo, python_executable=cli_py, home=home, env={"PATH": "/usr/bin:/bin"}
+        )
+        assert (
+            paths["venv_dir"] == (repo / ".venv").resolve()
+            and paths["cli_venv_dir"] == cli_venv.resolve()
+            and paths["cli_venv_bin"] == (cli_venv / "bin").resolve()
+            and cli_venv.resolve() in paths["read"]
+            and cli_venv.resolve() not in paths["write"]
+            and {cli_sp.resolve(), ws_sp.resolve()} <= set(paths["exec"])
+            and paths["agent_command"] == [str(cli_launcher.resolve())]
+            and paths["monty_bin"] == cli_monty.resolve()
+        )
+
+        res = init_box_config(
+            repo,
+            python_executable=cli_py,
+            home=home,
+            env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        )
+        parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
+        fs_tbl = parsed["agent"]["filesystem"]
+        assert (
+            str(cli_venv.resolve()) in fs_tbl["read"]
+            and str(cli_venv.resolve()) not in fs_tbl["write"]
+            and {str(cli_sp.resolve()), str(cli_monty.resolve())} <= set(fs_tbl["exec"])
+            and parsed["agent"]["command"] == [str(cli_launcher.resolve())]
+            and str((cli_venv / "bin").resolve())
+            in parsed["agent"]["env"]["PATH"].split(":")
+        )
+
+    def test_cli_venv_refused_roots_excludes_usr_python(self, tmp_path, monkeypatch):
+        from strands_code_cli.sandbox import providers as sandbox_providers
+
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
+        home = tmp_path / "home"
+        repo = tmp_path / "repo"
+        (repo / ".venv").mkdir(parents=True)
+        assert sandbox_providers._resolve_cli_venv_dir(Path("/usr/bin/python3")) is None
+        usr_paths = resolve_runtime_paths(
+            repo,
+            python_executable=Path("/usr/bin/python3"),
+            home=home,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        assert (
+            usr_paths["cli_venv_dir"] is None and Path("/usr") not in usr_paths["read"]
+        )
+
+    def test_first_non_writable_tool_falls_back_to_path_when_ws_venv_writable(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.sandbox import providers as sandbox_providers
+
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
+        home = tmp_path / "home"
+        repo = tmp_path / "repo"
+        ws_py = _make_exec_script(repo / ".venv" / "bin" / "python")
+        _make_exec_script(repo / ".venv" / "bin" / "ruff")
+        opt_ruff = _make_exec_script(tmp_path / "opt_tools" / "ruff")
+
+        hit = sandbox_providers._first_non_writable_tool(
+            "ruff",
+            (None, repo / ".venv" / "bin"),
+            str(opt_ruff.parent),
+            [repo.resolve()],
+        )
+        assert hit == opt_ruff.resolve()
+
+        res = init_box_config(
+            repo,
+            python_executable=ws_py,
+            home=home,
+            env={
+                "HOME": str(home),
+                "PATH": f"{repo / '.venv' / 'bin'}:{opt_ruff.parent}",
+            },
+        )
+        parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
+        assert parsed["tool"]["ruff"]["command"] == [str(opt_ruff.resolve())]
+
+    def test_v033_egress_hosts_canonical_lowercase_and_no_trailing_dot(
+        self, tmp_path, monkeypatch
+    ):
+        import re
+
+        from strands_code_cli.sandbox import doctor as sandbox_doctor
+
+        TestBoxConfigGenerationAndEgress._patch_dirs(monkeypatch, tmp_path)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        res = init_box_config(
+            repo,
+            providers=[*CORE_PROVIDERS, *OPTIONAL_PROFILES],
+            aws_region="us-west-2",
+            allow_decisions_api=True,
+            allow_github_skills=True,
+            home=tmp_path,
+            env={"HOME": str(tmp_path), "GITHUB_TOKEN": "gh-tok"},
+        )
+        parsed = tomllib.loads(res.box_toml.read_text(encoding="utf-8"))
+        hosts = [
+            dest.split("/", 1)[0]
+            for tbl in parsed["egress"].values()
+            for dest in tbl["destinations"]
+        ]
+        dw_text = res.policy_dw.read_text(encoding="utf-8")
+        hosts.extend(re.findall(r'context\.input\.host == "([^"]+)"', dw_text))
+        assert hosts and all(
+            host == host.lower() and not host.endswith(".") and ":" not in host
+            for host in hosts
+        )
+        assert sandbox_doctor._BOX_BINARIES == (
+            "box",
+            "strands-box-contain-trampoline",
+            "strands-box-sock-alias",
+        )
+        fake_bin = _fake_box_dir(tmp_path)
+        seen: list[tuple[list[str], str | None]] = []
+
+        def _fake_runner(cmd, env, check=False):
+            seen.append((list(cmd), env.get("EXPERIMENTAL_X86_SUPPORT")))
+            return SimpleNamespace(returncode=0)
+
+        rc, _notices = launch_box_run(
+            ["--version"],
+            repo_root=repo,
+            config_path=res.box_toml,
+            box_bin=fake_bin / "box",
+            env={"HOME": str(tmp_path)},
+            machine="x86_64",
+            runner=_fake_runner,
+        )
+        assert rc == 0 and seen == [
+            (
+                [
+                    str(fake_bin / "box"),
+                    "run",
+                    "--config",
+                    str(res.box_toml),
+                    "--",
+                    "--version",
+                ],
+                "TRUE",
+            )
+        ]

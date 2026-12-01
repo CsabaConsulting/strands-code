@@ -446,6 +446,13 @@ strands-code box run -- --codeact code --model anthropic/claude-sonnet-5-5
   - Under `STRANDS_BOX=1`, CodeAct's `codeact_shell` executes commands via
     `["sh", "-c", shlex.join(argv)]` so `shell([...])` calls feed Dogwood's
     `shell:spawn` audit log with shell metacharacter quoting intact.
+  - Cross-repo `uv tool` / separate-venv invocations mount the CLI's own
+    virtualenv read-only (`[agent.filesystem].read`, `site-packages` `exec`,
+    and `PATH` prepend) even when the target repository has its own `.venv`.
+    Verified compatible with upstream `strands-agents/box` `v0.3.1–v0.3.3`
+    (`box`, `strands-box-contain-trampoline`, `strands-box-sock-alias`,
+    `EXPERIMENTAL_X86_SUPPORT`, `box run --config`, and canonical lowercase
+    egress hosts).
 - **Auto-detected 8-provider egress profiles + `--allow-github-skills` opt-in:**
 
 | Profile | Destination host / path scope | Out-of-band secret / header injection | Notes |
@@ -455,7 +462,7 @@ strands-code box run -- --codeact code --model anthropic/claude-sonnet-5-5
 | `anthropic` | `api.anthropic.com` | `env://ANTHROPIC_API_KEY` via `Authorization: Bearer` | Auto-detected |
 | `openai` | `api.openai.com` | `env://OPENAI_API_KEY` via `Authorization: Bearer` | Auto-detected |
 | `meta` | `api.meta.ai` | `env://MODEL_API_KEY` or `META_API_KEY` via `Authorization: Bearer` | Auto-detected |
-| `openrouter` | `openrouter.ai/api/v1/chat/*`, `openrouter.ai/api/alpha/decisions` (+ unauth `openrouter.ai/api/v1/models*`) | `env://OPENROUTER_API_KEY` via `Authorization: Bearer` (policy-only on `/api/v1/models*`) | Path-scoped; keeps `/cost` & `/route setup` catalog fetches working |
+| `openrouter` | `openrouter.ai/api/v1/chat/*`, `openrouter.ai/api/alpha/decisions` (+ unauth `openrouter.ai/api/v1/models*`) | `env://OPENROUTER_API_KEY` or `LITELLM_API_KEY` via `Authorization: Bearer` (policy-only on `/api/v1/models*`) | Path-scoped; keeps `/cost` & `/route setup` catalog fetches working |
 | `typesafe` | `api.typesafe.ai` | `env://TYPESAFE_API_KEY` via `Authorization: Bearer` | Auto-detected |
 | `decisions_api` | `decisionapi.net` | `env://JEV_API_KEY` via `Authorization: Bearer` | Auto-detected after `typesafe` from `routing.yaml` or `JEV_API_KEY` (`--allow-decisions-api` force-enables) |
 | `--allow-github-skills` | `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com` | Optional `GITHUB_TOKEN`/`GH_TOKEN` strictly on `api.github.com` | Opt-in flag on `box init` (download hosts authorized in `policy.dw`) |

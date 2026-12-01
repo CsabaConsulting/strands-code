@@ -310,16 +310,34 @@ def _usable_non_writable_candidate(
     return real
 
 
+def _unique_bin_dirs(*dirs: Path | None) -> list[Path]:
+    out: list[Path] = []
+    for item in dirs:
+        if item is not None:
+            _append_unique(out, item)
+    return out
+
+
+def _normalize_bin_dirs(
+    venv_bins: Path | Sequence[Path | None] | None,
+) -> list[Path]:
+    if venv_bins is None:
+        return []
+    if isinstance(venv_bins, Path):
+        return [venv_bins]
+    return _unique_bin_dirs(*venv_bins)
+
+
 def _first_non_writable_tool(
     name: str,
-    venv_bin: Path | None,
+    venv_bins: Path | Sequence[Path | None] | None,
     env_path: str,
     write_paths: Sequence[Path],
 ) -> Path | None:
-    if venv_bin is not None:
-        cand = venv_bin / name
-        if cand.is_file():
-            return _usable_non_writable_candidate(cand, write_paths)
+    for bin_dir in _normalize_bin_dirs(venv_bins):
+        hit = _usable_non_writable_candidate(bin_dir / name, write_paths)
+        if hit is not None:
+            return hit
 
     for raw_dir in env_path.split(os.pathsep):
         if not raw_dir:
@@ -331,28 +349,37 @@ def _first_non_writable_tool(
 
 
 def _resolve_tool_commands(
-    venv_bin: Path | None, env_path: str, write_paths: Sequence[Path]
+    venv_bins: Path | Sequence[Path | None] | None,
+    env_path: str,
+    write_paths: Sequence[Path],
 ) -> dict[str, Path]:
     resolved: dict[str, Path] = {}
     for name in ("git", "pytest", "rg", "ruff", "uv"):
-        hit = _first_non_writable_tool(name, venv_bin, env_path, write_paths)
+        hit = _first_non_writable_tool(name, venv_bins, env_path, write_paths)
         if hit is not None:
             resolved[name] = hit
     return resolved
 
 
+def _first_existing_file(cands: Sequence[Path]) -> Path | None:
+    for cand in cands:
+        if cand.is_file():
+            return cand
+    return None
+
+
 def _resolve_cli_command(
-    venv_bin: Path | None,
+    venv_bins: Sequence[Path | None],
     py_real: Path,
     env_path: str,
     exec_paths: list[Path],
 ) -> list[str]:
     """Resolve strands-code launcher command and record its canonical executable path."""
-    cand = venv_bin / "strands-code" if venv_bin is not None else None
+    hit = _first_existing_file(
+        [b / "strands-code" for b in _unique_bin_dirs(*venv_bins)]
+    )
     cli_bin = (
-        str(cand)
-        if cand is not None and cand.is_file()
-        else shutil.which("strands-code", path=env_path)
+        str(hit) if hit is not None else shutil.which("strands-code", path=env_path)
     )
     if cli_bin and Path(cli_bin).is_file():
         cli_real = Path(os.path.realpath(cli_bin))
@@ -379,7 +406,7 @@ def _valid_monty_candidate(cand: Path | None) -> Path | None:
 
 
 def _resolve_monty_binary(
-    venv_bin: Path | None,
+    venv_bins: Sequence[Path | None],
     env_path: str,
     env_map: Mapping[str, str],
 ) -> Path | None:
@@ -389,10 +416,10 @@ def _resolve_monty_binary(
         cleaned = _reject_control_chars(raw_override.strip(), "MONTY_BIN")
         return _valid_monty_candidate(Path(cleaned))
 
-    candidates: list[Path | None] = [
-        venv_bin / "monty" if venv_bin is not None else None,
-        Path(hit) if (hit := shutil.which("monty", path=env_path)) else None,
-    ]
+    candidates: list[Path | None] = [b / "monty" for b in _unique_bin_dirs(*venv_bins)]
+    candidates.append(
+        Path(hit) if (hit := shutil.which("monty", path=env_path)) else None
+    )
     scripts_dir = sysconfig.get_path("scripts")
     if scripts_dir:
         candidates.append(Path(scripts_dir) / "monty")
@@ -412,12 +439,21 @@ def _valid_nonroot_dir(cand: Path | None) -> Path | None:
     return resolved
 
 
-def _resolve_venv_dir(ws: Path, py_bin: Path) -> Path | None:
-    if (ws / ".venv").exists():
-        return _valid_nonroot_dir(ws / ".venv")
+def _resolve_cli_venv_dir(py_bin: Path) -> Path | None:
     if py_bin.parent.name == "bin":
         return _valid_nonroot_dir(py_bin.parent.parent)
     return None
+
+
+def _distinct_cli_venv_dir(py_bin: Path, venv_dir: Path | None) -> Path | None:
+    cli_venv = _resolve_cli_venv_dir(py_bin)
+    return None if cli_venv == venv_dir else cli_venv
+
+
+def _resolve_venv_dir(ws: Path, py_bin: Path) -> Path | None:
+    if (ws / ".venv").exists():
+        return _valid_nonroot_dir(ws / ".venv")
+    return _resolve_cli_venv_dir(py_bin)
 
 
 def _resolve_code_dirs(
@@ -454,8 +490,17 @@ def _system_arch_lib_dir() -> Path | None:
     return None
 
 
+def _venv_site_packages_dirs(venv_dir: Path) -> list[Path]:
+    dirs: list[Path] = []
+    for sp in sorted(venv_dir.glob("lib/python*/site-packages")):
+        valid = _valid_nonroot_dir(sp)
+        if valid is not None:
+            dirs.append(valid)
+    return dirs
+
+
 def _python_extension_exec_dirs(
-    stdlib_dir: Path | None, venv_dir: Path | None
+    stdlib_dir: Path | None, venv_dirs: Sequence[Path | None]
 ) -> list[Path]:
     cands: list[Path] = []
     if stdlib_dir is not None:
@@ -467,11 +512,8 @@ def _python_extension_exec_dirs(
         plat = _valid_nonroot_dir(Path(raw_platlib))
         if plat is not None:
             cands.append(plat)
-    if venv_dir is not None:
-        for sp in sorted(venv_dir.glob("lib/python*/site-packages")):
-            valid = _valid_nonroot_dir(sp)
-            if valid is not None:
-                cands.append(valid)
+    for venv_dir in _unique_bin_dirs(*venv_dirs):
+        cands.extend(_venv_site_packages_dirs(venv_dir))
     return _coalesce_dirs(cands)
 
 
@@ -502,6 +544,8 @@ def resolve_runtime_paths(
 
     venv_dir = _resolve_venv_dir(ws, py_bin)
     venv_bin = venv_dir / "bin" if venv_dir is not None else None
+    cli_venv_dir = _distinct_cli_venv_dir(py_bin, venv_dir)
+    cli_venv_bin = cli_venv_dir / "bin" if cli_venv_dir is not None else None
     code_cfg, code_cache, tmp_dir = _resolve_code_dirs(home_dir, home)
 
     raw_stdlib = sysconfig.get_paths().get("stdlib")
@@ -510,13 +554,15 @@ def resolve_runtime_paths(
     py_root = _valid_nonroot_dir(py_real.parent.parent)
     uv_python_dir = _valid_nonroot_dir(home_dir / ".local" / "share" / "uv" / "python")
     arch_lib_dir = _system_arch_lib_dir()
-    monty_bin = _resolve_monty_binary(venv_bin, env_path, env_map)
+    venv_bins = (cli_venv_bin, venv_bin)
+    monty_bin = _resolve_monty_binary(venv_bins, env_path, env_map)
     monty_dir = _valid_nonroot_dir(monty_bin.parent) if monty_bin is not None else None
 
     read_paths = _coalesce_non_refused(
         (
             ws,
             venv_dir,
+            cli_venv_dir,
             package_root,
             stdlib_dir,
             py_root,
@@ -528,18 +574,20 @@ def resolve_runtime_paths(
         )
     )
     write_paths = _coalesce_non_refused((ws, code_cfg, code_cache))
-    tools = _resolve_tool_commands(venv_bin, env_path, write_paths)
+    tools = _resolve_tool_commands(venv_bins, env_path, write_paths)
     exec_paths: list[Path] = [py_real]
     if monty_bin is not None:
         _append_unique(exec_paths, monty_bin)
-    agent_cmd = _resolve_cli_command(venv_bin, py_real, env_path, exec_paths)
-    exec_paths.extend(_python_extension_exec_dirs(stdlib_dir, venv_dir))
+    agent_cmd = _resolve_cli_command(venv_bins, py_real, env_path, exec_paths)
+    exec_paths.extend(_python_extension_exec_dirs(stdlib_dir, (venv_dir, cli_venv_dir)))
     exec_paths = _coalesce_dirs(exec_paths)
     return {
         "home": home_dir,
         "workspace": ws,
         "venv_dir": venv_dir,
         "venv_bin": venv_bin,
+        "cli_venv_dir": cli_venv_dir,
+        "cli_venv_bin": cli_venv_bin,
         "package_root": package_root,
         "stdlib_dir": stdlib_dir,
         "py_root": py_root,
@@ -572,14 +620,6 @@ _STATIC_EGRESS_SPECS: dict[str, EgressSpec] = {
         "openai",
         ("api.openai.com",),
         "env://OPENAI_API_KEY",
-        "header",
-        "Authorization",
-        "Bearer",
-    ),
-    "openrouter": EgressSpec(
-        "openrouter",
-        ("openrouter.ai/api/v1/chat/*", "openrouter.ai/api/alpha/decisions"),
-        "env://OPENROUTER_API_KEY",
         "header",
         "Authorization",
         "Bearer",
@@ -683,6 +723,26 @@ def _meta_egress_spec(env: Mapping[str, str]) -> EgressSpec:
     )
 
 
+def _openrouter_egress_specs(env: Mapping[str, str]) -> list[EgressSpec]:
+    or_var = (
+        "LITELLM_API_KEY"
+        if nonempty_env("LITELLM_API_KEY", env)
+        and not nonempty_env("OPENROUTER_API_KEY", env)
+        else "OPENROUTER_API_KEY"
+    )
+    return [
+        EgressSpec(
+            "openrouter",
+            ("openrouter.ai/api/v1/chat/*", "openrouter.ai/api/alpha/decisions"),
+            f"env://{or_var}",
+            "header",
+            "Authorization",
+            "Bearer",
+        ),
+        EgressSpec("openrouter_models", ("openrouter.ai/api/v1/models*",)),
+    ]
+
+
 def _provider_egress_entries(
     name: str,
     *,
@@ -691,12 +751,9 @@ def _provider_egress_entries(
     env: Mapping[str, str],
 ) -> list[EgressSpec]:
     if name in _STATIC_EGRESS_SPECS:
-        entries = [_STATIC_EGRESS_SPECS[name]]
-        if name == "openrouter":
-            entries.append(
-                EgressSpec("openrouter_models", ("openrouter.ai/api/v1/models*",))
-            )
-        return entries
+        return [_STATIC_EGRESS_SPECS[name]]
+    if name == "openrouter":
+        return _openrouter_egress_specs(env)
     if name == "bedrock":
         return [_bedrock_egress_spec(aws_region, aws_profile, env)]
     if name == "bedrock-mantle":

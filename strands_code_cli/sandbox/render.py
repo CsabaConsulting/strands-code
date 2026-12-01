@@ -15,6 +15,7 @@ from strands_code_cli.sandbox.providers import (
     _coalesce_dirs,
     _is_refused_root,
     _is_under_any,
+    _normalize_bin_dirs,
     _reject_control_chars,
     _shebang_interpreter,
 )
@@ -29,10 +30,12 @@ def _toml_list(values: Sequence[str], label: str = "list") -> str:
     return "[" + ", ".join(_toml_str(v, label) for v in values) + "]"
 
 
-def _validated_agent_path(env: Mapping[str, str], venv_bin: Path | None) -> str:
+def _validated_agent_path(
+    env: Mapping[str, str], venv_bins: Path | Sequence[Path | None] | None
+) -> str:
     base_path = env.get("PATH", "/usr/local/bin:/usr/bin:/bin")
     _reject_control_chars(base_path, "PATH")
-    path_parts = [str(venv_bin)] if venv_bin is not None else []
+    path_parts = [str(b) for b in _normalize_bin_dirs(venv_bins)]
     for segment in base_path.split(":"):
         if segment and segment not in path_parts:
             path_parts.append(segment)
@@ -73,7 +76,9 @@ def _render_agent_env(
         (env.get("TERM") or "xterm-256color").strip() or "xterm-256color", "TERM"
     )
     out: dict[str, str] = {
-        "PATH": _validated_agent_path(env, runtime["venv_bin"]),
+        "PATH": _validated_agent_path(
+            env, (runtime.get("cli_venv_bin"), runtime["venv_bin"])
+        ),
         "TERM": term,
         "TMPDIR": str(runtime["tmp_dir"]),
         "STRANDS_BOX": "1",
