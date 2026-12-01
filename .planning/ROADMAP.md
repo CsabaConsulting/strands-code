@@ -18,7 +18,7 @@
 - [x] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs, completed 2026-11-29)
 - [x] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs, completed 2026-11-30)
 - [x] **Phase 25.1: Strands Ecosystem Upgrade & Dependency Consolidation** *(INSERTED)* — Lockstep upgrade to `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2` (adapting `#6088`, `#6509`, `#6528`), consolidate Dependabot PRs `#23`–`#26` (`pyyaml`, `pandas`, `openai 3.x`, `import-linter`), and keep `pydantic-monty==0.0.23` via harness pin (`DEPS-01`, `DEPS-02`, completed 2026-11-30)
-- [ ] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs)
+- [x] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs, completed 2026-12-01)
 - [ ] **Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes** — Make `/route setup` work out of the box, apply same-model routed effort live, and align custom `base_url`/`api_mode`/discovery across providers (`ROUTE-04`, `ROUTE-05`, `MODEL-10`, 11 bugs)
 - [ ] **Phase 28: Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)** — Unify per-family capability metadata and deterministically pre-filter routing candidates by attachment modality and context fit (`ROUTE-06`, `ROUTE-07`, 2 enhancements)
 - [ ] **Phase 29: Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)** — Add cache-sticky SAAR economics, privacy-safe multi-turn escalation metadata, and 1-RTT joint model+effort routing (`ROUTE-08`, `ROUTE-09`, `ROUTE-10`, 3 enhancements)
@@ -106,7 +106,7 @@ Plans:
 **Goal**: Fix Strands Box config generation for `LITELLM_API_KEY`, cross-repo CLI virtualenvs, and writable `.venv` tool fallbacks, resolve skill ref/removal mismatches, and prevent uncaught `ValueError` crashes in slash dispatch.
 **Depends on**: Phase 24
 **Requirements**: `SANDBOX-03`, `SKILL-05`, `DISP-01`
-**Source Todos**: [.planning/todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md](todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (8 bugs: 2 HIGH, 4 MEDIUM, 2 LOW)
+**Source Todos**: [.planning/todos/done/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md](todos/done/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (8 bugs: 2 HIGH, 4 MEDIUM, 2 LOW — resolved)
 **Success Criteria** (what must be TRUE):
   1. `init_box_config` emits `secret.ref = "env://LITELLM_API_KEY"` when `LITELLM_API_KEY` supplies `openrouter` (without `OPENROUTER_API_KEY`), includes the CLI's own venv in `[agent.filesystem].read` when targeting a separate repo with its own `.venv`, and `_first_non_writable_tool` continues searching `PATH` when a binary exists in writable `ws/.venv/bin`.
   2. `parse_github_spec("owner/repo@feature/foo")` parses slash-containing git refs cleanly, `SkillIndex.remove()` deletes by `entry.path.name` rather than `entry.name`, and `_lock.py` drift warnings never tell users to run `/skills remove` on a symlink.
@@ -117,11 +117,11 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] `26-01-PLAN.md` — Tracer: Strands Box `LITELLM_API_KEY` egress ref, full read-only cross-repo CLI venv wiring, `_first_non_writable_tool` `PATH` fallback, and `strands-agents/box v0.3.3` compatibility audit (`SANDBOX-03`)
+- [x] `26-01-PLAN.md` — Tracer: Strands Box `LITELLM_API_KEY` egress ref, full read-only cross-repo CLI venv wiring, `_first_non_writable_tool` `PATH` fallback, and `strands-agents/box v0.3.3` compatibility audit (`SANDBOX-03`) (`9293d76`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] `26-02-PLAN.md` — Slash-containing GitHub refs, containment-verified local skill removal, symlink drift warning alignment, fail-soft slash `ValueError` hardening + horizontal backport (`memory_review.py` & `loop/core.py`), `/memory revise` whitespace fix, todo archival & full CI gates (`SKILL-05`, `DISP-01`)
+- [x] `26-02-PLAN.md` — Slash-containing GitHub refs, containment-verified local skill removal, symlink drift warning alignment, fail-soft slash `ValueError` hardening + horizontal backport (`memory_review.py` & `loop/core.py`), `/memory revise` whitespace fix, todo archival & full CI gates (`SKILL-05`, `DISP-01`) (`39472fa`)
 
 ---
 
@@ -179,7 +179,7 @@ Plans:
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
 | 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 2/2 | Complete | 2026-11-30 |
-| 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/2 | Planned | - |
+| 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 2/2 | Complete | 2026-12-01 |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
 | 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/? | Not started | - |

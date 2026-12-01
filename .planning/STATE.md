@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.1
 current_phase: "26"
 current_phase_name: "Sandbox box init, Skills & Slash-Dispatch Hardening"
-current_plan: 0
-status: planned
-stopped_at: Phase 26 plans created and verified (26-01, 26-02, validation)
-last_updated: "2026-12-01T08:17:00Z"
+current_plan: 2
+status: verified
+stopped_at: Phase 26 verified (26-VERIFICATION.md PASSED)
+last_updated: "2026-12-01T12:47:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Created and verified Phase 26 execution plans (26-01, 26-02, 26-VALIDATION.md)
-state_head: 9e1da92
+last_activity_desc: Verified Phase 26 goal-backward completion (26-VERIFICATION.md PASSED)
+state_head: 39472fa
 progress:
   total_phases: 7
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 9
-  completed_plans: 7
+  completed_plans: 9
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 26 planned (`26-01-PLAN.md`, `26-02-PLAN.md`, `26-PLAN-CHECK.md` `PASSED`) — ready for `/gsd-execute-phase 26`
+**Current focus:** Phase 26 complete (`26-VERIFICATION.md` `PASSED`, `SANDBOX-03`, `SKILL-05`, `DISP-01` closed) — ready for `/gsd-verify-work 26`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 26 (Sandbox `box init`, Skills & Slash-Dispatch Hardening) — Planned
-Plan: 0 of 2 in Phase 26
-Status: Planned (`26-01-PLAN.md`, `26-02-PLAN.md`, `26-VALIDATION.md`, `26-PLAN-CHECK.md` `PASSED`)
-Last activity: 2026-12-01 — Created and verified Phase 26 plans (`26-01`, `26-02`, `26-VALIDATION.md`)
+Phase: 26 (Sandbox `box init`, Skills & Slash-Dispatch Hardening) — Complete (`PASSED`)
+Plan: 2 of 2 in Phase 26
+Status: Verified (`26-VERIFICATION.md` `PASSED`; `9293d76`, `39472fa`)
+Last activity: 2026-12-01 — Verified Phase 26 goal-backward completion (`26-VERIFICATION.md` `PASSED`, `2,275 passed` + `53 passed` rig)
 
-Progress: [████░░░░░░] 43%
+Progress: [██████░░░░] 57%
 
 ## Performance Metrics
 
@@ -49,12 +49,11 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 - **Phase 24 (`D-01`..`D-04`):** Closed all 6 policy, security, and symlink-boundary findings (`SEC-01`..`SEC-04`) across `policy/scope.py`, `policy/core.py`, `policy/codeact.py`, `platform_io.py`, `dispatch/attachments.py`, and `memory/memory_file.py`; archived `2026-11-29-fix-policy-security-bugs.md`.
 - **Phase 25 (`D-01`..`D-05`):** Closed all 16 loop, subagent, `/btw`, memory revise, cost/compaction/pricing, history conversion, and `SessionIndex` findings (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`); archived `2026-11-29-fix-loop-history-and-cost-bugs.md`.
 - **Phase 25.1 (`D-01`..`D-05`):** Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` + Dependabot `#23`–`#26` (including `openai 3.51.0`), strict `"manage_background_task"` rename (`#6528`), defense-in-depth signature stripping + `providerData` preservation (`#6608`), and keep `pydantic-monty==0.0.23` via upstream harness pin.
-- **Phase 26 (`D-01`..`D-05`):** Locked `openrouter` `LITELLM_API_KEY` egress ref (`D-01`), full read-only cross-repo CLI venv wiring + `_first_non_writable_tool` `PATH` fallback (`D-02`), fail-soft `ValueError` guards + `_dispatch_turn_input` safety net + `/memory revise` whitespace fix (`D-03`), slash git refs + `entry.path`-verified `SkillIndex.remove` + symlink drift warning alignment (`D-04`), and upstream `strands-agents/box v0.3.3` CLI/schema audit (`D-05`).
+- **Phase 26 (`D-01`..`D-05`):** Closed all 8 sandbox `box init`, skills marketplace/registry, and slash-dispatch findings (`SANDBOX-03`, `SKILL-05`, `DISP-01`) across `sandbox/{providers,render}.py`, `memory/{_github,skills,_lock}.py`, `dispatch/{skills_cmd,memory_cmd}.py`, `loop/{memory_review,core}.py`, and `docs/QUICKSTART.md` + `strands-agents/box v0.3.3` compatibility verification; archived `2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md`.
 
 ### Pending Todos
 
 - [Fix routing setup, model validation, and provider endpoint bugs (10 findings)](todos/pending/2026-11-29-fix-routing-and-provider-endpoint-bugs.md) (`routing`, high — `/route setup` missing `levels` & unprefixed OpenRouter IDs, `litellm/` custom `base_url` key, `OPENAI_BASE_URL` `api_mode: chat`, chain skip/validation/discovery)
-- [Fix sandbox box-init, skills, and slash-dispatch bugs (8 findings)](todos/pending/2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md) (`sandbox`, high — `LITELLM_API_KEY` secret ref & cross-repo venv in `box init`, writable `.venv` tool fallback, uncaught `ValueError` in slash handlers, slash refs & `SkillIndex.remove`)
 - [Fix same-model routed effort not applied to agent.model](todos/pending/2026-11-29-fix-same-model-routed-effort-not-applied.md) (`routing`, high — `_route_pre_turn`, `_apply_side_pick`, `validate_routed_effort`)
 - [vSR-inspired model routing and thinking effort enhancements](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (`routing`, medium — modality/context pre-filtering, SAAR cache-stickiness, `user_feedback` escalation, 1-RTT joint decision, declarative capability table)
 - Monitor upstream issues `strands-agents/harness-sdk#6510` (`configure_gemini_for_model`), `#6521` (auto-retiring `build_meta_model`), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/resolve.py` once upstream `_openai_levels` releases, keeping `bedrock-mantle/openai.*` until upstream Mantle follow-up).
@@ -67,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T08:17:00Z
-Stopped at: Phase 26 plans created and verified (26-01, 26-02, validation)
-Resume file: None — Run /gsd-execute-phase 26 next
+Last session: 2026-12-01T12:47:00Z
+Stopped at: Phase 26 verified (26-VERIFICATION.md PASSED)
+Resume file: None — Run /gsd-verify-work 26 next

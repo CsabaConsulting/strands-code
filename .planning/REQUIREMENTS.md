@@ -29,9 +29,9 @@
 
 ### Sandbox, Skills & Slash Dispatch (`Phase 26`)
 
-- [ ] **SANDBOX-03**: `sandbox/providers.py` deriving dynamic `openrouter` egress secret ref (`LITELLM_API_KEY` fallback matching peer dual-env providers), including the CLI's own venv in `[agent.filesystem].read` on cross-repo `box init`, and continuing `PATH` fallback in `_first_non_writable_tool` when a tool exists inside writable `ws/.venv/bin`
-- [ ] **SKILL-05**: `memory/_github.py:parse_github_spec` supporting slash-containing refs (`owner/repo@feature/foo`), `memory/skills.py:SkillIndex.remove()` removing by `entry.path.name` instead of `entry.name`, and `memory/_lock.py` advising symlink removal instead of `/skills remove` on symlinked marketplace skills
-- [ ] **DISP-01**: Catching `ValueError` fail-soft in bare `/skills marketplace` (`dispatch/skills_cmd.py`), `/init`, and `/memory revise` (`dispatch/memory_cmd.py`) instead of crashing `run_loop()`, plus stripping `arg` before partitioning in `/memory revise` so multi-space input parses `section`
+- [x] **SANDBOX-03**: `sandbox/providers.py` deriving dynamic `openrouter` egress secret ref (`LITELLM_API_KEY` fallback matching peer dual-env providers), including the CLI's own venv in `[agent.filesystem].read` on cross-repo `box init`, and continuing `PATH` fallback in `_first_non_writable_tool` when a tool exists inside writable `ws/.venv/bin` — *Verified Phase 26 (`9293d76`)*
+- [x] **SKILL-05**: `memory/_github.py:parse_github_spec` supporting slash-containing refs (`owner/repo@feature/foo`), `memory/skills.py:SkillIndex.remove()` removing by `entry.path.name` instead of `entry.name`, and `memory/_lock.py` advising symlink removal instead of `/skills remove` on symlinked marketplace skills — *Verified Phase 26 (`39472fa`)*
+- [x] **DISP-01**: Catching `ValueError` fail-soft in bare `/skills marketplace` (`dispatch/skills_cmd.py`), `/init`, and `/memory revise` (`dispatch/memory_cmd.py`) instead of crashing `run_loop()`, plus stripping `arg` before partitioning in `/memory revise` so multi-space input parses `section` — *Verified Phase 26 (`39472fa`)*
 
 ### Routing Setup, Same-Model Effort & Provider Endpoints (`Phase 27`)
 
@@ -92,9 +92,9 @@
 | SESS-02 | Phase 25 | Complete |
 | DEPS-01 | Phase 25.1 | Complete |
 | DEPS-02 | Phase 25.1 | Complete |
-| SANDBOX-03 | Phase 26 | Pending |
-| SKILL-05 | Phase 26 | Pending |
-| DISP-01 | Phase 26 | Pending |
+| SANDBOX-03 | Phase 26 | Complete (Phase 26) |
+| SKILL-05 | Phase 26 | Complete (Phase 26) |
+| DISP-01 | Phase 26 | Complete (Phase 26) |
 | ROUTE-04 | Phase 27 | Pending |
 | ROUTE-05 | Phase 27 | Pending |
 | MODEL-10 | Phase 27 | Pending |
