@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from strands import Agent, tool
+from strands.models.model import ModelInfo
 
 from strands_code_cli.entry.main import build_agent
 from strands_code_cli.loop.btw import build_btw_agent
@@ -21,6 +22,7 @@ from strands_code_cli.policy.tool_use_guard import (
 class _RecordingModel:
     stateful = False
     context_window_limit = 200_000
+    model_info = ModelInfo()
 
     def __init__(self) -> None:
         self.called = False
@@ -188,7 +190,7 @@ class TestThreeSiteHookRegistration:
     def test_all_three_cli_agent_factories_register_guard_hook(
         self, tmp_path, monkeypatch
     ):
-        from strands_harness.tools.subagent import AgentSpec
+        from strands.multiagent import AgentSpec
 
         from strands_code_cli.policy.monty import close_agent_repls
 
@@ -212,7 +214,7 @@ class TestThreeSiteHookRegistration:
         sub_kwargs["model"] = "bedrock/us.anthropic.claude-sonnet-4-6"
         sub_tool = build_cli_subagent({"agent": main_agent}, sub_kwargs)
         child_agent = sub_tool._builder(
-            AgentSpec(task="inspect", model="bedrock/us.anthropic.claude-sonnet-4-6")
+            AgentSpec(name="inspect", model="bedrock/us.anthropic.claude-sonnet-4-6")
         )
         self._assert_rejects_caller_tool_use(child_agent, "c1")
         for ag in (child_agent, btw_agent, main_agent):

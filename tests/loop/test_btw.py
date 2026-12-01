@@ -1781,7 +1781,7 @@ class TestBtwTest5Hardening:
     def test_btw_stamps_endpoint_and_keeps_rebound_subagent_instructions_clean(
         self, monkeypatch
     ):
-        from strands_harness.tools.subagent import AgentSpec
+        from strands.multiagent import AgentSpec
 
         import strands_code_cli.loop.btw as btw_mod
         import strands_code_cli.loop.subagent as sub_mod
@@ -1836,7 +1836,7 @@ class TestBtwTest5Hardening:
 
         sub_tool = next(t for t in side_agent._tools if t.tool_name == "subagent")
         assert sub_tool is not rebound_parent
-        sub_tool._builder(AgentSpec(task="inspect", model="openai/gpt-4o"))
+        sub_tool._builder(AgentSpec(name="inspect", model="openai/gpt-4o"))
         assert (
             BTW_FRAMING not in sub_captured.get("instructions", "")
             and sub_captured["instructions"] == "BASE_ONLY"

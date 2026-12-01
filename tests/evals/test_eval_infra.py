@@ -40,7 +40,7 @@ class TestPackagingAndEnvIsolation:
         scripts = data["project"]["scripts"]
 
         assert not any("strands-agents-evals" in d for d in runtime_deps)
-        assert any(d == "strands-agents-evals>=1.10" for d in dev_deps)
+        assert any(d == "strands-agents-evals>=1.13.2" for d in dev_deps)
         assert set(scripts.keys()) == {"strands-code"}
 
     def test_conftest_strips_eval_env_vars(self) -> None:

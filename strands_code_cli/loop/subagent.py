@@ -8,25 +8,20 @@
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from strands.experimental.context_manager import ContextManager
+from strands.context_manager import ContextManager
 from strands.hooks.events import BeforeModelCallEvent
 from strands.models import Model
+from strands.multiagent import AgentSpec, Choice, Fixed
 from strands.tools.mcp import MCPClient
-from strands.types.tools import AgentTool
+from strands.tools.tools import AgentTool
+from strands.vended_tools.subagent import make_subagent
+from strands.vended_tools.subagent.types import GENERALIST
 from strands_harness import create_harness, defaults
 from strands_harness.memory import resolve_memory
 from strands_harness.options import _normalize_builtin_tools
-from strands_harness.tools.subagent import (
-    _CONTEXT_MODES,
-    GENERALIST,
-    AgentSpec,
-    Choice,
-    _mcp_clients_by_name,
-    make_subagent,
-)
 
 from strands_code_cli.cost.reported_cost import fresh_side_model
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
@@ -50,6 +45,13 @@ from strands_code_cli.model.resolve import (
 from strands_code_cli.policy.monty import close_agent_repls, fresh_tools_for_delegate
 from strands_code_cli.policy.tool_use_guard import register_reject_caller_tool_use_hook
 
+_SUBAGENT_DESCRIPTION = (
+    "Delegate a self-contained task to a subagent that runs in its own context and returns a "
+    "final report. Reach for this when a subtask would otherwise flood your context with "
+    "intermediate work and you only need its conclusion. Do not poll for progress or redo its work."
+)
+_CONTEXT_MODES = ("none", "all", "no_tools")
+
 
 def _resolve_child_builtins(
     spec_tools: Any, parent_builtin: Mapping[str, Any]
@@ -69,7 +71,7 @@ def _select_child_tools(
     spec: AgentSpec,
     parent_builtin: Mapping[str, Any],
     consumer_by_name: Mapping[str, Any],
-    mcp_clients_by_name: Mapping[str, MCPClient],
+    mcp_clients: Sequence[MCPClient],
     child_config: dict[str, Any],
 ) -> None:
     """Populate clamped ``builtin_tools`` and isolated ``tools`` on ``child_config``."""
@@ -83,15 +85,7 @@ def _select_child_tools(
 
     non_mcp = [t for t in selected_consumer if not isinstance(t, MCPClient)]
     isolated_tools = fresh_tools_for_delegate(non_mcp)
-    selected_names = (
-        mcp_clients_by_name if spec.mcp_servers is None else spec.mcp_servers
-    )
-    selected_mcp = [
-        mcp_clients_by_name[name]
-        for name in dict.fromkeys(selected_names)
-        if name in mcp_clients_by_name
-    ]
-    child_config["tools"] = [*isolated_tools, *selected_mcp]
+    child_config["tools"] = [*isolated_tools, *mcp_clients]
 
 
 def _resolve_child_memory(parent_memory: Any) -> Any:
@@ -286,7 +280,7 @@ def build_cli_subagent(
     consumer_by_name: dict[str, Any] = {
         t.tool_name: t for t in raw_tools if hasattr(t, "tool_name")
     }
-    mcp_clients_by_name = _mcp_clients_by_name(raw_tools)
+    mcp_clients = [t for t in raw_tools if isinstance(t, MCPClient)]
     parent_builtin = {
         **_normalize_builtin_tools(parent_config.get("builtin_tools")),
         "subagent": False,
@@ -330,7 +324,7 @@ def build_cli_subagent(
         if spec.instructions is not None:
             child_config["instructions"] = spec.instructions
         _select_child_tools(
-            spec, parent_builtin, consumer_by_name, mcp_clients_by_name, child_config
+            spec, parent_builtin, consumer_by_name, mcp_clients, child_config
         )
         child_config["builtin_tools"] = reconcile_delegate_builtin_tools(
             child_config.get("builtin_tools"),
@@ -362,10 +356,10 @@ def build_cli_subagent(
     tool = make_subagent(
         builder=builder,
         presets={"generalist": GENERALIST},
-        inherited_tools=inherited_tools,
-        inherited_mcp_servers=list(mcp_clients_by_name),
-        max_depth=max_depth,
+        tools=Choice(inherited_tools, multiple=True) if inherited_tools else Fixed([]),
         context=Choice(list(_CONTEXT_MODES)),
+        max_depth=max_depth,
+        description=_SUBAGENT_DESCRIPTION,
     )
     _wrap_subagent_cleanup(tool, built_children, in_flight_ids, active_slot)
     consumer_by_name["subagent"] = tool

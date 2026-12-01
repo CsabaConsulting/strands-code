@@ -7,10 +7,10 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from strands.experimental.context_manager import ContextManager
+from strands.context_manager import ContextManager
 from strands.models.model import Model
+from strands.multiagent import AgentSpec
 from strands.tools.tools import AgentTool
-from strands_harness.tools.subagent import AgentSpec
 
 from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.memory.memory_file import load_memory
@@ -179,7 +179,7 @@ class TestCliSubagentWiring:
             monkeypatch, sub_mod
         )
 
-        child = tool._builder(AgentSpec(task="inspect code"))
+        child = tool._builder(AgentSpec(name="inspect code"))
         self._assert_inherited_child_state(
             captured, switched_model, other_hook, gate, child, reg_calls, hook_calls
         )
@@ -252,7 +252,7 @@ class TestCliSubagentWiring:
         # Child selects only `read` and switches to Anthropic -> OpenAI base_url scrubbed.
         tool._builder(
             AgentSpec(
-                task="read",
+                name="read",
                 tools=["read"],
                 model=_ReplayModel("anthropic/claude-sonnet-4-5"),
             )
@@ -288,7 +288,7 @@ class TestCliSubagentWiring:
             for t in side_agent.tool_registry.registry.values()
             if t.tool_name == "subagent"
         )
-        child = sub_tool._builder(AgentSpec(task="inspect"))
+        child = sub_tool._builder(AgentSpec(name="inspect"))
         assert gate.is_read_only(main_agent) is False
         assert gate.is_read_only(side_agent) is True
         assert gate.is_read_only(child) is True
@@ -316,12 +316,12 @@ class TestCliSubagentWiring:
             for t in side_agent.tool_registry.registry.values()
             if t.tool_name == "subagent"
         )
-        child = sub_tool._builder(AgentSpec(task="inspect child"))
+        child = sub_tool._builder(AgentSpec(name="inspect child"))
         grandchild_tool = build_cli_subagent(
             {"agent": child},
             {**main_agent._harness_kwargs, "interventions": [gate]},
         )
-        grandchild = grandchild_tool._builder(AgentSpec(task="inspect grandchild"))
+        grandchild = grandchild_tool._builder(AgentSpec(name="inspect grandchild"))
         assert gate.tag_for(side_agent) == "btw"
         assert gate.cancel_tag_for(side_agent) == "btw"
         assert gate.tag_for(child) == "subagent"
@@ -383,7 +383,7 @@ class TestCliSubagentWiring:
             },
         )
         child = tool._builder(
-            AgentSpec(task="analyze", model="meta/muse-spark-1.3-contributor")
+            AgentSpec(name="analyze", model="meta/muse-spark-1.3-contributor")
         )
         assert (
             getattr(captured["model"], "_strands_model_ref", None)
@@ -436,7 +436,7 @@ class TestCliSubagentWiring:
         )
         # Parent switches from Meta to Anthropic -> stale web_fetch removed, web_search off.
         parent.model = _ReplayModel("anthropic/claude-haiku-4-5")
-        tool._builder(AgentSpec(task="analyze"))
+        tool._builder(AgentSpec(name="analyze"))
         assert captured["builtin_tools"]["web_fetch"] is True
         assert captured["builtin_tools"]["web_search"] is False
         assert parent_builtin["web_fetch"] == {"model": stale_wf}
@@ -444,7 +444,7 @@ class TestCliSubagentWiring:
         # String spec.model without native search turns web_search=True off.
         tool._builder(
             AgentSpec(
-                task="analyze", model="litellm/openrouter/anthropic/claude-sonnet-4"
+                name="analyze", model="litellm/openrouter/anthropic/claude-sonnet-4"
             )
         )
         assert captured["builtin_tools"]["web_search"] is False
@@ -453,7 +453,7 @@ class TestCliSubagentWiring:
         # Excluded web_fetch via spec.tools stays False even on Meta target.
         tool._builder(
             AgentSpec(
-                task="read only",
+                name="read only",
                 tools=["read"],
                 model="meta/muse-spark-1.3-contributor",
             )
@@ -496,7 +496,7 @@ class TestCliSubagentWiring:
                 "_api_mode": "chat",
             },
         )
-        exa_tool._builder(AgentSpec(task="fetch", model="openai/gpt-5"))
+        exa_tool._builder(AgentSpec(name="fetch", model="openai/gpt-5"))
         assert captured["builtin_tools"]["web_search"] == "exa"
         wf_model = captured["builtin_tools"]["web_fetch"]["model"]
         assert getattr(wf_model, "_strands_model_ref", None) == "openai/gpt-5"
@@ -556,7 +556,7 @@ class TestCliSubagentWiring:
         # Same-provider + same-vendor reasoning keeps toolUse reasoningSignature intact.
         same_child = tool._builder(
             AgentSpec(
-                task="inspect",
+                name="inspect",
                 model=_ReplayModel("anthropic/claude-sonnet-4-6"),
                 instructions="custom child instructions",
             )
@@ -574,7 +574,7 @@ class TestCliSubagentWiring:
             lambda *a, **k: (_ for _ in ()).throw(ImportError("no meta extra")),
         )
         tool._builder(
-            AgentSpec(task="meta fallback", model="meta/muse-spark-1.3-contributor")
+            AgentSpec(name="meta fallback", model="meta/muse-spark-1.3-contributor")
         )
         assert captured["model"] == "meta/muse-spark-1.3-contributor"
 
@@ -679,7 +679,7 @@ class TestCliSubagentWiring:
             def fake_make_subagent(*, builder, **kwargs):
                 async def _orig_stream(tool_use, invocation_state, **skw):
                     mode = tool_use["mode"]
-                    child = builder(AgentSpec(task=mode))
+                    child = builder(AgentSpec(name=mode))
                     created[mode] = child
                     if mode == "sib_a":
                         built_a.set()
@@ -771,3 +771,52 @@ def test_nyquist_subagent_cancel_tag_fallback_and_non_mapping_resumed():
     _track_resumed_child(SimpleNamespace(_pending={}), "not-mapping", own, in_flight)
     _track_resumed_child(SimpleNamespace(_pending="not-mapping"), {}, own, in_flight)
     assert own == set() and in_flight == set()
+
+
+def test_sdk_vended_subagent_clamps_manage_background_task_and_keeps_mcp_clients(
+    tmp_path, monkeypatch
+):
+    from strands.tools.mcp import MCPClient
+
+    import strands_code_cli.loop.subagent as sub_mod
+
+    monkeypatch.chdir(tmp_path)
+    main_module = importlib.import_module("strands_code_cli.entry.main")
+    real_agent = main_module.build_agent(
+        str(uuid.uuid4()),
+        tmp_path / "sessions",
+        model=_ReplayModel("anthropic/claude-sonnet-4-6"),
+    )
+    assert "manage_background_task" in real_agent.tool_registry.registry
+    assert "strands_manage_background_task" not in real_agent.tool_registry.registry
+
+    parent = SimpleNamespace(model=_ReplayModel("anthropic/claude-sonnet-4-6"))
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        sub_mod,
+        "create_harness",
+        lambda **kw: captured.update(kw) or SimpleNamespace(model=kw.get("model")),
+    )
+    monkeypatch.setattr(sub_mod, "register_memory_plugin", lambda *_a: None)
+    monkeypatch.setattr(sub_mod, "configure_base_url_for_model", lambda *_a, **_k: None)
+
+    mcp_client = object.__new__(MCPClient)
+    bg_tool = SimpleNamespace(tool_name="manage_background_task")
+    tool = build_cli_subagent(
+        {"agent": parent},
+        {
+            "model": parent.model,
+            "tools": [mcp_client, bg_tool],
+            "builtin_tools": {"read": True, "shell": True, "subagent": False},
+            "memory": False,
+            "session": False,
+            "callback_handler": None,
+        },
+    )
+    tool._builder(AgentSpec(name="subset", tools=["read"]))
+    assert captured["builtin_tools"]["read"] is True
+    assert captured["builtin_tools"]["shell"] is False
+    assert captured["tools"] == [mcp_client]
+
+    tool._builder(AgentSpec(name="bg", tools=["manage_background_task"]))
+    assert captured["tools"] == [bg_tool, mcp_client]

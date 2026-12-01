@@ -591,13 +591,24 @@ class TestHardeningD02ThroughD05:
                 decide("write", {"path": prot_write}, cfg, cwd=str(repo)), Prompt
             )
 
+    def test_harness_builtin_tool_names_covered_by_known_tools(self):
+        from strands._context_manager.retrieval_tool import RETRIEVAL_TOOL_NAME
+        from strands_harness.defaults import BUILTIN_TOOL_NAMES
+
+        from strands_code_cli.policy.core import KNOWN_TOOLS
+
+        assert set(BUILTIN_TOOL_NAMES) <= KNOWN_TOOLS
+        assert RETRIEVAL_TOOL_NAME == "retrieve_context"
+        assert "manage_background_task" in KNOWN_TOOLS
+        assert "strands_manage_background_task" not in KNOWN_TOOLS
+
     def test_known_tools_builtin_plugin_tools_and_tool_only_rules(self, tmp_path):
         cfg = PolicyConfig()
         for tool in (
             "skills",
             "search_memory",
             "retrieve_context",
-            "strands_manage_background_task",
+            "manage_background_task",
         ):
             assert isinstance(decide(tool, {}, cfg), Allow)
 

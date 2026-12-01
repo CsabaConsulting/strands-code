@@ -98,7 +98,7 @@ KNOWN_TOOLS = frozenset(
         "skills",
         "search_memory",
         "retrieve_context",
-        "strands_manage_background_task",
+        "manage_background_task",
     }
 )
 
@@ -115,7 +115,7 @@ TOOL_ONLY_TOOLS = frozenset(
         "skills",
         "search_memory",
         "retrieve_context",
-        "strands_manage_background_task",
+        "manage_background_task",
     }
 )
 
@@ -128,7 +128,7 @@ BUILTIN_ALLOWED_TOOLS = frozenset(
         "skills",
         "search_memory",
         "retrieve_context",
-        "strands_manage_background_task",
+        "manage_background_task",
     }
 )
 
