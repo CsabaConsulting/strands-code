@@ -6227,6 +6227,19 @@ class TestProviderDataProvenance:
                 },
                 f"{TRACE_LABEL}\nbad pd",
             ),
+            (
+                "bedrock/amazon.nova-2-lite-v1:0",
+                "bedrock/amazon.nova-2-lite-v1:0",
+                {
+                    "reasoningText": {"text": "foreign on nova", "signature": "sig-n"},
+                    "providerData": {
+                        "provider": "anthropic",
+                        "modelId": "claude-sonnet-4-6",
+                        "data": {},
+                    },
+                },
+                f"{TRACE_LABEL}\nforeign on nova",
+            ),
         ]
         for old_id, new_id, payload, expected_text in cases:
             msgs = [

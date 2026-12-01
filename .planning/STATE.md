@@ -5,10 +5,10 @@ current_phase: "25.1"
 current_phase_name: Strands Ecosystem Upgrade & Dependency Consolidation
 current_plan: 2
 status: verified
-stopped_at: Phase 25.1 ASVS L1 security audit complete (SECURED, 0 open threats)
-last_updated: "2026-12-01T07:43:00Z"
+stopped_at: Phase 25.1 Nyquist validated (25.1-VALIDATION.md, 0 runtime edits)
+last_updated: "2026-12-01T07:57:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Completed Phase 25.1 ASVS L1 security audit (SECURED, 7/7 threats closed, 0 open)
+last_activity_desc: Completed Phase 25.1 Nyquist validation audit (25.1-VALIDATION.md validated, 0 runtime edits)
 state_head: 4c8892b
 progress:
   total_phases: 7
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25.1 UAT (`4/4`) & ASVS L1 security audit (`SECURED`, `7/7` threats closed) complete — ready for `/gsd-validate-phase 25.1` (or `/gsd-discuss-phase 26`)
+**Current focus:** Phase 25.1 complete (verified, UAT `4/4`, `SECURED`, Nyquist validated) — ready for `/gsd-discuss-phase 26`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Verified (`PASSED`, UAT `4/4`, `SECURED`)
+Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Complete (`PASSED`, UAT `4/4`, `SECURED`, Nyquist validated)
 Plan: 2 of 2 in Phase 25.1
-Status: Verified (`25.1-VERIFICATION.md` `PASSED`, `25.1-UAT.md` `4/4`, `25.1-SECURITY.md` `SECURED`, `DEPS-01`, `DEPS-02` complete)
-Last activity: 2026-11-30 — Completed Phase 25.1 ASVS L1 security audit (`7/7` threats closed, `2,263` tests + `53` rig tests)
+Status: Complete (`25.1-VERIFICATION.md` `PASSED`, `25.1-UAT.md` `4/4`, `25.1-SECURITY.md` `SECURED`, `25.1-VALIDATION.md` `validated`, `DEPS-01`, `DEPS-02` complete)
+Last activity: 2026-11-30 — Validated Phase 25.1 Nyquist coverage (`1,169/1,221 = 95.7%`, `35/35 = 100.0%` changed statements, `0` runtime edits)
 
 Progress: [████░░░░░░] 43%
 
@@ -66,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T07:43:00Z
-Stopped at: Phase 25.1 ASVS L1 security audit complete (SECURED, 0 open threats)
-Resume file: None — Run /gsd-validate-phase 25.1 next
+Last session: 2026-12-01T07:57:00Z
+Stopped at: Phase 25.1 Nyquist validated (25.1-VALIDATION.md, 0 runtime edits)
+Resume file: None — Run /gsd-discuss-phase 26 next
