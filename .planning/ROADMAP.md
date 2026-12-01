@@ -88,7 +88,16 @@ Plans:
   2. `model/history.py` / `subagent.py` reasoning-signature handling is audited against `#6608`, `scripts/evals/` & `tests/evals/` pass on `strands-agents-evals >=1.13.2`, and all tracked upstream bridges (`#6510`, `#6521`, `#6522`/`#6525`, `#6480`–`#6484`) are re-verified (retiring any resolved upstream).
   3. Dependabot updates `#23` (`pyyaml 6.0.4`), `#24` (`pandas 3.1.1`), `#26` (`import-linter 2.17`), and `#25` (`openai 3.51.0` verified with `strands-agents[openai]` / `model/resolve.py` / `model/discovery.py`) are consolidated in `uv.lock`; `pydantic-monty 0.0.23 -> 1.7.0` is either upgraded cleanly or explicitly gated/deferred per `25.1-CONTEXT.md`, with full `pytest`, `tests/rig/`, `ruff`, `xenon --max-absolute B`, `lint-imports` (5/5), `uv lock --check`, and `D-24` green.
 
-**Plans**: TBD — run `/gsd-discuss-phase 25.1` or `/gsd-plan-phase 25.1`
+**Plans**: 2 plans
+
+Plans:
+**Wave 1**
+
+- [ ] `25.1-01-PLAN.md` — Tracer: lockstep Strands (`1.68.0` / `0.6.0` / `1.13.2`) + Dependabot `#23`–`#26` upgrade & breaking-seam adaptation (`#6088`, `#6509`, `#6528`) (`DEPS-01`, `DEPS-02`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] `25.1-02-PLAN.md` — `#6608` `providerData` provenance audit, `openai 3.51.0` & open-bridge verification, `strands-agents-evals 1.13.2` offline check, docs floor sync & full CI/rig gates (`DEPS-01`, `DEPS-02`)
 
 ---
 
@@ -160,7 +169,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
-| 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 0/? | Not started | - |
+| 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 0/2 | Planned | - |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
