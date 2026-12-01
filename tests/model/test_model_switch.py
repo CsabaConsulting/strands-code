@@ -1956,7 +1956,7 @@ class TestCascadePicker:
         from strands_code_cli.dispatch.core import dispatch
         from strands_code_cli.session.session_index import SessionIndex
 
-        def _boom(selection, default):
+        def _boom(*_args, **_kwargs):
             raise ImportError("No module named 'litellm'")
 
         monkeypatch.setattr(harness_models, "resolve_model", _boom)
@@ -6325,3 +6325,139 @@ class TestOpenAI3xAndBridgeCompatibility:
         assert meta_ok is True
         assert "meta/muse-spark-1.3-contributor" in meta_ids
         assert len(seen_kwargs) == 2
+
+
+class TestModel10ProviderEndpointsAndDiscovery:
+    """Regression coverage for MODEL-10 gateway keys, OPENAI_BASE_URL chat mode, and discovery."""
+
+    def test_litellm_gateway_api_key_precedence_and_keyless(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from strands_code_cli.model.credentials import litellm_gateway_api_key
+        from strands_code_cli.model.resolve import (
+            configure_base_url_for_model,
+            resolve_harness_model,
+        )
+
+        assert (
+            litellm_gateway_api_key(
+                "litellm/openrouter/anthropic/claude-sonnet-4.6",
+                {
+                    "OPENROUTER_API_KEY": "or-k",
+                    "LITELLM_API_KEY": "lt-k",
+                    "OPENAI_API_KEY": "oa-k",
+                },
+            )
+            == "or-k"
+        )
+        assert (
+            litellm_gateway_api_key(
+                "litellm/openrouter/x",
+                {"LITELLM_API_KEY": "lt-k", "OPENAI_API_KEY": "oa-k"},
+            )
+            == "lt-k"
+        )
+        assert (
+            litellm_gateway_api_key(
+                "litellm/my-model",
+                {
+                    "LITELLM_API_KEY": "lt-k",
+                    "OPENROUTER_API_KEY": "or-k",
+                    "OPENAI_API_KEY": "oa-k",
+                },
+            )
+            == "lt-k"
+        )
+        assert (
+            litellm_gateway_api_key("litellm/my-model", {"OPENAI_API_KEY": "oa-k"})
+            is None
+        )
+
+        monkeypatch.setenv("OPENAI_API_KEY", "oa-k")
+        monkeypatch.setenv("LITELLM_API_KEY", "lt-k")
+        m_keyed = resolve_harness_model(
+            "litellm/my-model", base_url="http://127.0.0.1:4000/v1"
+        )
+        assert m_keyed.client_args["api_key"] == "lt-k"
+
+        monkeypatch.delenv("LITELLM_API_KEY")
+        m_keyless = resolve_harness_model(
+            "litellm/my-model", base_url="http://127.0.0.1:4000/v1"
+        )
+        assert m_keyless.client_args["api_key"] == "not-required"
+
+        stub = SimpleNamespace(client_args={})
+        configure_base_url_for_model(
+            "litellm/openrouter/x", stub, base_url="http://127.0.0.1:4000/v1"
+        )
+        assert stub.client_args["api_key"] == "not-required"
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-k")
+        stub2 = SimpleNamespace(client_args={})
+        configure_base_url_for_model(
+            "litellm/openrouter/x", stub2, base_url="http://127.0.0.1:4000/v1"
+        )
+        assert stub2.client_args["api_key"] == "or-k"
+
+    def test_apply_switch_preserves_chat_mode_with_openai_base_url_env(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from strands.models.openai import OpenAIModel
+
+        from strands_code_cli.model.resolve import apply_switch
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        agent = SimpleNamespace(
+            model=object(), _base_url=None, _base_url_provider=None, _api_mode="chat"
+        )
+        model, resolved_id = apply_switch(agent, "openai/gpt-4o")
+        assert isinstance(model, OpenAIModel)
+        assert model.client_args["base_url"] == "http://127.0.0.1:8080/v1"
+        assert resolved_id == "openai/gpt-4o"
+
+    def test_discovery_custom_openai_models_and_env_base_urls(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import openai
+
+        from strands_code_cli.model.credentials import META_DEFAULT_BASE_URL
+        from strands_code_cli.model.discovery import (
+            _discover_openai_models,
+            _scoped_discovery_base_url,
+        )
+
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anth-proxy.local/v1/")
+        assert _scoped_discovery_base_url("anthropic") == "https://anth-proxy.local/v1"
+
+        monkeypatch.setenv("META_BASE_URL", META_DEFAULT_BASE_URL)
+        assert _scoped_discovery_base_url("meta") is None
+        monkeypatch.setenv("META_BASE_URL", "https://meta-proxy.local/v1/")
+        assert _scoped_discovery_base_url("meta") == "https://meta-proxy.local/v1"
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8000/v1")
+        seen_kwargs: list[dict[str, Any]] = []
+
+        class _FakeCustomClient:
+            def __init__(self, **kw):
+                seen_kwargs.append(kw)
+                self.models = SimpleNamespace(
+                    list=lambda: [
+                        SimpleNamespace(id="Qwen/Qwen2.5-Coder-32B-Instruct"),
+                        SimpleNamespace(id="meta-llama/Llama-3.3-70B-Instruct"),
+                        SimpleNamespace(id="text-embedding-3-large"),
+                        SimpleNamespace(id="bad\x1b[31mid"),
+                    ]
+                )
+
+        monkeypatch.setattr(openai, "OpenAI", _FakeCustomClient)
+        ids, ok = _discover_openai_models()
+        assert ok is True
+        assert ids == [
+            "openai/Qwen/Qwen2.5-Coder-32B-Instruct",
+            "openai/meta-llama/Llama-3.3-70B-Instruct",
+        ]
+        assert seen_kwargs[0]["base_url"] == "http://127.0.0.1:8000/v1"
+        assert seen_kwargs[0]["api_key"] == "not-required"

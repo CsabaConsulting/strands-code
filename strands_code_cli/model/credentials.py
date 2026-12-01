@@ -75,31 +75,66 @@ def has_litellm_credentials(env: Mapping[str, str] | None = None) -> bool:
     return any(nonempty_env(key, env) for key in LITELLM_ANY_KEYS)
 
 
-def meta_api_key(env: Mapping[str, str] | None = None) -> str | None:
-    """Return configured Meta API key (MODEL_API_KEY primary, META_API_KEY fallback)."""
+def _first_nonempty_key(
+    keys: tuple[str, ...], env: Mapping[str, str] | None = None
+) -> str | None:
+    """Return the first stripped non-empty value for ``keys`` from ``env``."""
     source = os.environ if env is None else env
-    for name in ("MODEL_API_KEY", "META_API_KEY"):
+    for name in keys:
         val = (source.get(name) or "").strip()
         if val:
             return val
     return None
 
 
-def openai_base_url(env: Mapping[str, str] | None = None) -> str | None:
-    """Return validated OpenAI base URL override from ``OPENAI_BASE_URL``, else None."""
+def litellm_gateway_api_key(
+    model_ref: str, env: Mapping[str, str] | None = None
+) -> str | None:
+    """Return provider-scoped API key for ``litellm/`` gateways (never OPENAI_API_KEY)."""
+    lowered = (model_ref or "").strip().lower()
+    order = (
+        ("OPENROUTER_API_KEY", "LITELLM_API_KEY")
+        if lowered.startswith("litellm/openrouter/")
+        else ("LITELLM_API_KEY", "OPENROUTER_API_KEY")
+    )
+    return _first_nonempty_key(order, env)
+
+
+def meta_api_key(env: Mapping[str, str] | None = None) -> str | None:
+    """Return configured Meta API key (MODEL_API_KEY primary, META_API_KEY fallback)."""
+    return _first_nonempty_key(("MODEL_API_KEY", "META_API_KEY"), env)
+
+
+def _validated_env_base_url(
+    env_name: str, env: Mapping[str, str] | None = None
+) -> str | None:
+    """Return validated, trailing-slash-stripped env base URL, or None if unset."""
     source = os.environ if env is None else env
-    raw = (source.get("OPENAI_BASE_URL") or "").strip()
+    raw = (source.get(env_name) or "").strip()
     if not raw:
         return None
     _validate_base_url(raw)
     return raw.rstrip("/")
 
 
+def openai_base_url(env: Mapping[str, str] | None = None) -> str | None:
+    """Return validated OpenAI base URL override from ``OPENAI_BASE_URL``, else None."""
+    return _validated_env_base_url("OPENAI_BASE_URL", env)
+
+
+def anthropic_base_url(env: Mapping[str, str] | None = None) -> str | None:
+    """Return validated Anthropic base URL override from ``ANTHROPIC_BASE_URL``, else None."""
+    return _validated_env_base_url("ANTHROPIC_BASE_URL", env)
+
+
+def meta_custom_base_url(env: Mapping[str, str] | None = None) -> str | None:
+    """Return validated non-default Meta base URL from ``META_BASE_URL``, else None."""
+    cleaned = _validated_env_base_url("META_BASE_URL", env)
+    if cleaned == META_DEFAULT_BASE_URL:
+        return None
+    return cleaned
+
+
 def meta_base_url(env: Mapping[str, str] | None = None) -> str:
     """Return validated Meta Model API base URL (defaulting to api.meta.ai/v1)."""
-    source = os.environ if env is None else env
-    raw = (source.get("META_BASE_URL") or "").strip()
-    if not raw:
-        return META_DEFAULT_BASE_URL
-    _validate_base_url(raw)
-    return raw.rstrip("/")
+    return _validated_env_base_url("META_BASE_URL", env) or META_DEFAULT_BASE_URL

@@ -110,13 +110,15 @@ def _resolve_spec_model(
     """Resolve an explicit ``spec.model`` override for custom Meta/OpenAI-chat endpoints."""
     if not isinstance(spec_model, str):
         return spec_model
+    from strands_code_cli.model.resolve import effective_api_mode_for
+
     scoped = scoped_base_url(base_url, base_url_provider, spec_model)
-    eff_mode = api_mode if scoped is not None else None
     normalized_spec = normalize_model_ref(spec_model)
-    owner = provider_of(normalized_spec)
-    needs_adapter = owner == "meta" or (
-        scoped and owner == "openai" and eff_mode == "chat"
+    eff_mode = effective_api_mode_for(
+        normalized_spec, base_url=scoped, api_mode=api_mode
     )
+    owner = provider_of(normalized_spec)
+    needs_adapter = owner == "meta" or (owner == "openai" and eff_mode == "chat")
     if not needs_adapter:
         return spec_model
     try:

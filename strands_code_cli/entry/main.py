@@ -24,8 +24,8 @@ from strands_code_cli.loop.subagent import build_cli_subagent
 from strands_code_cli.memory.memory_file import load_memory, register_memory_plugin
 from strands_code_cli.memory.skills import discover_plugin_sources
 from strands_code_cli.model.credentials import (
-    has_litellm_credentials,
     has_openai_credentials,
+    litellm_gateway_api_key,
     openai_base_url,
 )
 from strands_code_cli.model.model_switch import (
@@ -44,6 +44,7 @@ from strands_code_cli.model.resolve import (
     configure_gemini_for_model,
     configure_openai_for_model,
     configure_streaming_for_model,
+    effective_api_mode_for,
 )
 from strands_code_cli.platform_io import ensure_private_dir, has_unsafe_chars
 from strands_code_cli.policy.diff_gate import (
@@ -126,11 +127,10 @@ def _build_chat_completions_adapter(
     except ImportError:
         return None
     chat_id = rest if prefix == "openai" else model
-    has_creds = (
-        has_litellm_credentials() if prefix == "litellm" else has_openai_credentials()
-    )
     client_args: dict[str, Any] = {"base_url": eff_base_url}
-    if not has_creds:
+    if prefix == "litellm":
+        client_args["api_key"] = litellm_gateway_api_key(model) or "not-required"
+    elif not has_openai_credentials():
         client_args["api_key"] = "not-required"
     resolved = OpenAIModel(model_id=chat_id, client_args=client_args)
     resolved._strands_model_ref = model
@@ -201,6 +201,20 @@ def _apply_custom_web_fetch(
         kwargs["builtin_tools"]["web_fetch"] = {"model": wf_model}
 
 
+def _apply_api_mode_metadata(
+    agent: Any,
+    kwargs: dict[str, Any],
+    target_id: str,
+    base_url: str | None,
+    api_mode: str | None,
+) -> None:
+    """Persist ``_api_mode`` on ``agent`` and harness kwargs when endpoint-applicable."""
+    eff_mode = effective_api_mode_for(target_id, base_url=base_url, api_mode=api_mode)
+    if eff_mode:
+        kwargs["_api_mode"] = eff_mode
+        agent._api_mode = eff_mode
+
+
 def _apply_initial_endpoint_metadata(
     agent: Any,
     kwargs: dict[str, Any],
@@ -209,7 +223,10 @@ def _apply_initial_endpoint_metadata(
     api_mode: str | None,
 ) -> None:
     """Attach scoped base_url and api_mode metadata on agent and harness kwargs."""
-    if not base_url or not target_id:
+    if not target_id:
+        return
+    _apply_api_mode_metadata(agent, kwargs, target_id, base_url, api_mode)
+    if not base_url:
         return
     owner = provider_of(normalize_model_ref(target_id), unwrap_litellm=True)
     if owner is None:
@@ -218,9 +235,6 @@ def _apply_initial_endpoint_metadata(
     kwargs["_base_url_provider"] = owner
     agent._base_url = base_url
     agent._base_url_provider = owner
-    if api_mode:
-        kwargs["_api_mode"] = api_mode
-        agent._api_mode = api_mode
 
 
 def _maybe_wrap_openrouter_agent(agent: Any, model: Any) -> None:
@@ -382,7 +396,13 @@ def _resolve_launch_model_config(
         if owner_provider is not None
         else None
     )
-    effective_api_mode = config.api_mode if effective_base_url is not None else None
+    effective_api_mode = (
+        effective_api_mode_for(
+            effective_model, base_url=effective_base_url, api_mode=config.api_mode
+        )
+        if isinstance(effective_model, str)
+        else None
+    )
     return effective_model, effective_base_url, effective_api_mode
 
 

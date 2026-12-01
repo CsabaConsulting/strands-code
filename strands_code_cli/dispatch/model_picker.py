@@ -250,7 +250,10 @@ class _ModelCascade:
         return ("model", normalize_model_ref(picked))
 
 
-def _resolve_meta_candidate(target: str) -> None:
+_UNSET = object()
+
+
+def _resolve_meta_candidate(target: str, *, base_url: Any = _UNSET) -> None:
     from strands_code_cli.model.model_switch import (
         normalize_model_ref,
         scoped_base_url,
@@ -260,30 +263,61 @@ def _resolve_meta_candidate(target: str) -> None:
     from strands_code_cli.model.resolve import build_meta_model
 
     scoped_url: str | None = None
+    if base_url is _UNSET:
+        try:
+            cfg = ProviderConfig.load()
+            owner = (
+                provider_of(normalize_model_ref(cfg.model), unwrap_litellm=True)
+                if cfg.model
+                else None
+            )
+            scoped_url = scoped_base_url(cfg.base_url, owner, target)
+        except ValueError:
+            pass
+    else:
+        scoped_url = base_url
+    build_meta_model(target, base_url=scoped_url)
+
+
+def _validate_model_selection(target: str) -> Any:
+    """Validate a ``/model <id>`` target with scoped ProviderConfig endpoint settings."""
+    from strands_harness.defaults import DEFAULT_MODEL
+
+    from strands_code_cli.model.model_switch import (
+        _provider_of,
+        normalize_model_ref,
+        scoped_base_url,
+        upstream_supports_meta,
+    )
+    from strands_code_cli.model.provider_config import ProviderConfig
+    from strands_code_cli.model.provider_id import provider_of
+    from strands_code_cli.model.resolve import (
+        effective_api_mode_for,
+        resolve_harness_model,
+    )
+
     try:
         cfg = ProviderConfig.load()
-        owner = (
-            provider_of(normalize_model_ref(cfg.model), unwrap_litellm=True)
-            if cfg.model
-            else None
-        )
-        scoped_url = scoped_base_url(cfg.base_url, owner, target)
     except ValueError:
-        pass
-    build_meta_model(target, base_url=scoped_url)
+        cfg = ProviderConfig()
+    owner_provider = (
+        provider_of(normalize_model_ref(cfg.model), unwrap_litellm=True)
+        if cfg.model
+        else None
+    )
+    scoped = scoped_base_url(cfg.base_url, owner_provider, target)
+    if _provider_of(target) == "meta" and not upstream_supports_meta():
+        return _resolve_meta_candidate(target, base_url=scoped)
+    eff_mode = effective_api_mode_for(target, base_url=scoped, api_mode=cfg.api_mode)
+    return resolve_harness_model(
+        target, DEFAULT_MODEL, base_url=scoped, api_mode=eff_mode
+    )
 
 
 def _model_message(rest: str, current_model: str | None) -> tuple:
     """Handle /model: validate a selection or offer the discovered list."""
-    from strands_harness.defaults import DEFAULT_MODEL
-    from strands_harness.models import resolve_model
-
     from strands_code_cli.model.discovery import build_model_tree, discover_models
-    from strands_code_cli.model.model_switch import (
-        _provider_of,
-        normalize_model_ref,
-        upstream_supports_meta,
-    )
+    from strands_code_cli.model.model_switch import normalize_model_ref
 
     if not rest:
         configured = [current_model] if current_model else []
@@ -296,10 +330,7 @@ def _model_message(rest: str, current_model: str | None) -> tuple:
     selection = rest.strip()
     target = normalize_model_ref(selection)
     try:
-        if _provider_of(target) == "meta" and not upstream_supports_meta():
-            _resolve_meta_candidate(target)
-        else:
-            resolve_model(target, DEFAULT_MODEL)
+        _validate_model_selection(target)
     except ValueError as exc:
         return ("reply", f"Unknown model {selection!r}: {exc}")
     except ImportError as exc:

@@ -611,3 +611,69 @@ class TestSdkHints:
             )
         assert (action, value) == ("model", "meta/muse-spark-1.3-contributor")
         mock_resolve.assert_called_once()
+
+
+class TestModel10LaunchAndModelValidation:
+    def test_launch_config_and_adapter_preserve_chat_and_litellm_key(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from strands.models.openai import OpenAIModel
+
+        from strands_code_cli.entry.main import (
+            _apply_initial_endpoint_metadata,
+            _build_chat_completions_adapter,
+            _resolve_launch_model_config,
+            model_for_config,
+        )
+        from strands_code_cli.model.provider_config import ProviderConfig
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
+        monkeypatch.setenv("OPENAI_API_KEY", "oa-k")
+        monkeypatch.setenv("LITELLM_API_KEY", "lt-k")
+
+        cfg = ProviderConfig(model="openai/gpt-4o", base_url=None, api_mode="chat")
+        eff_model, eff_url, eff_mode = _resolve_launch_model_config(None, cfg)
+        assert (eff_model, eff_url, eff_mode) == ("openai/gpt-4o", None, "chat")
+
+        model = model_for_config(eff_model, eff_url, eff_mode)
+        assert isinstance(model, OpenAIModel)
+        assert model.client_args["base_url"] == "http://127.0.0.1:8080/v1"
+
+        agent = SimpleNamespace()
+        kwargs: dict[str, object] = {}
+        _apply_initial_endpoint_metadata(agent, kwargs, "openai/gpt-4o", None, "chat")
+        assert agent._api_mode == "chat"
+        assert kwargs["_api_mode"] == "chat"
+
+        adapter = _build_chat_completions_adapter(
+            "litellm/my-model", "litellm", "my-model", "http://127.0.0.1:4000/v1"
+        )
+        assert isinstance(adapter, OpenAIModel)
+        assert adapter.client_args["api_key"] == "lt-k"
+
+        monkeypatch.delenv("LITELLM_API_KEY")
+        keyless = _build_chat_completions_adapter(
+            "litellm/my-model", "litellm", "my-model", "http://127.0.0.1:4000/v1"
+        )
+        assert isinstance(keyless, OpenAIModel)
+        assert keyless.client_args["api_key"] == "not-required"
+
+    def test_model_dispatch_litellm_under_persisted_base_url(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.model.provider_config import ProviderConfig
+
+        cfg_path = tmp_path / "config.yaml"
+        ProviderConfig(
+            model="litellm/model-a", base_url="http://127.0.0.1:4000/v1"
+        ).save(cfg_path)
+        monkeypatch.setattr(
+            "strands_code_cli.model.provider_config.default_config_path",
+            lambda: cfg_path,
+        )
+
+        index = _fresh_index(tmp_path)
+        action, value = dispatch(
+            "/model litellm/model-b", session_id=index.mint(), index=index
+        )
+        assert (action, value) == ("model", "litellm/model-b")

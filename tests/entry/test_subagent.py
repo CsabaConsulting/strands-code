@@ -820,3 +820,15 @@ def test_sdk_vended_subagent_clamps_manage_background_task_and_keeps_mcp_clients
 
     tool._builder(AgentSpec(name="bg", tools=["manage_background_task"]))
     assert captured["tools"] == [bg_tool, mcp_client]
+
+
+def test_resolve_spec_model_preserves_chat_mode_under_openai_base_url(monkeypatch):
+    from strands.models.openai import OpenAIModel
+
+    from strands_code_cli.loop.subagent import _resolve_spec_model
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    resolved = _resolve_spec_model("openai/gpt-4o", None, None, "chat")
+    assert isinstance(resolved, OpenAIModel)
+    assert resolved.client_args["base_url"] == "http://127.0.0.1:8080/v1"

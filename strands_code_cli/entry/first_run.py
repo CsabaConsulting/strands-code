@@ -103,6 +103,7 @@ _ENV_BASE_URL_VARS: dict[str, str] = {
     "anthropic": "ANTHROPIC_BASE_URL",
     "meta": "META_BASE_URL",
     "litellm": "LITELLM_BASE_URL",
+    "openrouter": "LITELLM_BASE_URL",
 }
 
 

@@ -91,7 +91,8 @@ def load_capability_overrides(
 
 def _parse_match_fields(entry: dict[object, object], pos: int) -> dict[str, str] | None:
     """Validate and lowercase the optional ``match`` mapping on one override."""
-    match = entry.get("match") or {}
+    raw_match = entry.get("match")
+    match = {} if raw_match is None else raw_match
     if not isinstance(match, dict):
         logger.warning("Ignoring capability override #%d ('match' not a mapping)", pos)
         return None

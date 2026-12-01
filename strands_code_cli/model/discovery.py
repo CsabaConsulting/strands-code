@@ -6,6 +6,11 @@ import itertools
 import re
 from typing import Any
 
+from strands_code_cli.model.credentials import (
+    anthropic_base_url,
+    meta_custom_base_url,
+    openai_base_url,
+)
 from strands_code_cli.model.model_switch import (
     _base_key,
     _is_meta_chat_model,
@@ -76,6 +81,10 @@ _OPENAI_NON_CHAT_TOKENS: tuple[str, ...] = (
     "omni-",
     "instruct",
     "diarize",
+)
+
+_CUSTOM_OPENAI_NON_CHAT_TOKENS: tuple[str, ...] = tuple(
+    tok for tok in _OPENAI_NON_CHAT_TOKENS if tok != "instruct"
 )
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -279,9 +288,34 @@ def _is_openai_chat_model(model_id: str) -> bool:
     )
 
 
+def _is_custom_openai_model(model_id: object) -> bool:
+    """True for safe, non-embedding chat ids on custom OpenAI-compatible endpoints."""
+    if not isinstance(model_id, str):
+        return False
+    cleaned = model_id.strip()
+    if not cleaned or has_unsafe_chars(cleaned):
+        return False
+    lowered = cleaned.lower()
+    return not any(tok in lowered for tok in _CUSTOM_OPENAI_NON_CHAT_TOKENS)
+
+
+def _env_discovery_base_url(provider: str) -> str | None:
+    """Return validated env custom endpoint base URL for ``provider``, or None."""
+    getter = {
+        "openai": openai_base_url,
+        "anthropic": anthropic_base_url,
+        "meta": meta_custom_base_url,
+    }.get(provider)
+    if getter is None:
+        return None
+    try:
+        return getter()
+    except ValueError:
+        return None
+
+
 def _scoped_discovery_base_url(provider: str) -> str | None:
     """Return persisted or env custom endpoint base URL scoped to ``provider``."""
-    from strands_code_cli.model.credentials import openai_base_url
     from strands_code_cli.model.provider_config import ProviderConfig
 
     try:
@@ -297,12 +331,7 @@ def _scoped_discovery_base_url(provider: str) -> str | None:
                 return scoped.rstrip("/")
     except ValueError:
         pass
-    if provider == "openai":
-        try:
-            return openai_base_url()
-        except ValueError:
-            return None
-    return None
+    return _env_discovery_base_url(provider)
 
 
 def _discover_openai_models() -> tuple[list[str], bool]:
@@ -322,10 +351,11 @@ def _discover_openai_models() -> tuple[list[str], bool]:
             if not has_creds:
                 client_kw["api_key"] = "not-required"
         client = openai.OpenAI(**client_kw)
+        matcher = _is_custom_openai_model if custom_url else _is_openai_chat_model
         found = [
             f"openai/{item.id.strip()}"
             for item in client.models.list()
-            if _is_openai_chat_model(getattr(item, "id", ""))
+            if matcher(getattr(item, "id", ""))
         ]
         deduped = list(dict.fromkeys(found))
         if deduped:

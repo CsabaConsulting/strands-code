@@ -840,3 +840,26 @@ class TestCwdDotenvGuard:
         assert res.exit_code == 2
         plain = re.sub(r"\x1b\[[0-9;]*m", "", res.output)
         assert "invalid --model" in plain
+
+    def test_keyless_litellm_openrouter_under_litellm_base_url(
+        self, monkeypatch, capsys
+    ):
+        from strands_code_cli.entry import first_run
+
+        monkeypatch.setenv("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1")
+        assert (
+            first_run.preflight_credentials(
+                probe=_no_creds,
+                model="litellm/openrouter/anthropic/claude-sonnet-4.6",
+            )
+            is None
+        )
+
+        monkeypatch.setenv("LITELLM_BASE_URL", "ftp://bad.example/v1")
+        with pytest.raises(typer.Exit) as exc_info:
+            first_run.preflight_credentials(
+                probe=_no_creds,
+                model="litellm/openrouter/anthropic/claude-sonnet-4.6",
+            )
+        assert exc_info.value.exit_code == 2
+        assert "Invalid LITELLM_BASE_URL" in capsys.readouterr().err

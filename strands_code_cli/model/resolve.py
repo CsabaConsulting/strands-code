@@ -6,6 +6,11 @@ from collections.abc import Mapping
 from typing import Any
 
 import strands_code_cli.cost.reported_cost as reported_cost
+import strands_code_cli.model.model_switch as _model_switch
+from strands_code_cli.model.credentials import (
+    litellm_gateway_api_key,
+    openai_base_url,
+)
 from strands_code_cli.model.discovery import _meta_openai_client_args
 from strands_code_cli.model.model_switch import (
     _base_key,
@@ -17,7 +22,6 @@ from strands_code_cli.model.model_switch import (
     normalize_model_ref,
     scoped_base_url,
     supports_streaming_tools,
-    upstream_supports_meta,
 )
 from strands_code_cli.platform_io import has_unsafe_chars
 
@@ -348,8 +352,46 @@ def _has_openai_family_creds(provider: str) -> bool:
     return True
 
 
+def _litellm_client_api_key(model_ref: str) -> str:
+    """Return provider-scoped gateway key for ``litellm/``, or ``'not-required'``."""
+    return litellm_gateway_api_key(model_ref) or "not-required"
+
+
+def effective_api_mode_for(
+    model_ref: str, *, base_url: str | None, api_mode: str | None
+) -> str | None:
+    """Return ``api_mode`` when scoped ``base_url`` or ``OPENAI_BASE_URL`` applies."""
+    if not api_mode:
+        return None
+    if base_url is not None:
+        return api_mode
+    if model_ref and _provider_of(normalize_model_ref(model_ref)) == "openai":
+        try:
+            if openai_base_url():
+                return api_mode
+        except ValueError:
+            return None
+    return None
+
+
+def _default_endpoint_api_key(
+    provider: str, resolved: Any, model_ref: str
+) -> str | None:
+    """Return fallback ``client_args['api_key']`` when endpoint lacks an explicit key."""
+    if provider == "litellm":
+        ref = (
+            getattr(resolved, "_strands_model_ref", "")
+            or model_ref
+            or getattr(resolved, "model_id", "")
+        )
+        return _litellm_client_api_key(ref)
+    if not _has_openai_family_creds(provider):
+        return "not-required"
+    return None
+
+
 def _configure_openai_or_meta_base_url(
-    provider: str, resolved: Any, cleaned: str
+    provider: str, resolved: Any, cleaned: str, model_ref: str = ""
 ) -> None:
     if getattr(resolved, "_bedrock_mantle_config", None) is not None:
         return
@@ -358,8 +400,10 @@ def _configure_openai_or_meta_base_url(
         return
     if provider == "meta" or not client_args.get("base_url"):
         client_args["base_url"] = cleaned
-    if not client_args.get("api_key") and not _has_openai_family_creds(provider):
-        client_args["api_key"] = "not-required"
+    if not client_args.get("api_key"):
+        fallback_key = _default_endpoint_api_key(provider, resolved, model_ref)
+        if fallback_key is not None:
+            client_args["api_key"] = fallback_key
 
 
 def _configure_anthropic_base_url(resolved: Any, cleaned: str) -> None:
@@ -395,9 +439,10 @@ def configure_base_url_for_model(
 
     _validate_base_url(base_url)
     cleaned = base_url.rstrip("/")
-    provider = _provider_of(normalize_model_ref(model_id))
+    normalized = normalize_model_ref(model_id)
+    provider = _provider_of(normalized)
     if provider in ("openai", "meta", "litellm"):
-        _configure_openai_or_meta_base_url(provider, resolved, cleaned)
+        _configure_openai_or_meta_base_url(provider, resolved, cleaned, normalized)
     elif provider == "anthropic":
         _configure_anthropic_base_url(resolved, cleaned)
     return resolved
@@ -412,7 +457,9 @@ def _build_openai_chat_model(normalized: str, base_url: str) -> Any:
     _validate_base_url(base_url)
     client_args: dict[str, Any] = {"base_url": base_url.rstrip("/")}
     provider = _provider_of(normalized)
-    if not _has_openai_family_creds(provider):
+    if provider == "litellm":
+        client_args["api_key"] = _litellm_client_api_key(normalized)
+    elif not _has_openai_family_creds(provider):
         client_args["api_key"] = "not-required"
     chat_id = normalized if provider == "litellm" else normalized.split("/", 1)[1]
     resolved = OpenAIModel(model_id=chat_id, client_args=client_args)
@@ -460,8 +507,6 @@ def _resolve_chat_endpoint_url(
     """Return effective base URL when ``openai/`` (chat mode) or ``litellm/`` needs OpenAIModel."""
     eff_base_url = base_url
     if eff_base_url is None and provider == "openai" and api_mode == "chat":
-        from strands_code_cli.model.credentials import openai_base_url
-
         try:
             eff_base_url = openai_base_url()
         except ValueError:
@@ -519,7 +564,7 @@ def resolve_harness_model(
 
     normalized = normalize_model_ref(model_ref)
     provider = _provider_of(normalized)
-    if provider == "meta" and not upstream_supports_meta():
+    if provider == "meta" and not _model_switch.upstream_supports_meta():
         meta_model = build_meta_model(
             normalized,
             effort=effort,
@@ -550,7 +595,10 @@ def _target_web_search_kind(normalized: str) -> str | None:
     try:
         from strands_harness.models import _web_search_kind
 
-        if _provider_of(normalized) == "meta" and not upstream_supports_meta():
+        if (
+            _provider_of(normalized) == "meta"
+            and not _model_switch.upstream_supports_meta()
+        ):
             return "native"
         return _web_search_kind(normalized)
     except Exception:
@@ -601,8 +649,6 @@ def _custom_web_fetch_endpoint(
     """Return ``(needed, scoped_url)`` for dedicated ``web_fetch`` summarization."""
     scoped = scoped_base_url(base_url, base_url_provider, normalized)
     if scoped is None and provider == "openai" and api_mode == "chat":
-        from strands_code_cli.model.credentials import openai_base_url
-
         try:
             scoped = openai_base_url()
         except ValueError:
@@ -745,14 +791,12 @@ def apply_switch(
             normalized,
         )
     )
-    effective_api_mode = (
-        api_mode
+    effective_api_mode = effective_api_mode_for(
+        normalized,
+        base_url=effective_base_url,
+        api_mode=api_mode
         if api_mode is not None
-        else (
-            getattr(agent, "_api_mode", None)
-            if effective_base_url is not None
-            else None
-        )
+        else getattr(agent, "_api_mode", None),
     )
     model = resolve_harness_model(
         normalized,

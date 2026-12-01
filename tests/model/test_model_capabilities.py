@@ -94,6 +94,21 @@ class TestLoader:
         _reset_overrides_cache()
         assert active_overrides() == [CapabilityOverride(reasoning=True)]
 
+    def test_falsy_non_dict_match_values_ignored(self, tmp_path):
+        path = _write(
+            tmp_path / "caps.yaml",
+            "overrides:\n"
+            "  - match: []\n"
+            "    reasoning: false\n"
+            "  - match: ''\n"
+            "    reasoning: false\n"
+            "  - match: false\n"
+            "    reasoning: false\n"
+            "  - match: 0\n"
+            "    reasoning: false\n",
+        )
+        assert load_capability_overrides(path) == []
+
 
 class TestMerge:
     def test_override_beats_harness_both_directions(self, monkeypatch):
