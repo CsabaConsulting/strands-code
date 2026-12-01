@@ -1695,3 +1695,42 @@ class TestPhase18NyquistSkillsAndDispatch:
         )
         assert reload_action == "reply"
         assert reload_msg is not None and reload_msg.startswith("Skills reload failed:")
+
+    def test_local_remove_entry_path_edge_cases(self, tmp_path, monkeypatch):
+        from pathlib import Path as _Path
+
+        from strands_code_cli.memory.skills import SkillEntry
+
+        skills_dir = tmp_path / ".agent" / "skills"
+        skills_dir.mkdir(parents=True)
+        idx = SkillIndex(skills_dir=skills_dir)
+
+        real_dir = skills_dir / "file_target"
+        real_dir.mkdir()
+        (real_dir / "SKILL.md").write_text(
+            "---\nname: alias-skill\ndescription: File ref\n---\nBody\n",
+            encoding="utf-8",
+        )
+        err_dir = skills_dir / "err_target"
+        err_dir.mkdir()
+        idx._entries = {
+            "local:alias-skill": SkillEntry(
+                name="alias-skill",
+                path=real_dir / "SKILL.md",
+            ),
+            "local:no-path": SkillEntry(name="no-path", path=None),
+            "local:err-skill": SkillEntry(name="err-skill", path=err_dir),
+        }
+        assert idx.remove("alias-skill") is True
+        assert not real_dir.exists()
+        assert idx.remove("no-path") is False
+
+        orig_resolve = _Path.resolve
+
+        def _failing_resolve(self, *args, **kwargs):
+            if self == err_dir:
+                raise OSError("simulated resolve error")
+            return orig_resolve(self, *args, **kwargs)
+
+        monkeypatch.setattr(_Path, "resolve", _failing_resolve)
+        assert idx.remove("err-skill") is False

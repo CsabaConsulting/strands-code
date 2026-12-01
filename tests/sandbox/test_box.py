@@ -1962,3 +1962,15 @@ class TestPhase26BoxInitFixes:
             assert tool_tbl["command"] == [str((cli_venv / "bin" / name).resolve())]
             assert cli_read in tool_tbl["filesystem"]["read"]
             assert cli_read not in tool_tbl["filesystem"]["write"]
+
+    def test_first_non_writable_tool_accepts_none_and_single_path(self, tmp_path):
+        from strands_code_cli.sandbox.providers import _first_non_writable_tool
+
+        ro_bin = tmp_path / "ro_bin"
+        ro_bin.mkdir()
+        tool = ro_bin / "ruff"
+        tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        tool.chmod(0o755)
+
+        assert _first_non_writable_tool("ruff", None, str(ro_bin), ()) == tool.resolve()
+        assert _first_non_writable_tool("ruff", ro_bin, "", ()) == tool.resolve()
