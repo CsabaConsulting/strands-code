@@ -1,15 +1,15 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.1
-current_phase: "25.1"
-current_phase_name: Strands Ecosystem Upgrade & Dependency Consolidation
-current_plan: 2
-status: verified
-stopped_at: Phase 25.1 Nyquist validated (25.1-VALIDATION.md, 0 runtime edits)
-last_updated: "2026-12-01T07:57:00Z"
-last_activity: 2026-11-30
-last_activity_desc: Completed Phase 25.1 Nyquist validation audit (25.1-VALIDATION.md validated, 0 runtime edits)
-state_head: 4c8892b
+current_phase: "26"
+current_phase_name: "Sandbox box init, Skills & Slash-Dispatch Hardening"
+current_plan: 0
+status: discussed
+stopped_at: Phase 26 context locked (26-CONTEXT.md)
+last_updated: "2026-12-01T08:05:00Z"
+last_activity: 2026-12-01
+last_activity_desc: Locked Phase 26 context and design decisions (26-CONTEXT.md, D-01..D-05)
+state_head: 4f78910
 progress:
   total_phases: 7
   completed_phases: 3
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25.1 complete (verified, UAT `4/4`, `SECURED`, Nyquist validated) — ready for `/gsd-discuss-phase 26`
+**Current focus:** Phase 26 (`26-CONTEXT.md` locked, `D-01`..`D-05`) — ready for `/gsd-plan-phase 26`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Complete (`PASSED`, UAT `4/4`, `SECURED`, Nyquist validated)
-Plan: 2 of 2 in Phase 25.1
-Status: Complete (`25.1-VERIFICATION.md` `PASSED`, `25.1-UAT.md` `4/4`, `25.1-SECURITY.md` `SECURED`, `25.1-VALIDATION.md` `validated`, `DEPS-01`, `DEPS-02` complete)
-Last activity: 2026-11-30 — Validated Phase 25.1 Nyquist coverage (`1,169/1,221 = 95.7%`, `35/35 = 100.0%` changed statements, `0` runtime edits)
+Phase: 26 (Sandbox `box init`, Skills & Slash-Dispatch Hardening) — Discussed
+Plan: 0 of TBD
+Status: Context locked (`26-CONTEXT.md`)
+Last activity: 2026-12-01 — Locked Phase 26 context and design decisions (`26-CONTEXT.md`, `D-01`..`D-05`)
 
 Progress: [████░░░░░░] 43%
 
@@ -49,6 +49,7 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 - **Phase 24 (`D-01`..`D-04`):** Closed all 6 policy, security, and symlink-boundary findings (`SEC-01`..`SEC-04`) across `policy/scope.py`, `policy/core.py`, `policy/codeact.py`, `platform_io.py`, `dispatch/attachments.py`, and `memory/memory_file.py`; archived `2026-11-29-fix-policy-security-bugs.md`.
 - **Phase 25 (`D-01`..`D-05`):** Closed all 16 loop, subagent, `/btw`, memory revise, cost/compaction/pricing, history conversion, and `SessionIndex` findings (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`); archived `2026-11-29-fix-loop-history-and-cost-bugs.md`.
 - **Phase 25.1 (`D-01`..`D-05`):** Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` + Dependabot `#23`–`#26` (including `openai 3.51.0`), strict `"manage_background_task"` rename (`#6528`), defense-in-depth signature stripping + `providerData` preservation (`#6608`), and keep `pydantic-monty==0.0.23` via upstream harness pin.
+- **Phase 26 (`D-01`..`D-05`):** Locked `openrouter` `LITELLM_API_KEY` egress ref (`D-01`), full read-only cross-repo CLI venv wiring + `_first_non_writable_tool` `PATH` fallback (`D-02`), fail-soft `ValueError` guards + `_dispatch_turn_input` safety net + `/memory revise` whitespace fix (`D-03`), slash git refs + `entry.path`-verified `SkillIndex.remove` + symlink drift warning alignment (`D-04`), and upstream `strands-agents/box v0.3.3` CLI/schema audit (`D-05`).
 
 ### Pending Todos
 
@@ -66,6 +67,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T07:57:00Z
-Stopped at: Phase 25.1 Nyquist validated (25.1-VALIDATION.md, 0 runtime edits)
-Resume file: None — Run /gsd-discuss-phase 26 next
+Last session: 2026-12-01T08:05:00Z
+Stopped at: Phase 26 context locked (26-CONTEXT.md)
+Resume file: None — Run /gsd-plan-phase 26 next
