@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.1
 current_phase: "25.1"
 current_phase_name: Strands Ecosystem Upgrade & Dependency Consolidation
-current_plan: 0
-status: planned
-stopped_at: Phase 25.1 planned and checked (25.1-01, 25.1-02)
-last_updated: "2026-12-01T00:36:00Z"
+current_plan: 2
+status: verified
+stopped_at: Phase 25.1 verified (25.1-VERIFICATION.md PASSED)
+last_updated: "2026-12-01T05:30:00Z"
 last_activity: 2026-11-30
-last_activity_desc: Created and verified Phase 25.1 plans (25.1-01, 25.1-02, validation)
-state_head: f9701a9
+last_activity_desc: Verified Phase 25.1 (25.1-VERIFICATION.md PASSED, 2,262 tests + 53 rig tests + 56 evals tests + 7/7 offline evals)
+state_head: eae4b65
 progress:
   total_phases: 7
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 7
-  completed_plans: 5
+  completed_plans: 7
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 25.1 planned (`25.1-01`, `25.1-02` — `gsd-plan-checker` `PASSED`) — ready for `/gsd-execute-phase 25.1`
+**Current focus:** Phase 25.1 verified (`25.1-VERIFICATION.md` `PASSED`) — ready for `/gsd-verify-work 25.1`, `/gsd-secure-phase 25.1`, `/gsd-validate-phase 25.1`, or `/gsd-discuss-phase 26`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Planned (`2` plans across `2` waves)
-Plan: 0 of 2 in Phase 25.1
-Status: Planned (`25.1-01-PLAN.md`, `25.1-02-PLAN.md`, `25.1-PLAN-CHECK.md` `PASSED`)
-Last activity: 2026-11-30 — Verified Phase 25.1 plans (`0` blockers, `0` warnings)
+Phase: 25.1 (Strands Ecosystem Upgrade & Dependency Consolidation) — Verified (`PASSED`)
+Plan: 2 of 2 in Phase 25.1
+Status: Verified (`25.1-VERIFICATION.md` `PASSED`, `DEPS-01`, `DEPS-02` complete)
+Last activity: 2026-11-30 — Verified Phase 25.1 (`3/3` criteria, `2/2` requirements, `2,262` tests + `53` rig tests + `7/7` offline evals)
 
-Progress: [███░░░░░░░] 29%
+Progress: [████░░░░░░] 43%
 
 ## Performance Metrics
 
@@ -66,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T00:36:00Z
-Stopped at: Phase 25.1 planned and checked (25.1-01, 25.1-02)
-Resume file: None — Run /gsd-execute-phase 25.1 next
+Last session: 2026-12-01T05:30:00Z
+Stopped at: Phase 25.1 verified (25.1-VERIFICATION.md PASSED)
+Resume file: None — Run /gsd-verify-work 25.1 (or /gsd-discuss-phase 26) next

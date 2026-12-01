@@ -17,7 +17,7 @@
 
 - [x] **Phase 24: Policy, Security & Symlink-Boundary Hardening** — Close all 3 HIGH policy/RCE/deny bypasses and fix symlink-boundary false refusals/leaks (`SEC-01`..`SEC-04`, 6 bugs, completed 2026-11-29)
 - [x] **Phase 25: REPL Loop, Subagent, History, Cost & Session Stabilization** — Fix concurrency/deadlock bugs, media token inflation, Bedrock compaction alternation, history conversion, and multi-terminal session persistence (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`, 16 bugs, completed 2026-11-30)
-- [ ] **Phase 25.1: Strands Ecosystem Upgrade & Dependency Consolidation** *(INSERTED)* — Lockstep upgrade to `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2` (adapting `#6088`, `#6509`, `#6528`), consolidate Dependabot PRs `#23`–`#26` (`pyyaml`, `pandas`, `openai 3.x`, `import-linter`), and evaluate `pydantic-monty 1.7.0` (`DEPS-01`, `DEPS-02`)
+- [x] **Phase 25.1: Strands Ecosystem Upgrade & Dependency Consolidation** *(INSERTED)* — Lockstep upgrade to `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2` (adapting `#6088`, `#6509`, `#6528`), consolidate Dependabot PRs `#23`–`#26` (`pyyaml`, `pandas`, `openai 3.x`, `import-linter`), and keep `pydantic-monty==0.0.23` via harness pin (`DEPS-01`, `DEPS-02`, completed 2026-11-30)
 - [ ] **Phase 26: Sandbox `box init`, Skills & Slash-Dispatch Hardening** — Fix Strands Box credential/venv generation, skill ref/removal mismatches, and uncaught REPL `ValueError`s (`SANDBOX-03`, `SKILL-05`, `DISP-01`, 8 bugs)
 - [ ] **Phase 27: Routing Setup, Same-Model Effort & Provider Endpoint Fixes** — Make `/route setup` work out of the box, apply same-model routed effort live, and align custom `base_url`/`api_mode`/discovery across providers (`ROUTE-04`, `ROUTE-05`, `MODEL-10`, 11 bugs)
 - [ ] **Phase 28: Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)** — Unify per-family capability metadata and deterministically pre-filter routing candidates by attachment modality and context fit (`ROUTE-06`, `ROUTE-07`, 2 enhancements)
@@ -93,11 +93,11 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] `25.1-01-PLAN.md` — Tracer: lockstep Strands (`1.68.0` / `0.6.0` / `1.13.2`) + Dependabot `#23`–`#26` upgrade & breaking-seam adaptation (`#6088`, `#6509`, `#6528`) (`DEPS-01`, `DEPS-02`)
+- [x] `25.1-01-PLAN.md` — Tracer: lockstep Strands (`1.68.0` / `0.6.0` / `1.13.2`) + Dependabot `#23`–`#26` upgrade & breaking-seam adaptation (`#6088`, `#6509`, `#6528`) (`DEPS-01`, `DEPS-02`) (`90b7119`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] `25.1-02-PLAN.md` — `#6608` `providerData` provenance audit, `openai 3.51.0` & open-bridge verification, `strands-agents-evals 1.13.2` offline check, docs floor sync & full CI/rig gates (`DEPS-01`, `DEPS-02`)
+- [x] `25.1-02-PLAN.md` — `#6608` `providerData` provenance audit, `openai 3.51.0` & open-bridge verification, `strands-agents-evals 1.13.2` offline check, docs floor sync & full CI/rig gates (`DEPS-01`, `DEPS-02`) (`eae4b65`)
 
 ---
 
@@ -169,7 +169,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 24. Policy, Security & Symlink-Boundary Hardening | 2/2 | Complete | 2026-11-29 |
 | 25. REPL Loop, Subagent, History, Cost & Session Stabilization | 3/3 | Complete | 2026-11-30 |
-| 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 0/2 | Planned | - |
+| 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 2/2 | Complete | 2026-11-30 |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 0/? | Not started | - |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 0/? | Not started | - |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/? | Not started | - |
