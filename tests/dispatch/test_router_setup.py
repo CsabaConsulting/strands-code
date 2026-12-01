@@ -440,7 +440,7 @@ def _write_strategy_file(path, text):
 
 
 _NATIVE_FILE = (
-    "candidates: [{id: a/1}]\n"
+    "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
     "directives: d\n"
     f"engine: {{order: [native], native_model: {NATIVE_JEV_PIN}}}\n"
 )
@@ -527,7 +527,7 @@ class TestValidatePing:
         repo_path, _ = _setup_paths(monkeypatch, tmp_path)
         _write_strategy_file(
             repo_path,
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {order: [local], local_model: nimble}\n",
         )
@@ -725,3 +725,120 @@ class TestSetupCatalogSanitization:
             "target": "meta/muse-spark-1.3",
             "base_url": "https://meta.example/v1",
         }
+
+
+class TestRouteSetupLevelsAndPrefixing:
+    def test_default_levels_for_model_derives_reasoning_and_off(self):
+        from strands_code_cli.routing.core import default_levels_for_model
+
+        assert default_levels_for_model("anthropic/claude-sonnet-4-6") == [
+            "low",
+            "medium",
+            "high",
+        ]
+        assert default_levels_for_model("openai/gpt-5.2") == ["low", "medium", "high"]
+        assert default_levels_for_model(
+            "litellm/openrouter/meta-llama/llama-3.3-70b-instruct"
+        ) == ["off"]
+        assert default_levels_for_model(
+            "litellm/openrouter/anthropic/claude-sonnet-4.6"
+        ) == ["off"]
+        assert default_levels_for_model("openai/gpt-4o") == ["off"]
+
+    def test_setup_openrouter_catalog_prefixes_and_validates_end_to_end(
+        self, tmp_path, monkeypatch
+    ):
+        repo_path, _ = _setup_paths(monkeypatch, tmp_path)
+        _setup_catalog(monkeypatch)
+        import strands_code_cli.cost.live_pricing as live_pricing_mod
+
+        rows = [
+            {
+                "id": "anthropic/claude-sonnet-4.6",
+                "context_length": 200000,
+                "pricing": {"prompt": "0.000003", "completion": "0.000015"},
+                "architecture": {
+                    "input_modalities": ["text"],
+                    "output_modalities": ["text"],
+                },
+            },
+            {
+                "id": "litellm/openrouter/qwen/qwen3-coder",
+                "context_length": 128000,
+                "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+                "architecture": {
+                    "input_modalities": ["text"],
+                    "output_modalities": ["text"],
+                },
+            },
+        ]
+        monkeypatch.setattr(
+            live_pricing_mod, "fetch_openrouter_models", lambda: list(rows)
+        )
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        _scripted_radio(
+            monkeypatch,
+            [
+                "repo",
+                "anthropic/claude-sonnet-4.6",
+                "litellm/openrouter/qwen/qwen3-coder",
+                "decide/cheap",
+            ],
+        )
+        _scripted_input(monkeypatch, ["", "", "", "d", ""])
+        action, message = _run_setup(tmp_path)
+        assert action == "reply" and "saved" in message
+        data = yaml.safe_load(repo_path.read_text(encoding="utf-8"))
+        assert data["candidates"] == [
+            {
+                "id": "litellm/openrouter/anthropic/claude-sonnet-4.6",
+                "levels": ["off"],
+            },
+            {
+                "id": "litellm/openrouter/qwen/qwen3-coder",
+                "levels": ["off"],
+            },
+        ]
+        v_action, v_message = _run_validate(tmp_path)
+        assert v_action == "reply" and v_message.startswith("Routing strategy VALID")
+        loaded = load_strategy(
+            global_path=tmp_path / "absent.yaml", repo_path=repo_path
+        )
+        assert loaded is not None and [c.id for c in loaded.candidates] == [
+            "litellm/openrouter/anthropic/claude-sonnet-4.6",
+            "litellm/openrouter/qwen/qwen3-coder",
+        ]
+
+    def test_setup_offline_manual_entry_keeps_prefix_and_emits_levels(
+        self, tmp_path, monkeypatch
+    ):
+        import strands_code_cli.cost.live_pricing as live_pricing_mod
+
+        repo_path, _ = _setup_paths(monkeypatch, tmp_path)
+        monkeypatch.setattr(live_pricing_mod, "fetch_openrouter_models", lambda: None)
+        monkeypatch.setattr(
+            live_pricing_mod, "fetch_openrouter_decision_models", lambda: None
+        )
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        _scripted_radio(monkeypatch, ["repo"])
+        _scripted_input(
+            monkeypatch,
+            [
+                "",
+                "anthropic/claude-sonnet-4-6, openai/gpt-4o",
+                "decide/cheap",
+                "",
+                "",
+                "d",
+                "",
+            ],
+        )
+        action, message = _run_setup(tmp_path)
+        assert action == "reply" and "saved" in message
+        data = yaml.safe_load(repo_path.read_text(encoding="utf-8"))
+        assert data["candidates"] == [
+            {"id": "anthropic/claude-sonnet-4-6", "levels": ["low", "medium", "high"]},
+            {"id": "openai/gpt-4o", "levels": ["off"]},
+        ]
+        v_action, v_message = _run_validate(tmp_path)
+        assert v_action == "reply" and v_message.startswith("Routing strategy VALID")

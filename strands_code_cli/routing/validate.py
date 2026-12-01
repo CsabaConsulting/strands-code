@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from strands_code_cli.model.model_switch import normalize_model_ref
+from strands_code_cli.model.provider_id import KNOWN_PROVIDERS, provider_of
 from strands_code_cli.platform_io import refuse_symlink
 from strands_code_cli.routing import strategy as _strategy
 from strands_code_cli.routing.strategy import (
@@ -264,6 +266,61 @@ def _validate_engine_order_chain(
     return ok
 
 
+def _validate_candidate_levels(
+    entry: dict[str, Any], pos: int, cid: str, lines: list[str]
+) -> bool:
+    """Reject missing/empty or duplicate levels on one candidate entry."""
+    levels = entry.get("levels")
+    if not levels:
+        lines.append(f"candidate #{pos} {cid}: INVALID — missing or empty levels")
+        lines.append(f"fix: add levels like [low, high] or [off] to candidates[{pos}]")
+        return False
+    norm_levels = [
+        "on" if lvl is True else "off" if lvl is False else lvl for lvl in levels
+    ]
+    if len(dict.fromkeys(norm_levels)) != len(norm_levels):
+        lines.append(
+            f"candidate #{pos} {cid}: INVALID — duplicate levels {norm_levels}"
+        )
+        lines.append(f"fix: remove duplicate entries from candidates[{pos}].levels")
+        return False
+    return True
+
+
+def _validate_candidate_provider_and_dup(
+    cid: str, pos: int, seen_ids: set[str], lines: list[str]
+) -> bool:
+    """Reject duplicate candidate ids and unresolvable provider prefixes."""
+    ok = True
+    if cid in seen_ids:
+        ok = False
+        lines.append(f"candidate #{pos} {cid}: INVALID — duplicate candidate id")
+        lines.append(f"fix: remove duplicate candidates[{pos}] entry for {cid}")
+    else:
+        seen_ids.add(cid)
+    norm_id = normalize_model_ref(cid)
+    prov = provider_of(norm_id)
+    empty_tail = "/" in norm_id and not norm_id.split("/", 1)[1].strip()
+    if prov not in KNOWN_PROVIDERS or empty_tail:
+        ok = False
+        lines.append(f"candidate #{pos} {cid}: INVALID — unknown provider {prov!r}")
+        lines.append(
+            f"fix: prefix with 'litellm/openrouter/{cid}' for OpenRouter "
+            "or use a supported provider"
+        )
+    return ok
+
+
+def _validate_candidate_entry_extra(
+    entry: dict[str, Any], pos: int, seen_ids: set[str], lines: list[str]
+) -> bool:
+    """Strict candidate checks beyond loader syntax: levels, dups, provider."""
+    cid = str(entry["id"])
+    levels_ok = _validate_candidate_levels(entry, pos, cid, lines)
+    prov_ok = _validate_candidate_provider_and_dup(cid, pos, seen_ids, lines)
+    return levels_ok and prov_ok
+
+
 def _validate_candidates(data: dict[str, Any], lines: list[str]) -> bool:
     """Judge the candidates list: one line per entry plus the 26-cap."""
     ok = True
@@ -275,15 +332,19 @@ def _validate_candidates(data: dict[str, Any], lines: list[str]) -> bool:
         lines.append("fix: make candidates: a list of {id: ...} entries")
         return False
     usable = 0
+    seen_ids: set[str] = set()
     for pos, entry in enumerate(raw_candidates):
         reason = _candidate_skip_reason(entry, pos)
-        if reason is None:
-            usable += 1
-            lines.append(f"candidate #{pos} {entry['id']}: ok")
-        else:
+        if reason is not None:
             ok = False
             lines.append(f"candidate #{pos}: SKIP — {reason}")
             lines.append(f"fix: {_candidate_fix(reason, pos)}")
+            continue
+        usable += 1
+        if _validate_candidate_entry_extra(entry, pos, seen_ids, lines):
+            lines.append(f"candidate #{pos} {entry['id']}: ok")
+        else:
+            ok = False
     if len(raw_candidates) > MAX_CANDIDATES:
         ok = False
         lines.append(

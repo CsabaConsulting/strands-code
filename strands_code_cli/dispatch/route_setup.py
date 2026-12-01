@@ -553,6 +553,16 @@ def _setup_directives() -> str | None:
     return "\n".join(lines)
 
 
+def _prefix_openrouter_candidates(candidates: list[str]) -> list[str]:
+    """Prefix OpenRouter catalog picks with ``litellm/openrouter/`` (D-02)."""
+    return [
+        cid
+        if cid.lower().startswith("litellm/openrouter/")
+        else f"litellm/openrouter/{cid}"
+        for cid in candidates
+    ]
+
+
 def _setup_gather_candidates(
     order: list,
 ) -> tuple[list[str], object, list[dict[str, Any]]] | None:
@@ -580,6 +590,8 @@ def _setup_gather_candidates(
             if sys.stdin.isatty()
             else _setup_pick_candidates_typed(entries)
         )
+        if candidates is not None:
+            candidates = _prefix_openrouter_candidates(candidates)
     else:
         print_plain(
             console,
@@ -672,6 +684,7 @@ def _setup_finalize(
     routing: RoutingState | None = None,
 ) -> str:
     """Confirm notes/directives, write the strategy, enable routing, report outcome."""
+    from strands_code_cli.routing.core import default_levels_for_model
     from strands_code_cli.routing.strategy import save_strategy
 
     skip_notes = _setup_confirm(
@@ -683,7 +696,10 @@ def _setup_finalize(
     if directives is None:
         return _SETUP_ABORTED
     payload: dict[str, Any] = {
-        "candidates": [{"id": candidate} for candidate in candidates],
+        "candidates": [
+            {"id": candidate, "levels": default_levels_for_model(candidate)}
+            for candidate in candidates
+        ],
         "directives": directives,
         "engine": {"order": order, "skip_notes": skip_notes, **engine_models},
     }

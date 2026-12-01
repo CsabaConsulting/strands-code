@@ -2,6 +2,20 @@
 
 from __future__ import annotations
 
+KNOWN_PROVIDERS: frozenset[str] = frozenset(
+    {
+        "bedrock",
+        "bedrock-mantle",
+        "anthropic",
+        "google",
+        "openai",
+        "meta",
+        "litellm",
+        "ollama",
+    }
+)
+"""Canonical providers supported by harness and Meta adapters (D-02)."""
+
 
 def provider_of(model: str | None, *, unwrap_litellm: bool = False) -> str:
     """Return canonical provider owning ``model`` (``bedrock`` for ARNs/bare ids).

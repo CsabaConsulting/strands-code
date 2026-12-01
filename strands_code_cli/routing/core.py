@@ -254,9 +254,11 @@ def register_engine(name: str, attempt: EngineAttempt) -> None:
 def _openrouter_attempt(
     strategy: RoutingStrategy, state: dict[str, Any], questions: dict[str, Any]
 ) -> EngineResult | None:
-    """OpenRouter chain link: None without a configured decision model."""
+    """OpenRouter chain link: None without a configured decision model or key (D-03)."""
     decision_model = strategy.engine.decision_model
     if not decision_model:
+        return None
+    if not read_env_api_key("OPENROUTER_API_KEY"):
         return None
     return decide_via_openrouter(
         decision_model=decision_model, state=state, questions=questions
@@ -904,3 +906,13 @@ def validate_routed_effort(
     if candidate.levels is not None and pick.effort not in candidate.levels:
         return False
     return _effort_supported_by_target(pick.model, pick.effort)
+
+
+def default_levels_for_model(model_id: str) -> list[str]:
+    """Derive supported effort levels for a setup candidate without prompting (D-02)."""
+    supported = [
+        lvl
+        for lvl in ("low", "medium", "high")
+        if _effort_supported_by_target(model_id, lvl)
+    ]
+    return supported or ["off"]

@@ -187,6 +187,20 @@ def _candidate_skip_reason(entry: object, pos: int) -> str | None:
     ) or _candidate_benchmarks_skip_reason(entry.get("benchmarks"))
 
 
+def _dedupe_levels(levels: list[Any], pos: int) -> list[str]:
+    """Normalize YAML 1.1 bools to strings and deduplicate preserving order."""
+    # YAML 1.1 folds unquoted on/off to bools: honor the intent as level
+    # strings so hand-edited strategies load as usable candidates.
+    normalized = [
+        "on" if level is True else "off" if level is False else level
+        for level in levels
+    ]
+    deduped = list(dict.fromkeys(normalized))
+    if len(deduped) != len(normalized):
+        logger.warning("Ignoring duplicate levels in routing candidate #%d", pos)
+    return deduped
+
+
 def _parse_candidate(entry: object, pos: int) -> RoutingCandidate | None:
     """Normalize one candidate entry; warn and return None when untrusted."""
     reason = _candidate_skip_reason(entry, pos)
@@ -197,18 +211,13 @@ def _parse_candidate(entry: object, pos: int) -> RoutingCandidate | None:
         return None
     levels = entry.get("levels")
     if levels is not None:
-        # YAML 1.1 folds unquoted on/off to bools: honor the intent as level
-        # strings so hand-edited strategies load as usable candidates.
-        levels = [
-            "on" if level is True else "off" if level is False else level
-            for level in levels
-        ]
+        levels = _dedupe_levels(levels, pos)
     benchmarks = entry.get("benchmarks")
     return RoutingCandidate(
         id=entry["id"],
         tier=entry.get("tier"),
         note=entry.get("note"),
-        levels=list(levels) if levels is not None else None,
+        levels=levels,
         benchmarks=dict(benchmarks) if benchmarks is not None else None,
         criteria=entry.get("criteria"),
     )
@@ -310,10 +319,18 @@ def _parse_candidates_list(raw_candidates: object) -> list[RoutingCandidate]:
         logger.warning("Ignoring routing 'candidates' (not a list)")
         return []
     out: list[RoutingCandidate] = []
+    seen: set[str] = set()
     for pos, entry in enumerate(raw_candidates):
         candidate = _parse_candidate(entry, pos)
-        if candidate is not None:
-            out.append(candidate)
+        if candidate is None:
+            continue
+        if candidate.id in seen:
+            logger.warning(
+                "Ignoring duplicate routing candidate %r at #%d", candidate.id, pos
+            )
+            continue
+        seen.add(candidate.id)
+        out.append(candidate)
     return out
 
 
@@ -498,7 +515,11 @@ def chain_skip_notes(strategy: RoutingStrategy) -> list[str]:
         notes.append("native engine skipped: TYPESAFE_API_KEY not set")
     if "decisions_api" in order and not read_env_api_key("JEV_API_KEY"):
         notes.append("decisions_api engine skipped: JEV_API_KEY not set")
-    if "openrouter" in order and not read_env_api_key("OPENROUTER_API_KEY"):
+    if (
+        "openrouter" in order
+        and engine.decision_model
+        and not read_env_api_key("OPENROUTER_API_KEY")
+    ):
         notes.append("openrouter engine skipped: OPENROUTER_API_KEY not set")
     return notes
 

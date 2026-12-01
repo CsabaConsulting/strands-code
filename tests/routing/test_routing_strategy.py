@@ -47,6 +47,12 @@ def _strategy_yaml(candidates="[{id: a/1}]", extra=""):
     )
 
 
+def _valid_strategy_yaml(
+    candidates="[{id: anthropic/claude-haiku-4-5, levels: [low]}]", extra=""
+):
+    return _strategy_yaml(candidates=candidates, extra=extra)
+
+
 class TestStrategyLoad:
     def test_missing_pair_yields_none(self, tmp_path):
         assert (
@@ -504,7 +510,11 @@ def _run_setup(tmp_path):
 def _assert_repo_setup_payload(action, message, data, repo_path, global_path):
     """Assert the full-run setup wrote the repo file with pick-order content."""
     assert action == "reply" and repo_path.exists() and not global_path.exists()
-    assert [c["id"] for c in data["candidates"]] == ["good/pricey", "good/cheap"]
+    assert [c["id"] for c in data["candidates"]] == [
+        "litellm/openrouter/good/pricey",
+        "litellm/openrouter/good/cheap",
+    ]
+    assert all(c["levels"] == ["off"] for c in data["candidates"])
     assert data["directives"] == "trivial asks go cheap\ndeep work goes big"
     assert data["engine"] == {
         "order": ["openrouter", "local"],
@@ -597,7 +607,9 @@ class TestRouteSetup:
         assert action == "reply"
         assert global_path.exists() and not repo_path.exists()
         data = yaml.safe_load(global_path.read_text(encoding="utf-8"))
-        assert [c["id"] for c in data["candidates"]] == ["good/cheap"]
+        assert [c["id"] for c in data["candidates"]] == [
+            "litellm/openrouter/good/cheap"
+        ]
         assert data["directives"] == ""
         assert data["engine"]["order"] == ["openrouter", "local"]
         assert "(global)" in message
@@ -653,7 +665,9 @@ class TestRouteSetup:
         action, _ = _run_setup(tmp_path)
         assert action == "reply"
         data = yaml.safe_load(repo_path.read_text(encoding="utf-8"))
-        assert [c["id"] for c in data["candidates"]] == ["good/cheap"]
+        assert [c["id"] for c in data["candidates"]] == [
+            "litellm/openrouter/good/cheap"
+        ]
         assert "at least one candidate" in capsys.readouterr().out
 
     def test_off_tty_comma_list_reprompts_once_then_writes_valid_subset(
@@ -685,8 +699,8 @@ class TestRouteSetup:
         assert "saved" in message
         data = yaml.safe_load(repo_path.read_text(encoding="utf-8"))
         assert [c["id"] for c in data["candidates"]] == [
-            "good/cheap",
-            "good/pricey",
+            "litellm/openrouter/good/cheap",
+            "litellm/openrouter/good/pricey",
         ]
         assert "bogus/model" in capsys.readouterr().out
 
@@ -790,7 +804,9 @@ class TestRouteSetup:
         assert action == "reply"
         assert "saved" in message
         data = yaml.safe_load(repo_path.read_text(encoding="utf-8"))
-        assert [c["id"] for c in data["candidates"]] == ["good/cheap"]
+        assert [c["id"] for c in data["candidates"]] == [
+            "litellm/openrouter/good/cheap"
+        ]
         assert data["engine"]["decision_model"] == "custom/decider"
         assert "Decisions catalog unreachable" in capsys.readouterr().out
 
@@ -1030,19 +1046,19 @@ class TestRouteValidate:
 
     def test_valid_file_reports_clean_naming_winning_source(self, tmp_path):
         _seed_decision_ids(tmp_path, ["cheap/decider"])
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml())
+        path = _write(tmp_path / "repo.yaml", _valid_strategy_yaml())
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
         assert report.source == path
         text = report.format()
         assert text.startswith("Routing strategy VALID")
         assert str(path) in text
-        assert "candidate #0 a/1: ok" in text
+        assert "candidate #0 anthropic/claude-haiku-4-5: ok" in text
         assert "known in the cached decisions catalog" in text
         assert "directives: present" in text
 
     def test_unchecked_catalog_stays_valid(self, tmp_path):
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml())
+        path = _write(tmp_path / "repo.yaml", _valid_strategy_yaml())
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
         text = report.format()
@@ -1052,7 +1068,7 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             f"directives: {'d' * 5000}\n"
             "engine: {order: [openrouter], decision_model: cheap/decider}\n",
         )
@@ -1070,7 +1086,7 @@ class TestRouteValidate:
         def _validate_with(directives: str) -> str:
             path = _write(
                 tmp_path / "repo.yaml",
-                "candidates: [{id: a/1}]\n"
+                "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
                 f"directives: {directives}\n"
                 "engine: {order: [openrouter], decision_model: cheap/decider}\n",
             )
@@ -1089,7 +1105,7 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["openrouter/auto"])
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {order: [openrouter], decision_model: openrouter/auto}\n",
         )
@@ -1124,7 +1140,7 @@ class TestRouteValidate:
     def test_corrupt_repo_falls_back_to_global_with_note(self, tmp_path):
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         repo = _write(tmp_path / "repo.yaml", "candidates: [unclosed\n")
-        home = _write(tmp_path / "global.yaml", _strategy_yaml())
+        home = _write(tmp_path / "global.yaml", _valid_strategy_yaml())
         report = validate_strategy(global_path=home, repo_path=repo)
         assert report.valid is True
         assert report.source == home
@@ -1134,14 +1150,18 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         path = _write(
             tmp_path / "repo.yaml",
-            _strategy_yaml(
-                candidates=("\n  - {id: good/1}\n  - {id: bad/1, bogus: true}\n")
+            _valid_strategy_yaml(
+                candidates=(
+                    "\n"
+                    "  - {id: anthropic/claude-haiku-4-5, levels: [low]}\n"
+                    "  - {id: bad/1, bogus: true}\n"
+                )
             ),
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is False
         text = report.format()
-        assert "candidate #0 good/1: ok" in text
+        assert "candidate #0 anthropic/claude-haiku-4-5: ok" in text
         assert "candidate #1: SKIP — unknown keys: ['bogus']" in text
         assert "fix: remove the unknown keys from candidates[1]" in text
 
@@ -1170,7 +1190,8 @@ class TestRouteValidate:
     def test_local_order_with_model_reports_valid(self, tmp_path):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\ndirectives: d\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
+            "directives: d\n"
             "engine: {order: [local], local_model: qwen3:8b}\n",
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
@@ -1180,7 +1201,8 @@ class TestRouteValidate:
     def test_empty_order_reports_valid_disabled(self, tmp_path):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\ndirectives: d\nengine: {order: []}\n",
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
+            "directives: d\nengine: {order: []}\n",
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
@@ -1223,7 +1245,9 @@ class TestRouteValidate:
         assert "symlink" in report.format()
 
     def test_unknown_top_level_keys_are_notes_not_failures(self, tmp_path):
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml(extra="mystery: 42\n"))
+        path = _write(
+            tmp_path / "repo.yaml", _valid_strategy_yaml(extra="mystery: 42\n")
+        )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
         assert "unknown top-level keys ignored" in report.format()
@@ -1233,8 +1257,12 @@ class TestRouteValidate:
 
         path = _write(
             tmp_path / "repo.yaml",
-            _strategy_yaml(
-                candidates=("\n  - {id: good/1}\n  - {id: bad/1, bogus: true}\n")
+            _valid_strategy_yaml(
+                candidates=(
+                    "\n"
+                    "  - {id: anthropic/claude-haiku-4-5, levels: [low]}\n"
+                    "  - {id: bad/1, bogus: true}\n"
+                )
             ),
         )
         with caplog.at_level(
@@ -1244,7 +1272,7 @@ class TestRouteValidate:
                 global_path=path, repo_path=tmp_path / "absent.yaml"
             )
         assert strategy is not None
-        assert [c.id for c in strategy.candidates] == ["good/1"]
+        assert [c.id for c in strategy.candidates] == ["anthropic/claude-haiku-4-5"]
         assert "Ignoring routing candidate #1 (unknown keys: ['bogus'])" in caplog.text
         report = validate_strategy(global_path=path, repo_path=tmp_path / "absent.yaml")
         assert "candidate #1: SKIP — unknown keys: ['bogus']" in report.format()
@@ -1254,7 +1282,7 @@ class TestRouteValidate:
 
         import strands_code_cli.routing.transports as transports
 
-        repo = _write(tmp_path / "r.yaml", _strategy_yaml())
+        repo = _write(tmp_path / "r.yaml", _valid_strategy_yaml())
         monkeypatch.setattr(
             routing_strategy_mod, "default_repo_strategy_path", lambda: repo
         )
@@ -1287,8 +1315,10 @@ class TestRouteValidate:
 
     def test_27_candidates_fail_naming_cap(self, tmp_path):
         _seed_decision_ids(tmp_path, ["cheap/decider"])
-        rows = "\n".join(f"  - {{id: m/{n}}}" for n in range(27))
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml(candidates=f"\n{rows}\n"))
+        rows = "\n".join(f"  - {{id: openai/m-{n}, levels: [off]}}" for n in range(27))
+        path = _write(
+            tmp_path / "repo.yaml", _valid_strategy_yaml(candidates=f"\n{rows}\n")
+        )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is False
         text = report.format()
@@ -1298,8 +1328,10 @@ class TestRouteValidate:
 
     def test_26_candidates_pass_cap(self, tmp_path):
         _seed_decision_ids(tmp_path, ["cheap/decider"])
-        rows = "\n".join(f"  - {{id: m/{n}}}" for n in range(26))
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml(candidates=f"\n{rows}\n"))
+        rows = "\n".join(f"  - {{id: openai/m-{n}, levels: [off]}}" for n in range(26))
+        path = _write(
+            tmp_path / "repo.yaml", _valid_strategy_yaml(candidates=f"\n{rows}\n")
+        )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
 
@@ -1329,7 +1361,7 @@ class TestRouteValidate:
 
     def test_knob_defaults_reported(self, tmp_path):
         _seed_decision_ids(tmp_path, ["cheap/decider"])
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml())
+        path = _write(tmp_path / "repo.yaml", _valid_strategy_yaml())
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
         text = report.format()
@@ -1340,7 +1372,7 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         path = _write(
             tmp_path / "repo.yaml",
-            _strategy_yaml(extra="tie_margin: 0.1\nconfidence_threshold: 0.6\n"),
+            _valid_strategy_yaml(extra="tie_margin: 0.1\nconfidence_threshold: 0.6\n"),
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
@@ -1353,7 +1385,9 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         path = _write(
             tmp_path / "repo.yaml",
-            _strategy_yaml(candidates="[{id: a/1, criteria: [not, prose]}]"),
+            _valid_strategy_yaml(
+                candidates="[{id: anthropic/claude-haiku-4-5, levels: [low], criteria: [not, prose]}]"
+            ),
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is False
@@ -1365,11 +1399,13 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         path = _write(
             tmp_path / "repo.yaml",
-            _strategy_yaml(candidates="[{id: a/1, criteria: 'Cheap small model'}]"),
+            _valid_strategy_yaml(
+                candidates="[{id: anthropic/claude-haiku-4-5, levels: [low], criteria: 'Cheap small model'}]"
+            ),
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
-        assert "candidate #0 a/1: ok" in report.format()
+        assert "candidate #0 anthropic/claude-haiku-4-5: ok" in report.format()
 
     def test_chat_only_model_as_decider_fails_with_decisions_fix(self, tmp_path):
         # Known in the chat cache but absent from the decisions
@@ -1392,7 +1428,7 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["decide/yes"])
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {order: [openrouter], decision_model: decide/yes}\n",
         )
@@ -1413,7 +1449,7 @@ class TestRouteValidate:
         monkeypatch.setattr(urllib.request, "urlopen", _count)
         monkeypatch.setattr(transports, "make_async_client", _count)
         monkeypatch.setattr(transports, "make_sync_client", _count)
-        path = _write(tmp_path / "repo.yaml", _strategy_yaml())
+        path = _write(tmp_path / "repo.yaml", _valid_strategy_yaml())
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
         assert calls == []
@@ -1443,7 +1479,7 @@ class TestRouteValidate:
     def test_native_verified_ids_validate_with_ok_line(self, tmp_path, model):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             f"engine: {{order: [native], native_model: {model}}}\n",
         )
@@ -1508,7 +1544,7 @@ class TestRouteValidate:
     def test_unknown_primary_key_ignored_while_order_drives(self, tmp_path):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {primary: local, order: [native],"
             " native_model: jev-1.13.0}\n",
@@ -1525,7 +1561,7 @@ class TestRouteValidate:
     def test_unknown_other_engine_key_emits_generic_note(self, tmp_path):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {bogus_key: 1, order: [native],"
             " native_model: jev-1.13.0}\n",
@@ -1540,7 +1576,8 @@ class TestRouteValidate:
     def test_empty_order_disables_routing_cleanly(self, tmp_path):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\ndirectives: d\nengine: {order: []}\n",
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
+            "directives: d\nengine: {order: []}\n",
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
@@ -1550,7 +1587,7 @@ class TestRouteValidate:
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         bare = _write(
             tmp_path / "bare.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {order: [openrouter, local]}\n",
         )
@@ -1561,7 +1598,7 @@ class TestRouteValidate:
         assert "order lists local with no local_model" in text
         full = _write(
             tmp_path / "full.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {order: [openrouter, local],"
             " decision_model: cheap/decider, local_model: nimble}\n",
@@ -1624,7 +1661,7 @@ class TestOptInDecisionsAPIAndLLMStrategy:
     def test_order_accepts_decisions_api_and_llm(self, tmp_path):
         path = _write(
             tmp_path / "repo.yaml",
-            "candidates: [{id: a/1}]\n"
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: [low]}]\n"
             "directives: d\n"
             "engine: {order: [decisions_api, llm], llm_model: openai/gpt-4o-mini}\n",
         )
@@ -1652,7 +1689,7 @@ class TestOptInDecisionsAPIAndLLMStrategy:
             )
             p_path = _write(
                 tmp_path / f"{eng}.yaml",
-                f"candidates: [{{id: a/1}}]\ndirectives: d\n{extra}",
+                f"candidates: [{{id: anthropic/claude-haiku-4-5, levels: [low]}}]\ndirectives: d\n{extra}",
             )
             p_strategy = load_strategy(
                 global_path=tmp_path / "absent.yaml", repo_path=p_path
@@ -1964,3 +2001,140 @@ class TestPhase17NyquistStrategyAndCoreBranches:
             )
         with pytest.raises(ValueError, match="symlink"):
             save_strategy(data, "global", global_path=linked_dir / "routing.yaml")
+
+
+class TestPhase27RouteValidateAndDedup:
+    def test_validate_rejects_missing_and_empty_levels(self, tmp_path):
+        for body in (
+            "candidates: [{id: anthropic/claude-haiku-4-5}]\n",
+            "candidates: [{id: anthropic/claude-haiku-4-5, levels: []}]\n",
+        ):
+            path = _write(
+                tmp_path / "repo.yaml",
+                f"{body}directives: d\nengine: {{order: [local], local_model: nimble}}\n",
+            )
+            report = validate_strategy(
+                global_path=tmp_path / "absent.yaml", repo_path=path
+            )
+            text = report.format()
+            assert report.valid is False
+            assert "missing or empty levels" in text
+            assert "fix: add levels" in text
+
+    def test_validate_rejects_unknown_provider_and_empty_tail(self, tmp_path):
+        for cid, expected_prov in (
+            ("deepseek/deepseek-chat", "'deepseek'"),
+            ("anthropic/", "'anthropic'"),
+        ):
+            path = _write(
+                tmp_path / "repo.yaml",
+                f"candidates: [{{id: {cid}, levels: [off]}}]\n"
+                "directives: d\n"
+                "engine: {order: [local], local_model: nimble}\n",
+            )
+            report = validate_strategy(
+                global_path=tmp_path / "absent.yaml", repo_path=path
+            )
+            text = report.format()
+            assert report.valid is False
+            assert f"unknown provider {expected_prov}" in text
+            assert f"fix: prefix with 'litellm/openrouter/{cid}'" in text
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            "anthropic/claude-sonnet-4-6",
+            "openai/gpt-5",
+            "google/gemini-2.5-pro",
+            "bedrock/us.amazon.nova-micro-v1:0",
+            "bedrock-mantle/openai.gpt-oss-120b",
+            "meta/muse-spark-1.3",
+            "litellm/openrouter/deepseek/deepseek-chat",
+            "ollama/llama3.2",
+            "amazon.nova-micro-v1:0",
+            "arn:aws:bedrock:us-west-2:123456789012:inference-profile/us.anthropic.claude-sonnet-4-6-v1",
+        ],
+    )
+    def test_validate_accepts_all_known_provider_forms(self, tmp_path, model_id):
+        path = _write(
+            tmp_path / "repo.yaml",
+            f"candidates: [{{id: {model_id}, levels: [off]}}]\n"
+            "directives: d\n"
+            "engine: {order: [local], local_model: nimble}\n",
+        )
+        report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
+        assert report.valid is True, report.format()
+
+    def test_validate_rejects_duplicate_ids_and_duplicate_levels(self, tmp_path):
+        dup_id = _write(
+            tmp_path / "dup_id.yaml",
+            "candidates:\n"
+            "  - {id: anthropic/claude-haiku-4-5, levels: [low]}\n"
+            "  - {id: anthropic/claude-haiku-4-5, levels: [high]}\n"
+            "directives: d\n"
+            "engine: {order: [local], local_model: nimble}\n",
+        )
+        rep_id = validate_strategy(
+            global_path=tmp_path / "absent.yaml", repo_path=dup_id
+        )
+        assert rep_id.valid is False
+        assert "duplicate candidate id" in rep_id.format()
+        assert "fix:" in rep_id.format()
+
+        for levels_yaml in ("[low, low]", "[on, true]"):
+            dup_lvl = _write(
+                tmp_path / "dup_lvl.yaml",
+                f"candidates: [{{id: anthropic/claude-haiku-4-5, levels: {levels_yaml}}}]\n"
+                "directives: d\n"
+                "engine: {order: [local], local_model: nimble}\n",
+            )
+            rep_lvl = validate_strategy(
+                global_path=tmp_path / "absent.yaml", repo_path=dup_lvl
+            )
+            assert rep_lvl.valid is False
+            assert "duplicate levels" in rep_lvl.format()
+            assert "fix:" in rep_lvl.format()
+
+    def test_load_strategy_deduplicates_candidates_and_levels_in_order(
+        self, tmp_path, caplog
+    ):
+        import logging
+
+        path = _write(
+            tmp_path / "dedup.yaml",
+            "candidates:\n"
+            "  - {id: anthropic/claude-haiku-4-5, tier: first, levels: [high, low, high, on, true]}\n"
+            "  - {id: openai/gpt-4o, levels: [off]}\n"
+            "  - {id: anthropic/claude-haiku-4-5, tier: second, levels: [medium]}\n"
+            "directives: d\n",
+        )
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
+            loaded = load_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
+        assert loaded is not None
+        assert [c.id for c in loaded.candidates] == [
+            "anthropic/claude-haiku-4-5",
+            "openai/gpt-4o",
+        ]
+        assert loaded.candidates[0].tier == "first"
+        assert loaded.candidates[0].levels == ["high", "low", "on"]
+        assert "Ignoring duplicate levels" in caplog.text
+        assert "Ignoring duplicate routing candidate" in caplog.text
+
+    def test_chain_skip_notes_omits_openrouter_without_decision_model(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        strategy = routing_strategy_mod.RoutingStrategy(
+            candidates=[
+                RoutingCandidate(id="anthropic/claude-haiku-4-5", levels=["low"])
+            ],
+            directives="d",
+            engine=routing_strategy_mod.RoutingEngine(
+                order=["openrouter", "local"],
+                decision_model=None,
+                local_model="nimble",
+            ),
+        )
+        assert routing_strategy_mod.chain_skip_notes(strategy) == []

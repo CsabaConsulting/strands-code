@@ -2326,6 +2326,7 @@ class TestDecisionsAPIAndLLMEngines:
         )
 
         # System One engines reject non-choice llm_choice payloads
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
         monkeypatch.setattr(
             routing_mod,
             "decide_via_openrouter",
@@ -3190,6 +3191,7 @@ class TestPhase192NyquistRouting:
     def test_single_candidate_effort_hold_and_empty_chain_fallback(self, monkeypatch):
         import strands_code_cli.routing.core as routing_mod
 
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
         single = RoutingStrategy(
             candidates=[RoutingCandidate(id=HAIKU, levels=["low", "high"])],
             directives="x",
@@ -3244,6 +3246,68 @@ class TestPhase192NyquistRouting:
         assert (
             _effort_supported_by_target("anthropic/claude-sonnet-5-5", "high") is True
         )
+
+
+class TestPhase27OpenRouterKeylessSkip:
+    def test_keyless_openrouter_preserves_prior_native_503_detail(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+
+        monkeypatch.setenv("TYPESAFE_API_KEY", "ts-key")
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_typesafe",
+            lambda **_kw: EngineResult(answers=None, error="HTTP 503"),
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("keyless openrouter must not call transport")
+            ),
+        )
+        strategy = _strategy(
+            engine=RoutingEngine(
+                order=["native", "openrouter"],
+                native_model="jev-1.13.0",
+                decision_model="cheap/decider",
+            )
+        )
+        pick, engine, usage, detail = decide(
+            strategy, current_model=SONNET, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "native"
+        assert usage == (0, 0, None)
+        assert detail == "native 503"
+
+    def test_keyless_openrouter_preserves_prior_local_unready_detail(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.validate as validate_mod
+
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr(validate_mod, "local_engine_ready", lambda b, t: False)
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("keyless openrouter must not call transport")
+            ),
+        )
+        strategy = _strategy(
+            engine=RoutingEngine(
+                order=["local", "openrouter"],
+                local_model="nimble",
+                decision_model="cheap/decider",
+            )
+        )
+        pick, engine, usage, detail = decide(
+            strategy, current_model=SONNET, side=False, ask="hi"
+        )
+        assert pick is None
+        assert engine == "local"
+        assert usage == (0, 0, None)
+        assert detail == "local unready (daemon version or tag not ready)"
 
 
 def _pick_live_llm_model() -> str | None:
