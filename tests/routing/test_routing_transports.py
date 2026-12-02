@@ -1426,3 +1426,217 @@ class TestPhase17NyquistBranches:
             transports._sanitize_uncertain_reason("bad\x9b31m\u202ereason")
             == "bad31mreason"
         )
+
+
+def _bundle_raw_questions() -> dict[str, Any]:
+    return {**_model_raw_questions(), **_effort_raw_questions()}
+
+
+def _bundle_payload(
+    *,
+    model_choice: str = "a/1",
+    model_probs: dict[str, float] | None = None,
+    effort_choice: str = "max",
+    effort_probs: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    return {
+        "answers": {
+            "pick_model": {
+                "type": "choice",
+                "choice": model_choice,
+                "probabilities": model_probs or {"a/1": 0.85, "b/2": 0.15},
+                "confidence": 0.85,
+            },
+            "pick_effort": {
+                "type": "choice",
+                "choice": effort_choice,
+                "probabilities": effort_probs or {"low": 0.1, "max": 0.9},
+                "confidence": 0.9,
+            },
+        },
+        "usage": {"input_tokens": 120, "output_tokens": 18, "cost": 0.0002},
+        "model": "snapshot-1",
+    }
+
+
+class TestPhase29PerQuestionUnlistedAndUncertain:
+    def test_multi_question_allows_unlisted_effort_across_openrouter_and_ollama(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-secret")
+        _patch_httpx(
+            monkeypatch,
+            lambda _req: httpx.Response(200, json=_bundle_payload()),
+        )
+        or_res = run_openrouter_decision(
+            decision_model="cheap/decider",
+            state={"ask": "hi"},
+            questions=_bundle_raw_questions(),
+        )
+        ol_res = run_ollama_decision(
+            local_model="nimble",
+            local_base_url="http://127.0.0.1:11434",
+            state={"ask": "hi"},
+            questions=_bundle_raw_questions(),
+        )
+        for res in (or_res, ol_res):
+            assert res.error is None
+            assert res.answers is not None
+            assert res.answers["pick_model"]["choice"] == "a/1"
+            assert res.answers["pick_effort"]["choice"] == "max"
+
+    def test_multi_question_rejects_unlisted_pick_model_choice_and_prob_key(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-secret")
+        bad_bodies = [
+            _bundle_payload(
+                model_choice="evil/model",
+                model_probs={"evil/model": 0.9, "a/1": 0.1},
+            ),
+            _bundle_payload(
+                model_choice="a/1",
+                model_probs={"a/1": 0.5, "evil/model": 0.5},
+            ),
+        ]
+        for body in bad_bodies:
+            _patch_httpx(
+                monkeypatch,
+                lambda _req, payload=body: httpx.Response(200, json=payload),
+            )
+            res = run_openrouter_decision(
+                decision_model="cheap/decider",
+                state={"ask": "hi"},
+                questions=_bundle_raw_questions(),
+            )
+            assert res.answers is None
+            assert res.error == "invalid table"
+
+    def test_direct_dm_ask_rejects_string_allow_unlisted_and_scopes_collection(
+        self, monkeypatch
+    ):
+        _patch_httpx(
+            monkeypatch,
+            lambda _req: httpx.Response(200, json=_bundle_payload()),
+        )
+        dm = OpenRouterDecisionModel(api_key="or-secret", model_id="cheap/decider")
+        sdk_q, _ = build_sdk_questions_and_criteria(
+            _bundle_raw_questions(), uncertainty=False
+        )
+        with pytest.raises(StructuredOutputException):
+            asyncio.run(dm.ask("fix bug", sdk_q, allow_unlisted_choices="pick_model"))
+        scoped = asyncio.run(
+            dm.ask("fix bug", sdk_q, allow_unlisted_choices={"pick_effort"})
+        )
+        assert scoped.answers["pick_model"] == "a/1"
+        assert scoped.answers["pick_effort"] == "max"
+
+        _patch_httpx(
+            monkeypatch,
+            lambda _req: httpx.Response(
+                200,
+                json=_bundle_payload(
+                    model_choice="evil/model",
+                    model_probs={"evil/model": 0.9, "a/1": 0.1},
+                ),
+            ),
+        )
+        with pytest.raises(StructuredOutputException):
+            asyncio.run(
+                dm.ask("fix bug", sdk_q, allow_unlisted_choices={"pick_effort"})
+            )
+
+    def test_decision_result_to_engine_result_preserves_per_question_uncertain(self):
+        dr_partial = DecisionResult(
+            answers={"pick_model": "a/1", "pick_effort": Uncertain("maybe\x1b[31m\n")},
+            metadata=DecisionMetadata(
+                latency_ms=8,
+                model_id="m",
+                probabilities={"pick_model": {"a/1": 0.9, "b/2": 0.1}},
+            ),
+        )
+        er_llm = decision_result_to_engine_result(
+            dr_partial,
+            raw_questions=_bundle_raw_questions(),
+            cost=0.001,
+            truncated=False,
+            llm_mode=True,
+            reported_model="openai/gpt-4o-mini",
+        )
+        assert er_llm.uncertain is False
+        assert er_llm.error is None
+        assert er_llm.answers == {
+            "pick_model": {"type": "llm_choice", "choice": "a/1"},
+            "pick_effort": {"type": "uncertain", "reason": "maybe[31m"},
+        }
+
+        er_prob = decision_result_to_engine_result(
+            dr_partial,
+            raw_questions=_bundle_raw_questions(),
+            cost=0.001,
+            truncated=False,
+            llm_mode=False,
+        )
+        assert er_prob.uncertain is False
+        assert er_prob.error is None
+        assert er_prob.answers == {
+            "pick_model": {
+                "type": "choice",
+                "choice": "a/1",
+                "probabilities": {"a/1": 0.9, "b/2": 0.1},
+            },
+            "pick_effort": {"type": "uncertain", "reason": "maybe[31m"},
+        }
+
+    def test_decision_result_to_engine_result_holds_when_model_or_all_uncertain(self):
+        dr_model_unc = DecisionResult(
+            answers={"pick_model": Uncertain("ambiguous"), "pick_effort": "low"},
+            metadata=DecisionMetadata(latency_ms=8, model_id="m"),
+        )
+        er_model_unc = decision_result_to_engine_result(
+            dr_model_unc,
+            raw_questions=_bundle_raw_questions(),
+            cost=None,
+            truncated=False,
+        )
+        assert er_model_unc.answers is None
+        assert er_model_unc.uncertain is True
+        assert er_model_unc.error == "ambiguous"
+
+        dr_effort_only_unc = DecisionResult(
+            answers={"pick_effort": Uncertain("unclear")},
+            metadata=DecisionMetadata(latency_ms=8, model_id="m"),
+        )
+        er_effort_only_unc = decision_result_to_engine_result(
+            dr_effort_only_unc,
+            raw_questions=_effort_raw_questions(),
+            cost=None,
+            truncated=False,
+        )
+        assert er_effort_only_unc.answers is None
+        assert er_effort_only_unc.uncertain is True
+        assert er_effort_only_unc.error == "unclear"
+
+    def test_run_llm_decision_preserves_partial_uncertain_effort(self, monkeypatch):
+        import strands_code_cli.model.resolve as resolve_mod
+
+        fake_llm = _FakeLLMModel(
+            lambda _om, _p, _s: {
+                "pick_model": {"answer": "a/1"},
+                "pick_effort": {"answer": "uncertain", "reason": "ambiguous effort"},
+            }
+        )
+        monkeypatch.setattr(
+            resolve_mod, "resolve_harness_model", lambda *_a, **_kw: fake_llm
+        )
+        res = run_llm_decision(
+            llm_model="openai/gpt-4o-mini",
+            state={"ask": "hi", "directives": "d", "side": False},
+            questions=_bundle_raw_questions(),
+        )
+        assert res.uncertain is False
+        assert res.error is None
+        assert res.answers == {
+            "pick_model": {"type": "llm_choice", "choice": "a/1"},
+            "pick_effort": {"type": "uncertain", "reason": "ambiguous effort"},
+        }

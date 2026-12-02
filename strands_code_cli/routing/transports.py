@@ -19,7 +19,7 @@ import os
 import socket
 import time
 import urllib.error
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -611,11 +611,21 @@ def _extract_system_one_usage(
     return usage_obj, _cost(raw_usage.get("cost"))
 
 
+def _question_allows_unlisted(
+    allow_unlisted_choices: bool | Collection[str], q_id: str
+) -> bool:
+    if isinstance(allow_unlisted_choices, bool):
+        return allow_unlisted_choices
+    if isinstance(allow_unlisted_choices, (str, bytes)):
+        return False
+    return q_id in allow_unlisted_choices
+
+
 def _parse_system_one_payload(
     response: httpx.Response,
     questions: dict[str, Question],
     *,
-    allow_unlisted_choices: bool,
+    allow_unlisted_choices: bool | Collection[str] = False,
     provider_name: str,
 ) -> tuple[
     dict[str, bool | str | Uncertain],
@@ -648,7 +658,9 @@ def _parse_system_one_payload(
             raw_answers[q_id],
             question["choices"],
             q_id,
-            allow_unlisted_choices=allow_unlisted_choices,
+            allow_unlisted_choices=_question_allows_unlisted(
+                allow_unlisted_choices, q_id
+            ),
         )
         answers[q_id] = choice
         probabilities[q_id] = probs
@@ -712,6 +724,12 @@ class _SystemOneCustomDecisionModel(DecisionModel):
             response = await client.post(
                 self._endpoint, headers=self._headers, content=body
             )
+        raw_allow = kwargs.get("allow_unlisted_choices", False)
+        allow_unlisted: bool | Collection[str] = (
+            raw_allow
+            if isinstance(raw_allow, (bool, set, frozenset, tuple, list))
+            else False
+        )
         (
             answers,
             probabilities,
@@ -722,7 +740,7 @@ class _SystemOneCustomDecisionModel(DecisionModel):
         ) = _parse_system_one_payload(
             response,
             questions,
-            allow_unlisted_choices=bool(kwargs.get("allow_unlisted_choices", False)),
+            allow_unlisted_choices=allow_unlisted,
             provider_name=self._provider_name,
         )
         self.last_cost = reported_cost
@@ -788,11 +806,70 @@ class OllamaDecisionModel(_SystemOneCustomDecisionModel):
         )
 
 
-def _first_uncertain_reason(result: DecisionResult) -> str | None:
-    for answer in result.answers.values():
-        if isinstance(answer, Uncertain):
-            return _sanitize_uncertain_reason(answer.reason)
-    return None
+def _uncertain_engine_result(
+    *,
+    reason: str | None,
+    in_tok: int,
+    out_tok: int,
+    cost: float | None,
+    model_name: str | None,
+    truncated: bool,
+) -> EngineResult:
+    return EngineResult(
+        answers=None,
+        input_tokens=in_tok,
+        output_tokens=out_tok,
+        cost=cost,
+        model=model_name,
+        error=reason or "uncertain",
+        truncated=truncated,
+        uncertain=True,
+    )
+
+
+def _convert_or_uncertain_answer(
+    q_id: str,
+    val: Any,
+    probs_map: dict[str, dict[str, float]],
+    conf_map: dict[str, float],
+    *,
+    llm_mode: bool,
+) -> tuple[dict[str, Any], str | None]:
+    if isinstance(val, Uncertain):
+        reason = _sanitize_uncertain_reason(val.reason)
+        return {"type": "uncertain", "reason": reason}, reason
+    return (
+        _convert_decision_answer(q_id, val, probs_map, conf_map, llm_mode=llm_mode),
+        None,
+    )
+
+
+def _collect_engine_answers(
+    result: DecisionResult,
+    raw_questions: dict[str, Any],
+    probs_map: dict[str, dict[str, float]],
+    conf_map: dict[str, float],
+    *,
+    llm_mode: bool,
+) -> tuple[dict[str, Any] | None, str | None, bool]:
+    pick_val = result.answers.get("pick_model")
+    if "pick_model" in raw_questions and isinstance(pick_val, Uncertain):
+        return None, _sanitize_uncertain_reason(pick_val.reason), True
+
+    answers: dict[str, Any] = {}
+    uncertain_reasons: list[str] = []
+    for q_id in raw_questions:
+        if q_id not in result.answers:
+            return None, "invalid body", False
+        entry, reason = _convert_or_uncertain_answer(
+            q_id, result.answers[q_id], probs_map, conf_map, llm_mode=llm_mode
+        )
+        answers[q_id] = entry
+        if reason is not None:
+            uncertain_reasons.append(reason)
+    if raw_questions and len(uncertain_reasons) == len(raw_questions):
+        return None, uncertain_reasons[0], True
+    return answers, None, False
 
 
 def _convert_decision_answer(
@@ -835,35 +912,29 @@ def decision_result_to_engine_result(
         if reported_model is not None or llm_mode
         else result.metadata.model_id
     )
-    uncertain_reason = _first_uncertain_reason(result)
-    if uncertain_reason is not None:
+    probs_map = result.metadata.probabilities or {}
+    conf_map = result.metadata.confidence or {}
+    answers, err, uncertain = _collect_engine_answers(
+        result, raw_questions, probs_map, conf_map, llm_mode=llm_mode
+    )
+    if answers is None:
+        if uncertain:
+            return _uncertain_engine_result(
+                reason=err,
+                in_tok=in_tok,
+                out_tok=out_tok,
+                cost=cost,
+                model_name=model_name,
+                truncated=truncated,
+            )
         return EngineResult(
             answers=None,
             input_tokens=in_tok,
             output_tokens=out_tok,
             cost=cost,
             model=model_name,
-            error=uncertain_reason,
+            error=err,
             truncated=truncated,
-            uncertain=True,
-        )
-
-    probs_map = result.metadata.probabilities or {}
-    conf_map = result.metadata.confidence or {}
-    answers: dict[str, Any] = {}
-    for q_id in raw_questions:
-        if q_id not in result.answers:
-            return EngineResult(
-                answers=None,
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                cost=cost,
-                model=model_name,
-                error="invalid body",
-                truncated=truncated,
-            )
-        answers[q_id] = _convert_decision_answer(
-            q_id, result.answers[q_id], probs_map, conf_map, llm_mode=llm_mode
         )
     return EngineResult(
         answers=answers,
@@ -890,7 +961,9 @@ def _ask_custom_system_one_sync(
     except ValueError:
         return EngineResult(answers=None, error="invalid body")
     state_str = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
-    allow_unlisted = set(questions.keys()) == {"pick_effort"}
+    allow_unlisted: frozenset[str] | bool = (
+        frozenset({"pick_effort"}) if "pick_effort" in questions else False
+    )
 
     async def _invoke() -> DecisionResult:
         return await dm.ask(
