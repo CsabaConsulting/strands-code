@@ -37,7 +37,8 @@ from strands_code_cli.model.model_switch import (
     SUMMARY_LABEL,
     model_id_of,
     scoped_base_url,
-    supports_media,
+    supports_documents,
+    supports_images,
 )
 from strands_code_cli.model.resolve import (
     configure_base_url_for_model,
@@ -196,7 +197,12 @@ def _convert_fork_summary(block: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _convert_fork_block(
-    block: Mapping[str, Any], answered: set[str], *, allow_media: bool = True
+    block: Mapping[str, Any],
+    answered: set[str],
+    *,
+    allow_media: bool = True,
+    allow_images: bool | None = None,
+    allow_documents: bool | None = None,
 ) -> dict[str, Any] | None:
     """Convert one content block for a /btw side fork, or None to drop it."""
     if "reasoningContent" in block or "injected" in block:
@@ -205,19 +211,34 @@ def _convert_fork_block(
         return None
     if "summary" in block:
         return _convert_fork_summary(block)
-    copied = convert_media_block(block, media_ok=allow_media)
+    img_ok = allow_media if allow_images is None else allow_images
+    doc_ok = allow_media if allow_documents is None else allow_documents
+    copied = convert_media_block(
+        block, media_ok=allow_media, images_ok=img_ok, documents_ok=doc_ok
+    )
     if isinstance(copied.get("toolUse"), dict):
         copied["toolUse"].pop("reasoningSignature", None)
     return copied
 
 
 def _fork_message_content(
-    message: Mapping[str, Any], answered: set[str], *, allow_media: bool = True
+    message: Mapping[str, Any],
+    answered: set[str],
+    *,
+    allow_media: bool = True,
+    allow_images: bool | None = None,
+    allow_documents: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Filter/convert one parent message's blocks for a /btw side-agent fork."""
     blocks: list[dict[str, Any]] = []
     for block in message.get("content", []):
-        converted = _convert_fork_block(block, answered, allow_media=allow_media)
+        converted = _convert_fork_block(
+            block,
+            answered,
+            allow_media=allow_media,
+            allow_images=allow_images,
+            allow_documents=allow_documents,
+        )
         if converted is not None:
             blocks.append(converted)
     return blocks
@@ -248,13 +269,24 @@ def _append_framed_btw(forked: list[dict[str, Any]], question: str) -> None:
 
 
 def fork_btw_history(
-    messages: list | None, question: str, *, allow_media: bool = True
+    messages: list | None,
+    question: str,
+    *,
+    allow_media: bool = True,
+    allow_images: bool | None = None,
+    allow_documents: bool | None = None,
 ) -> list:
     """Fork parent history for the side agent (replicated harness "all")."""
     answered = _answered_tool_use_ids(messages)
     forked: list[dict[str, Any]] = []
     for message in messages or ():
-        content = _fork_message_content(message, answered, allow_media=allow_media)
+        content = _fork_message_content(
+            message,
+            answered,
+            allow_media=allow_media,
+            allow_images=allow_images,
+            allow_documents=allow_documents,
+        )
         if not content:
             continue
         if forked and forked[-1]["role"] == message["role"]:
@@ -638,6 +670,12 @@ def build_btw_agent(
         api_mode=api_mode,
     )
     target_id = _btw_target_id(kwargs.get("model"), getattr(agent, "model", None))
-    allow_media = supports_media(target_id) if target_id else True
-    prompt = fork_btw_history(history, question, allow_media=allow_media)
+    allow_images = supports_images(target_id) if target_id else True
+    allow_documents = supports_documents(target_id) if target_id else True
+    prompt = fork_btw_history(
+        history,
+        question,
+        allow_images=allow_images,
+        allow_documents=allow_documents,
+    )
     return agent, prompt

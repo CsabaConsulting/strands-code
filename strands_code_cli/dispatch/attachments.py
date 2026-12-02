@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from strands_code_cli.model.model_switch import supports_media
+from strands_code_cli.model.model_switch import supports_documents, supports_images
 from strands_code_cli.platform_io import has_unsafe_chars, refuse_symlink_under_roots
 from strands_code_cli.policy.core import (
     Allow,
@@ -624,6 +624,23 @@ def _media_rejection_message(current_model: str, binary_names: list[str]) -> str
     )
 
 
+def _unsupported_binary_names(
+    current_model: str,
+    binary_blocks: list[dict[str, Any]],
+    binary_names: list[str],
+) -> list[str]:
+    """Return binary attachment names unsupported by the target model."""
+    if not binary_blocks:
+        return []
+    img_ok = supports_images(current_model)
+    doc_ok = supports_documents(current_model)
+    return [
+        name
+        for block, name in zip(binary_blocks, binary_names)
+        if ("image" in block and not img_ok) or ("document" in block and not doc_ok)
+    ]
+
+
 def prepare_turn_prompt(
     raw_ask: str,
     agent_text: str,
@@ -648,8 +665,9 @@ def prepare_turn_prompt(
     )
     if col_err is not None:
         return (None, col_err)
-    if binary_blocks and not supports_media(current_model):
-        return (None, _media_rejection_message(current_model, binary_names))
+    rejected = _unsupported_binary_names(current_model, binary_blocks, binary_names)
+    if rejected:
+        return (None, _media_rejection_message(current_model, rejected))
     return (_format_attached_prompt(agent_text, text_blocks, binary_blocks), None)
 
 

@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from strands_code_cli.cost.cost_context import price_for
+from strands_code_cli.cost.cost_context import AUTO_COMPACT_PCT, price_for, window_for
 from strands_code_cli.model.model_switch import (
+    declared_effort_levels,
     normalize_model_ref,
+    supports_documents,
+    supports_images,
     supports_reasoning,
 )
-from strands_code_cli.model.resolve import openai_supported_efforts
 from strands_code_cli.routing import transports as _transports
 from strands_code_cli.routing import validate as _validate
 from strands_code_cli.routing.questions import (
@@ -820,32 +823,103 @@ def _run_chain(
     )
 
 
+@dataclass(frozen=True)
+class RoutingTurnSignals:
+    """Pre-routing modality and context-size signals for candidate filtering (ROUTE-07)."""
+
+    needs_images: bool = False
+    needs_documents: bool = False
+    estimated_tokens: int = 0
+
+
+_ZERO_SURVIVOR_LABELS: tuple[tuple[str, str], ...] = (
+    ("image", "no candidate supports image attachments"),
+    ("document", "no candidate supports document attachments"),
+)
+
+
+def _candidate_exclusion_reason(
+    candidate_id: str, signals: RoutingTurnSignals
+) -> str | None:
+    """Return the first deterministic capability/context exclusion reason, else None."""
+    if signals.needs_images and not supports_images(candidate_id):
+        return "image"
+    if signals.needs_documents and not supports_documents(candidate_id):
+        return "document"
+    if signals.estimated_tokens <= 0:
+        return None
+    window = window_for(candidate_id)
+    if (
+        window is not None
+        and signals.estimated_tokens >= (AUTO_COMPACT_PCT / 100.0) * window
+    ):
+        return "context"
+    return None
+
+
+def _zero_survivors_reason(reasons: set[str], estimated_tokens: int) -> str:
+    """Build a specific diagnostic reason when hard pre-filtering drops all candidates."""
+    parts = [msg for key, msg in _ZERO_SURVIVOR_LABELS if key in reasons]
+    if "context" in reasons:
+        approx_k = max(1, round(estimated_tokens / 1000))
+        parts.append(f"no candidate fits ~{approx_k}k token context")
+    return "; ".join(parts) if parts else "no viable candidate"
+
+
+def filter_viable_candidates(
+    candidates: list[RoutingCandidate], signals: RoutingTurnSignals | None
+) -> tuple[list[RoutingCandidate], str]:
+    """Filter candidates deterministically before building routing questions."""
+    if signals is None:
+        return (candidates, "")
+    viable: list[RoutingCandidate] = []
+    reasons: set[str] = set()
+    for candidate in candidates:
+        reason = _candidate_exclusion_reason(candidate.id, signals)
+        if reason is None:
+            viable.append(candidate)
+        else:
+            reasons.add(reason)
+    if viable:
+        return (viable, "")
+    return ([], _zero_survivors_reason(reasons, signals.estimated_tokens))
+
+
 def decide(
     strategy: RoutingStrategy,
     *,
     current_model: str,
     side: bool = False,
     ask: str,
+    signals: RoutingTurnSignals | None = None,
 ) -> tuple[RoutingPick | None, str, tuple[int, int, float | None], str]:
-    """Route one ask: state build, engine chain, validate, gate."""
+    """Route one ask: pre-filter, state build, engine chain, validate, gate."""
     order = _effective_order(strategy.engine)
     if not order:
         return (None, "off", (0, 0, None), "routing disabled by config")
-    if len(strategy.candidates) == 1:
+    viable, reject_reason = filter_viable_candidates(strategy.candidates, signals)
+    if not viable:
+        return (None, "filter", (0, 0, None), reject_reason)
+    active = (
+        strategy
+        if len(viable) == len(strategy.candidates)
+        else replace(strategy, candidates=viable)
+    )
+    if len(active.candidates) == 1:
         return _decide_single_candidate(
-            strategy, current_model=current_model, side=side, ask=ask
+            active, current_model=current_model, side=side, ask=ask
         )
-    state = build_decision_state(ask=ask, directives=strategy.directives, side=side)
+    state = build_decision_state(ask=ask, directives=active.directives, side=side)
     questions = {
         "pick_model": build_model_question(
-            candidates=strategy.candidates, directives=strategy.directives
+            candidates=active.candidates, directives=active.directives
         )
     }
-    chain = _chain_for(strategy)
+    chain = _chain_for(active)
     if not chain:
         head = order[0]
         return (None, head, (0, 0, None), f"{head} failed")
-    return _run_chain(strategy, state, questions, chain, current_model)
+    return _run_chain(active, state, questions, chain, current_model)
 
 
 _EFFORT_NO_THINKING = ("auto", "off")
@@ -884,9 +958,9 @@ def _effort_supported_by_target(model_id: str, effort: str) -> bool:
         return True
     if not supports_reasoning(model_id):
         return False
-    oai_levels = openai_supported_efforts(model_id)
-    if oai_levels is not None:
-        return effort in oai_levels
+    declared = declared_effort_levels(model_id)
+    if declared is not None:
+        return effort in declared
     return _harness_provider_supports_effort(model_id, effort)
 
 

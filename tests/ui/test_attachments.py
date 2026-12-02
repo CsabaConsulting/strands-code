@@ -854,6 +854,41 @@ class TestInspectTurnAttachments:
             estimated_text_tokens=4 * (attachments.ATTACHMENT_MAX_FILE_BYTES // 4),
         )
 
+    def test_prepare_turn_prompt_splits_image_and_document_on_meta_muse(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (ws / "spec.pdf").write_bytes(b"%PDF-1.4")
+
+        out_img, err_img = attachments.prepare_turn_prompt(
+            "see @shot.png",
+            "see @shot.png",
+            current_model="meta/muse-spark-1.3",
+            cwd=ws,
+        )
+        assert err_img is None and isinstance(out_img, list)
+        assert any("image" in b for b in out_img)
+
+        out_doc, err_doc = attachments.prepare_turn_prompt(
+            "read @spec.pdf",
+            "read @spec.pdf",
+            current_model="meta/muse-spark-1.3",
+            cwd=ws,
+        )
+        assert out_doc is None and err_doc is not None and "spec.pdf" in err_doc
+
+        out_both, err_both = attachments.prepare_turn_prompt(
+            "check @shot.png and @spec.pdf",
+            "check @shot.png and @spec.pdf",
+            current_model="meta/muse-spark-1.3",
+            cwd=ws,
+        )
+        assert out_both is None and err_both is not None
+        assert "spec.pdf" in err_both and "shot.png" not in err_both
+
         (ws / ".agent").mkdir()
         bad_pol = tmp_path / "ext_policy.toml"
         bad_pol.write_text("", encoding="utf-8")

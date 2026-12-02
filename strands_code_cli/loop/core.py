@@ -188,7 +188,13 @@ def _btw_context_for(
             return build_btw_agent(kwargs, list(history), question)
         if live is not None:
             loop_routing_mod._route_side_spawn(
-                question, kwargs, live, model_id_of(live, "?"), routing, routing_events
+                question,
+                kwargs,
+                live,
+                model_id_of(live, "?"),
+                routing,
+                routing_events,
+                history=list(history),
             )
         return build_btw_agent(kwargs, list(history), question)
 
@@ -1041,6 +1047,8 @@ def _run_routed_attachment_turn(
         stash_path=stash_path,
         routing=routing,
         routing_events=routing_events,
+        raw_text=text,
+        scan_attachments=scan_attachments,
     )
     turn_prompt, attach_err = prepare_turn_prompt(
         text,

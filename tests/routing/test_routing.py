@@ -3429,6 +3429,219 @@ class TestPhase27UnconditionalEffortValidation:
         assert detail == f"effort 'low' unsupported by {NOVA_MICRO}"
 
 
+class TestPhase28MetaEffortAndHardPreFilter:
+    def test_meta_effort_validation_rejects_bogus_and_accepts_muse_levels(self):
+        from strands_code_cli.routing.core import _effort_supported_by_target
+
+        meta_id = "meta/muse-spark-1.3"
+        assert _effort_supported_by_target(meta_id, "bogus") is False
+        assert (
+            validate_routed_effort(
+                RoutingPick(model=meta_id, effort="bogus"),
+                [RoutingCandidate(id=meta_id, levels=["low", "bogus"])],
+            )
+            is False
+        )
+        for lvl in ("minimal", "low", "medium", "high", "xhigh", "max"):
+            assert _effort_supported_by_target(meta_id, lvl) is True
+            assert (
+                validate_routed_effort(
+                    RoutingPick(model=meta_id, effort=lvl),
+                    [RoutingCandidate(id=meta_id, levels=[lvl])],
+                )
+                is True
+            )
+
+    def test_user_effort_levels_override_governs_validation_and_defaults(
+        self, monkeypatch
+    ):
+        import strands_code_cli.model.model_capabilities as caps
+        from strands_code_cli.model.model_capabilities import CapabilityOverride
+        from strands_code_cli.routing.core import default_levels_for_model
+
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [
+                CapabilityOverride(
+                    name_contains="claude-sonnet-4-6",
+                    effort_levels=("low", "high"),
+                )
+            ],
+        )
+        assert default_levels_for_model(SONNET) == ["low", "high"]
+        cands = [RoutingCandidate(id=SONNET, levels=["low", "medium", "high"])]
+        assert (
+            validate_routed_effort(RoutingPick(model=SONNET, effort="medium"), cands)
+            is False
+        )
+        assert (
+            validate_routed_effort(RoutingPick(model=SONNET, effort="high"), cands)
+            is True
+        )
+
+    def test_decide_prefilter_modality_one_or_zero_survivors(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+        from strands_code_cli.routing.core import RoutingTurnSignals
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        text_only = "litellm/openrouter/meta-llama/llama-3.3-70b-instruct"
+        muse = "meta/muse-spark-1.3"
+        seen_questions: list[dict[str, Any]] = []
+
+        def _fake_openrouter(*, questions, **_kw):
+            seen_questions.append(dict(questions))
+            return EngineResult(
+                answers={
+                    "pick_effort": _answer("high", {"low": 0.2, "high": 0.8}, 0.8),
+                },
+                input_tokens=10,
+                output_tokens=2,
+                cost=0.0001,
+                model="cheap/decider",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_openrouter)
+        one_left = _strategy(
+            candidates=[
+                RoutingCandidate(id=text_only, levels=["off"]),
+                RoutingCandidate(id=muse, levels=["low", "high"]),
+            ]
+        )
+        pick, engine, _, _ = decide(
+            one_left,
+            current_model=text_only,
+            side=False,
+            ask="describe image",
+            signals=RoutingTurnSignals(needs_images=True),
+        )
+        assert pick is not None and pick.model == muse and pick.effort == "high"
+        assert engine == "openrouter"
+        assert len(seen_questions) == 1 and list(seen_questions[0]) == ["pick_effort"]
+
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("0-survivor hold must not call any engine")
+            ),
+        )
+        hold_doc, eng_doc, usage_doc, det_doc = decide(
+            one_left,
+            current_model=text_only,
+            side=False,
+            ask="read pdf",
+            signals=RoutingTurnSignals(needs_documents=True),
+        )
+        assert hold_doc is None and eng_doc == "filter" and usage_doc == (0, 0, None)
+        assert det_doc == "no candidate supports document attachments"
+
+        hold_img, eng_img, _, det_img = decide(
+            _strategy(candidates=[RoutingCandidate(id=text_only, levels=["off"])]),
+            current_model=text_only,
+            side=False,
+            ask="see png",
+            signals=RoutingTurnSignals(needs_images=True),
+        )
+        assert hold_img is None and eng_img == "filter"
+        assert det_img == "no candidate supports image attachments"
+
+    def test_decide_prefilter_context_window_threshold_and_fail_open(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+        from strands_code_cli.routing.core import RoutingTurnSignals
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        gpt4o = "openai/gpt-4o"
+        unknown = "litellm/custom/unknown-window"
+        windows = {gpt4o: 128_000, HAIKU: 200_000, unknown: None}
+        monkeypatch.setattr(routing_mod, "window_for", lambda cid: windows.get(cid))
+
+        seen_choices: list[list[str]] = []
+
+        def _fake_openrouter(*, questions, **_kw):
+            if "pick_model" in questions:
+                seen_choices.append(list(questions["pick_model"]["criteria"]))
+                return EngineResult(
+                    answers={
+                        "pick_model": _answer(HAIKU, {HAIKU: 0.9, gpt4o: 0.1}, 0.9)
+                    },
+                    input_tokens=5,
+                    output_tokens=1,
+                    cost=0.0001,
+                    model="cheap/decider",
+                )
+            return EngineResult(
+                answers={"pick_effort": _answer("low", {"low": 0.9, "high": 0.1}, 0.9)},
+                input_tokens=5,
+                output_tokens=1,
+                cost=0.0001,
+                model="cheap/decider",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_openrouter)
+        two = _strategy(
+            candidates=[
+                RoutingCandidate(id=gpt4o, levels=["off"]),
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+            ]
+        )
+        # Just below 80% of 128k (102,400) keeps both candidates.
+        decide(
+            two,
+            current_model=HAIKU,
+            side=False,
+            ask="hi",
+            signals=RoutingTurnSignals(estimated_tokens=102_399),
+        )
+        assert seen_choices == [[gpt4o, HAIKU]]
+
+        # At 80% of 128k (102,400) gpt-4o is excluded, leaving 1 survivor (no pick_model).
+        seen_choices.clear()
+        pick_one, _, _, _ = decide(
+            two,
+            current_model=gpt4o,
+            side=False,
+            ask="hi",
+            signals=RoutingTurnSignals(estimated_tokens=102_400),
+        )
+        assert pick_one is not None and pick_one.model == HAIKU
+        assert seen_choices == []
+
+        # Unknown window fails open even for huge token counts.
+        with_unknown = _strategy(
+            candidates=[
+                RoutingCandidate(id=gpt4o, levels=["off"]),
+                RoutingCandidate(id=unknown, levels=["off"]),
+            ]
+        )
+        pick_unk, _, _, _ = decide(
+            with_unknown,
+            current_model=gpt4o,
+            side=False,
+            ask="hi",
+            signals=RoutingTurnSignals(estimated_tokens=500_000),
+        )
+        assert pick_unk is not None and pick_unk.model == unknown
+
+        # Both excluded at 80% of 200k (160,000) -> zero-survivor hold with 0 engine calls.
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("0-survivor context hold must not call engine")
+            ),
+        )
+        hold, eng, usage, detail = decide(
+            two,
+            current_model=HAIKU,
+            side=False,
+            ask="hi",
+            signals=RoutingTurnSignals(estimated_tokens=160_000),
+        )
+        assert hold is None and eng == "filter" and usage == (0, 0, None)
+        assert detail == "no candidate fits ~160k token context"
+
+
 def _pick_live_llm_model() -> str | None:
     import os
 

@@ -2499,3 +2499,162 @@ class TestPhase27BtwSameModelEffortAndEndpoint:
         assert builds[0][0]["model"] is live
         assert "effort" not in builds[0][0]
         assert events[0]["held"] is True and events[0]["engine"] == "openrouter"
+
+
+class TestPhase28BtwContextFilterAndSplitMedia:
+    def test_btw_route_side_spawn_filters_context_only_not_attachments(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.core as loop_mod
+        import strands_code_cli.routing.core as routing_mod
+        import strands_code_cli.routing.strategy as routing_strategy_mod
+        from strands_code_cli.routing.strategy import (
+            RoutingCandidate,
+            RoutingEngine,
+            RoutingState,
+            RoutingStrategy,
+        )
+        from strands_code_cli.routing.transports import EngineResult
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        gpt4o = "openai/gpt-4o"
+        haiku = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
+        text_only = "litellm/openrouter/meta-llama/llama-3.3-70b-instruct"
+        seen_questions: list[dict[str, Any]] = []
+
+        def _fake_openrouter(*, questions, **_kw):
+            seen_questions.append(dict(questions))
+            if "pick_model" in questions:
+                return EngineResult(
+                    answers={
+                        "pick_model": {
+                            "type": "choice",
+                            "choice": text_only,
+                            "probabilities": {text_only: 0.85, haiku: 0.15},
+                            "confidence": 0.85,
+                        }
+                    },
+                    input_tokens=5,
+                    output_tokens=1,
+                    cost=0.0001,
+                    model="cheap/decider",
+                )
+            return EngineResult(
+                answers={
+                    "pick_effort": {
+                        "type": "choice",
+                        "choice": "low",
+                        "probabilities": {"low": 0.9, "high": 0.1},
+                        "confidence": 0.9,
+                    }
+                },
+                input_tokens=5,
+                output_tokens=1,
+                cost=0.0001,
+                model="cheap/decider",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_openrouter)
+        monkeypatch.setattr(
+            loop_mod,
+            "build_btw_agent",
+            lambda kw, hist, q: (SimpleNamespace(kw=dict(kw)), hist),
+        )
+        import strands_code_cli.loop.routing_hook as hook_mod
+
+        monkeypatch.setattr(
+            hook_mod,
+            "_resolve_side_routed_model",
+            lambda pick, _kw: SimpleNamespace(
+                config=SimpleNamespace(model_id=pick.model)
+            ),
+        )
+
+        # 1. Large history excludes gpt-4o (128k), leaving single survivor haiku (no pick_model).
+        ctx_strategy = RoutingStrategy(
+            candidates=[
+                RoutingCandidate(id=gpt4o, levels=["off"]),
+                RoutingCandidate(id=haiku, levels=["low", "high"]),
+            ],
+            directives="x",
+            engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider"),
+        )
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: ctx_strategy
+        )
+        live = SimpleNamespace(config=SimpleNamespace(model_id=gpt4o))
+        big_agent = SimpleNamespace(
+            messages=[{"role": "user", "content": [{"text": "x" * 440_000}]}],
+            model=live,
+            _harness_kwargs={"model": live, "session": True},
+        )
+        loop_mod._btw_context_for(
+            big_agent, routing=RoutingState(initial="on"), routing_events=[]
+        ).build("what happened?")
+        assert len(seen_questions) == 1 and list(seen_questions[0]) == ["pick_effort"]
+
+        # 2. Small history with "@shot.png" does NOT filter out text-only candidate on /btw.
+        seen_questions.clear()
+        mod_strategy = RoutingStrategy(
+            candidates=[
+                RoutingCandidate(id=text_only, levels=["off"]),
+                RoutingCandidate(id=haiku, levels=["low", "high"]),
+            ],
+            directives="x",
+            engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider"),
+        )
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: mod_strategy
+        )
+        small_agent = SimpleNamespace(
+            messages=[{"role": "user", "content": [{"text": "hello"}]}],
+            model=live,
+            _harness_kwargs={"model": live, "session": True},
+        )
+        loop_mod._btw_context_for(
+            small_agent, routing=RoutingState(initial="on"), routing_events=[]
+        ).build("explain @shot.png")
+        assert seen_questions and "pick_model" in seen_questions[0]
+        assert text_only in seen_questions[0]["pick_model"]["criteria"]
+
+    def test_fork_btw_history_splits_image_and_document_on_meta_muse(self, monkeypatch):
+        import strands_code_cli.loop.btw as btw_mod
+
+        history = [
+            {
+                "role": "user",
+                "content": [
+                    {"text": "check these"},
+                    {"image": {"format": "png", "source": {"bytes": b"\x89PNG"}}},
+                    {
+                        "document": {
+                            "name": "spec",
+                            "format": "pdf",
+                            "source": {"bytes": b"%PDF"},
+                        }
+                    },
+                ],
+            }
+        ]
+        forked = fork_btw_history(
+            history, "summarize", allow_images=True, allow_documents=False
+        )
+        blocks = forked[0]["content"]
+        assert any("image" in b for b in blocks)
+        assert not any("document" in b for b in blocks)
+        assert any("[document: spec/pdf, 4 bytes]" in b.get("text", "") for b in blocks)
+
+        monkeypatch.setattr(btw_mod, "create_harness", lambda **_kw: SimpleNamespace())
+        monkeypatch.setattr(btw_mod, "_configure_btw_agent", lambda *a, **k: None)
+        muse = SimpleNamespace(config=SimpleNamespace(model_id="meta/muse-spark-1.3"))
+        _, prompt = build_btw_agent(
+            {"model": muse, "callback_handler": SimpleNamespace()},
+            history,
+            "summarize",
+        )
+        prompt_blocks = prompt[0]["content"]
+        assert any("image" in b for b in prompt_blocks)
+        assert not any("document" in b for b in prompt_blocks)
+        assert any(
+            "[document: spec/pdf, 4 bytes]" in b.get("text", "") for b in prompt_blocks
+        )

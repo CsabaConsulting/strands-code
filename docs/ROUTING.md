@@ -18,6 +18,31 @@ exactly as before.
   criteria prose, and the current ask text only (truncated) — never
   history, tool results, or file contents. Prices and windows never
   enter the call; the model judges, code computes.
+- **Deterministic pre-filtering**: before building `pick_model`, code
+  filters candidates against turn capability requirements (never semantic
+  or keyword/length heuristics):
+  - **Modality fit (zero-file-read)**: on main turns, `@file` tokens are
+    inspected via `os.lstat()` + extension lookup (zero file bytes read,
+    ask text untouched) so image attachments exclude image-less candidates
+    (`supports_images()`) and binary document attachments exclude
+    document-less candidates (`supports_documents()`, e.g., Meta Muse or
+    Ollama vision models). Post-routing `prepare_turn_prompt()` stays the
+    authoritative policy/decoding gate.
+  - **Context fit (`80%` threshold)**: candidates whose known context
+    window fails `estimated_tokens < 0.80 * window` are excluded
+    (`estimated_tokens` sums `agent.messages`, ask text, and text `@file`
+    byte estimates on main turns, or forked `history` + question on
+    `/btw`). Candidates with unknown windows (`window_for()` is `None`)
+    fail open.
+  - **Survivor handling**: `>= 2` survivors run normal routing; `1`
+    survivor routes directly to `_decide_single_candidate()` (skipping
+    `pick_model` and running `pick_effort` only if `> 1` level); `0`
+    survivors hold on the current model immediately (`engine: filter`)
+    with zero decision calls and a specific reason.
+  - **`/btw` side spawns**: filter by forked `history + question` tokens
+    only (modality exclusion stays off because `/btw` never attaches
+    `@file` and `fork_btw_history()` converts unsupported image/document
+    blocks into placeholders separately).
 - **Engines**: all routing transports converge onto
   `strands.decisions.DecisionModel` (`TypeSafeDecisionModel`,
   `DecisionsAPIDecisionModel`, `OpenRouterDecisionModel`,
@@ -211,9 +236,18 @@ Manual file edits are allowed and expected — the schema is plain YAML:
   only — `/route validate` reports the skip reason with a fix.
 - `levels` should use the harness effort names (`low`, `medium`, `high`,
   `off`, …); `validate_routed_effort()` runs unconditionally on every routed
-  pick (including same-model picks) and holds the current model cleanly
-  instead of coercing down when unsupported. A candidate with missing or
-  empty `levels` or an unknown provider prefix fails `/route validate`.
+  pick (including same-model picks) against `declared_effort_levels()`
+  (Meta Muse, OpenAI families, and `~/.config/strands-code/model-capabilities.yaml`
+  `effort_levels` overrides) plus harness provider checks, holding the
+  current model cleanly instead of coercing down when unsupported. A
+  candidate with missing or empty `levels` or an unknown provider prefix
+  fails `/route validate`.
+- **Declarative capability overrides** (`~/.config/strands-code/model-capabilities.yaml`):
+  in addition to `media`, `reasoning`, and `streaming_tools`, override
+  entries support `images: bool`, `documents: bool` (`images`/`documents`
+  win over `media` shorthand on matching rules), and `effort_levels:
+  [...]` (validated against canonical effort names: `minimal`, `low`,
+  `medium`, `high`, `xhigh`, `max`, `off`).
 - `benchmarks` is a user-editable snapshot (`swe_verified`, `lmarena_coding`,
   `aa_index`) stamped with a `pulled:` date; live prices come from the
   catalog at decision time, never from the snapshot.

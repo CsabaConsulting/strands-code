@@ -2326,3 +2326,153 @@ class TestPhase27SameModelEffort:
         )
         assert out_exc == SONNET
         assert agent._active_effort == "high"
+
+
+class TestPhase28PreTurnFiltering:
+    def test_route_pre_turn_prefilters_attachments_and_history_without_file_reads(
+        self, tmp_path, monkeypatch
+    ):
+        import builtins
+        import os
+
+        from strands_code_cli.loop.routing_hook import _route_pre_turn
+        from strands_code_cli.routing.core import RoutingTurnSignals
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        monkeypatch.chdir(ws)
+
+        text_only = "litellm/openrouter/meta-llama/llama-3.3-70b-instruct"
+        gpt4o = "openai/gpt-4o"
+        strategy = _strategy(
+            candidates=[
+                RoutingCandidate(id=text_only, levels=["off"]),
+                RoutingCandidate(id=gpt4o, levels=["off"]),
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+            ]
+        )
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
+
+        captured: list[tuple[str, RoutingTurnSignals | None]] = []
+
+        def _spy_decide(strat, *, current_model, side=False, ask, signals=None):
+            captured.append((ask, signals))
+            viable, _ = routing_mod.filter_viable_candidates(strat.candidates, signals)
+            assert [c.id for c in viable] == [HAIKU]
+            return (
+                routing_strategy_mod.RoutingPick(
+                    model=HAIKU,
+                    effort="low",
+                    model_confidence=0.9,
+                    effort_confidence=0.9,
+                    tie_break=False,
+                ),
+                "openrouter",
+                (0, 0, None),
+                "",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide", _spy_decide)
+        monkeypatch.setattr(
+            loop_routing_mod,
+            "apply_model_action",
+            lambda *a, **k: (HAIKU, "ok"),
+        )
+        monkeypatch.setattr(loop_routing_mod, "explicit_save", lambda *a, **k: None)
+
+        real_open = builtins.open
+        real_os_open = os.open
+
+        def _guarded_open(file, *a, **k):
+            if str(file).endswith("shot.png"):
+                raise AssertionError("pre-turn routing must not open attachment files")
+            return real_open(file, *a, **k)
+
+        def _guarded_os_open(path, *a, **k):
+            if str(path).endswith("shot.png"):
+                raise AssertionError("pre-turn routing must not os.open attachments")
+            return real_os_open(path, *a, **k)
+
+        monkeypatch.setattr(builtins, "open", _guarded_open)
+        monkeypatch.setattr(os, "open", _guarded_os_open)
+        monkeypatch.setattr(
+            Path,
+            "read_bytes",
+            lambda self: (_ for _ in ()).throw(
+                AssertionError("pre-turn routing must not read_bytes")
+            ),
+        )
+        # 110k tokens in history (> 80% of gpt-4o 128k, < 80% of HAIKU 200k).
+        agent = SimpleNamespace(
+            messages=[{"role": "user", "content": [{"text": "x" * 440_000}]}],
+            model="sentinel",
+            _session_manager=None,
+        )
+        events: list = []
+        served = _route_pre_turn(
+            agent,
+            current_model=gpt4o,
+            ask_text="inspect @shot.png",
+            raw_text="inspect @shot.png",
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=RoutingState(initial="on"),
+            routing_events=events,
+        )
+        assert served == HAIKU
+        assert len(captured) == 1
+        assert captured[0][0] == "inspect @shot.png"
+        assert captured[0][1] is not None
+        assert captured[0][1].needs_images is True
+        assert captured[0][1].needs_documents is False
+        assert captured[0][1].estimated_tokens >= 110_000
+
+    def test_route_pre_turn_zero_survivors_prints_hold_and_records_filter_event(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        from strands_code_cli.loop.routing_hook import _route_pre_turn
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "spec.pdf").write_bytes(b"%PDF-1.4")
+        monkeypatch.chdir(ws)
+
+        muse = "meta/muse-spark-1.3"
+        strategy = _strategy(candidates=[RoutingCandidate(id=muse, levels=["low"])])
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("0-survivor hold must not call engine")
+            ),
+        )
+        agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
+        events: list = []
+        served = _route_pre_turn(
+            agent,
+            current_model=muse,
+            ask_text="read @spec.pdf",
+            raw_text="read @spec.pdf",
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=RoutingState(initial="on"),
+            routing_events=events,
+        )
+        assert served == muse
+        assert len(events) == 1
+        assert events[0]["held"] is True and events[0]["engine"] == "filter"
+        flat = " ".join(capsys.readouterr().out.split())
+        assert "no candidate supports document attachments" in flat

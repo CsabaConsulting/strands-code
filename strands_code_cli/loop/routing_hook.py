@@ -10,6 +10,8 @@ import strands_code_cli.routing.core as routing_mod
 import strands_code_cli.routing.questions as routing_questions_mod
 import strands_code_cli.routing.strategy as routing_strategy_mod
 import strands_code_cli.routing.transports as routing_transports_mod
+from strands_code_cli.cost.cost_context import estimate_messages_tokens
+from strands_code_cli.dispatch.attachments import inspect_turn_attachments
 from strands_code_cli.loop.history import RichHistory, apply_model_action
 from strands_code_cli.loop.metrics import explicit_save
 from strands_code_cli.model.model_switch import scoped_base_url
@@ -118,12 +120,50 @@ def _emit_chain_skip_notes(strategy: routing_strategy_mod.RoutingStrategy) -> No
             print_plain(console, note)
 
 
+def _build_main_turn_signals(
+    agent: Any,
+    ask_text: str,
+    raw_text: str | None,
+    scan_attachments: bool,
+) -> routing_mod.RoutingTurnSignals:
+    """Compute zero-file-read attachment and context-size signals for main turns."""
+    raw_ask = ask_text if raw_text is None else raw_text
+    attach = inspect_turn_attachments(raw_ask, scan_attachments=scan_attachments)
+    messages = getattr(agent, "messages", None)
+    msg_list = list(messages) if isinstance(messages, (list, tuple)) else []
+    estimated = (
+        estimate_messages_tokens(msg_list)
+        + len(ask_text) // 4
+        + attach.estimated_text_tokens
+    )
+    return routing_mod.RoutingTurnSignals(
+        needs_images=attach.has_images,
+        needs_documents=attach.has_documents,
+        estimated_tokens=estimated,
+    )
+
+
+def _build_side_turn_signals(
+    history: list | None, question: str
+) -> routing_mod.RoutingTurnSignals:
+    """Compute context-only signals for /btw side spawns (no attachment scan)."""
+    msg_list = list(history) if isinstance(history, (list, tuple)) else []
+    estimated = estimate_messages_tokens(msg_list) + len(question) // 4
+    return routing_mod.RoutingTurnSignals(
+        needs_images=False,
+        needs_documents=False,
+        estimated_tokens=estimated,
+    )
+
+
 def _decide_routed_pick(
     strategy: routing_strategy_mod.RoutingStrategy,
     current_model: str,
     ask_text: str,
     routing: routing_strategy_mod.RoutingState | None,
     routing_events: list | None,
+    *,
+    signals: routing_mod.RoutingTurnSignals | None = None,
 ) -> tuple[
     routing_strategy_mod.RoutingPick | None, str, tuple[int, int, float | None], str
 ]:
@@ -139,7 +179,11 @@ def _decide_routed_pick(
     """
     try:
         pick, engine, usage, detail = routing_mod.decide(
-            strategy, current_model=current_model, side=False, ask=ask_text
+            strategy,
+            current_model=current_model,
+            side=False,
+            ask=ask_text,
+            signals=signals,
         )
     except Exception as exc:  # noqa: BLE001 — pricing/validation failure holds, never kills
         logger.warning("Routing decision failed (%s); holding %s", exc, current_model)
@@ -250,13 +294,19 @@ def _decide_side_pick(
     current_model: str,
     routing: routing_strategy_mod.RoutingState | None,
     routing_events: list | None,
+    *,
+    signals: routing_mod.RoutingTurnSignals | None = None,
 ) -> tuple[
     routing_strategy_mod.RoutingPick | None, str, tuple[int, int, float | None], str
 ]:
     """Run one side-channel routing decision, recording a held event on miss/failure."""
     try:
         pick, engine, usage, detail = routing_mod.decide(
-            strategy, current_model=current_model, side=True, ask=question
+            strategy,
+            current_model=current_model,
+            side=True,
+            ask=question,
+            signals=signals,
         )
     except Exception:  # noqa: BLE001 — side holds stay silent on the live model
         _record_held_event(
@@ -291,6 +341,8 @@ def _route_side_spawn(
     current_model: str,
     routing: routing_strategy_mod.RoutingState | None,
     routing_events: list | None,
+    *,
+    history: list | None = None,
 ) -> None:
     """One spawn-time side decision mutating the replayed kwargs (D-04)."""
     if routing is not None and not routing.is_on():
@@ -309,8 +361,14 @@ def _route_side_spawn(
         )
         return
     kwargs["model"] = live_model
+    signals = _build_side_turn_signals(history, question)
     pick, engine, usage, detail = _decide_side_pick(
-        strategy, question, current_model, routing, routing_events
+        strategy,
+        question,
+        current_model,
+        routing,
+        routing_events,
+        signals=signals,
     )
     if pick is None or not _apply_side_pick(
         pick, strategy, kwargs, current_model, engine, usage, routing_events
@@ -610,6 +668,8 @@ def _route_pre_turn(
     stash_path: Path | None,
     routing: routing_strategy_mod.RoutingState | None = None,
     routing_events: list | None = None,
+    raw_text: str | None = None,
+    scan_attachments: bool = True,
 ) -> str:
     """Pre-turn routing hook: decide, switch, note; returns the model id."""
     if routing is not None and not routing.is_on():
@@ -625,8 +685,14 @@ def _route_pre_turn(
     _emit_chain_skip_notes(strategy)
     if routing is not None:
         routing.resume()  # a new ask attempts fresh; pause covers one ask
+    signals = _build_main_turn_signals(agent, ask_text, raw_text, scan_attachments)
     pick, engine, usage, detail = _decide_routed_pick(
-        strategy, current_model, ask_text, routing, routing_events
+        strategy,
+        current_model,
+        ask_text,
+        routing,
+        routing_events,
+        signals=signals,
     )
     if pick is None:
         return current_model
