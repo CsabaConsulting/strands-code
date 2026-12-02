@@ -5,11 +5,11 @@ current_phase: "28"
 current_phase_name: "Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)"
 current_plan: 3
 status: verified
-stopped_at: Phase 28 executed and verified (28-01..03, 28-VERIFICATION.md PASSED at 9c127d9)
-last_updated: "2026-12-02T01:36:00Z"
+stopped_at: Phase 28 UAT complete (5/5 passed at a357699; UAT fixes 490534b & a357699)
+last_updated: "2026-12-02T04:44:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Executed and verified Phase 28 (28-01 @ 23e083a, 28-02 @ 3ed6bdd, 28-03 @ 9c127d9, 28-VERIFICATION.md PASSED)
-state_head: 9c127d9
+last_activity_desc: Completed Phase 28 UAT (5/5 passed; UAT fixes 490534b & a357699; 2,352 tests passing)
+state_head: a357699
 progress:
   total_phases: 7
   completed_phases: 6
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 28 executed and verified (`28-VERIFICATION.md` PASSED at `9c127d9`) — ready for `/gsd-verify-work 28`
+**Current focus:** Phase 28 UAT complete (`5/5` passed at `a357699`, `2,352` tests green) — ready for `/gsd-secure-phase 28`, `/gsd-validate-phase 28`, or `/gsd-discuss-phase 29`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 28 (Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)) — Verified
+Phase: 28 (Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)) — UAT Complete
 Plan: 3 of 3 in Phase 28
-Status: Verified (`28-VERIFICATION.md` PASSED)
-Last activity: 2026-12-01 — Executed and verified Phase 28 (`28-01` @ `23e083a`, `28-02` @ `3ed6bdd`, `28-03` @ `9c127d9`, `28-VERIFICATION.md` PASSED)
+Status: Verified & UAT Complete (`28-VERIFICATION.md` PASSED, `28-UAT.md` `5/5` passed)
+Last activity: 2026-12-01 — Completed Phase 28 UAT (`5/5` passed; UAT fixes `490534b` & `a357699`, `2,352` tests passing)
 
 Progress: [█████████░] 86%
 
@@ -66,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-02T01:36:00Z
-Stopped at: Phase 28 executed and verified (28-01..03, 28-VERIFICATION.md PASSED at 9c127d9)
-Resume file: None — Run /gsd-verify-work 28 next
+Last session: 2026-12-02T04:44:00Z
+Stopped at: Phase 28 UAT complete (5/5 passed at a357699; UAT fixes 490534b & a357699)
+Resume file: None — Run /gsd-secure-phase 28, /gsd-validate-phase 28, or /gsd-discuss-phase 29 next
