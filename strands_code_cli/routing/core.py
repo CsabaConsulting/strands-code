@@ -23,10 +23,15 @@ from strands_code_cli.model.model_switch import (
 from strands_code_cli.routing import transports as _transports
 from strands_code_cli.routing import validate as _validate
 from strands_code_cli.routing.questions import (
+    CANONICAL_EFFORT_SET,
     WARM_CACHE_MIN_TOKENS,
     build_decision_state,
     build_effort_question,
     build_model_question,
+    build_unified_effort_question,
+    ordered_union_effort_levels,
+    project_effort_probabilities,
+    snap_effort_choice,
 )
 from strands_code_cli.routing.strategy import (
     RoutingCandidate,
@@ -783,23 +788,73 @@ def _decide_single_candidate(
     return (fast, name, usage, _with_truncation("", effort_truncated))
 
 
+def _has_custom_levels(candidate: RoutingCandidate) -> bool:
+    """True when candidate declares any non-canonical effort level (D-04)."""
+    return any(lvl not in CANONICAL_EFFORT_SET for lvl in (candidate.levels or []))
+
+
+def _safe_default_effort(
+    candidate: RoutingCandidate, candidates: list[RoutingCandidate]
+) -> str | None:
+    """Return safe fallback level passing validate_routed_effort() (D-05)."""
+    levels = list(candidate.levels or [])
+    if not levels:
+        return None
+    preferred: list[str] = ["medium"] if "medium" in levels else []
+    preferred.append(levels[(len(levels) - 1) // 2])
+    preferred.extend(levels)
+    for lvl in dict.fromkeys(preferred):
+        if validate_routed_effort(
+            RoutingPick(model=candidate.id, effort=lvl), candidates
+        ):
+            return lvl
+    return None
+
+
+def _try_1rtt_llm_effort(
+    raw_effort: dict[str, Any], levels: list[str]
+) -> tuple[str, float | None] | None:
+    """Snap a 1-RTT llm_choice pick_effort answer onto candidate levels."""
+    choice = raw_effort.get("choice")
+    if not isinstance(choice, str) or not choice.strip():
+        return None
+    snapped = snap_effort_choice(choice.strip(), levels)
+    return (snapped, None) if snapped is not None else None
+
+
+def _try_1rtt_effort(
+    name: str, result: EngineResult, candidate: RoutingCandidate
+) -> tuple[str, float | None] | None:
+    """Project or snap 1-RTT pick_effort onto candidate.levels; None triggers Call 2."""
+    if _has_custom_levels(candidate):
+        return None
+    raw_effort = (result.answers or {}).get("pick_effort")
+    if not isinstance(raw_effort, dict) or raw_effort.get("type") == "uncertain":
+        return None
+    levels = list(candidate.levels or [])
+    if name == "llm" and raw_effort.get("type") == "llm_choice":
+        return _try_1rtt_llm_effort(raw_effort, levels)
+    table = _validate_effort_answer(raw_effort)
+    if table is None:
+        return None
+    return project_effort_probabilities(table, levels)
+
+
 def _resolve_effort(
+    name: str,
     strategy: RoutingStrategy,
     candidate: RoutingCandidate,
     state: dict[str, Any],
     chain: list[tuple[str, EngineAttempt]],
     result: EngineResult,
 ) -> tuple[str | None, float | None, tuple[int, int, float | None], bool, str, str]:
-    """Read the effort level for a routed candidate (call 2 unless degenerate)."""
+    """Read effort from 1-RTT pick_effort, falling back to Call 2 when needed."""
+    call1_usage = (result.input_tokens, result.output_tokens, result.cost)
     if len(candidate.levels) == 1:
-        return (
-            candidate.levels[0],
-            None,
-            (result.input_tokens, result.output_tokens, result.cost),
-            False,
-            "",
-            "",
-        )
+        return (candidate.levels[0], None, call1_usage, False, "", "")
+    from_1rtt = _try_1rtt_effort(name, result, candidate)
+    if from_1rtt is not None:
+        return (from_1rtt[0], from_1rtt[1], call1_usage, False, name, "")
     (
         effort,
         effort_confidence,
@@ -808,6 +863,15 @@ def _resolve_effort(
         effort_detail,
         effort_truncated,
     ) = _decide_effort(strategy, candidate, state, chain)
+    if effort is None and name == "llm" and effort_detail.endswith("uncertain"):
+        fallback = _safe_default_effort(candidate, strategy.candidates)
+        if fallback is not None:
+            effort, effort_confidence, effort_engine, effort_detail = (
+                fallback,
+                None,
+                name,
+                "",
+            )
     combined = (
         result.input_tokens + effort_usage[0],
         result.output_tokens + effort_usage[1],
@@ -920,7 +984,7 @@ def _evaluate_model_answer(
         effort_truncated,
         effort_engine,
         effort_detail,
-    ) = _resolve_effort(strategy, candidate, state, chain, result)
+    ) = _resolve_effort(name, strategy, candidate, state, chain, result)
     if effort is None:
         return True, (
             None,
@@ -1154,11 +1218,16 @@ def decide(
             signals=signals,
         )
     state = _state_from_signals(ask, active.directives, side, signals)
-    questions = {
+    questions: dict[str, Any] = {
         "pick_model": build_model_question(
             candidates=active.candidates, directives=active.directives
         )
     }
+    union_levels = ordered_union_effort_levels(active.candidates)
+    if union_levels:
+        questions["pick_effort"] = build_unified_effort_question(
+            levels=union_levels, directives=active.directives
+        )
     chain = _chain_for(active)
     if not chain:
         head = order[0]

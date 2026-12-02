@@ -10,14 +10,25 @@ exactly as before.
   (for example "trivial asks go cheap, deep refactors go big"). Lives globally
   (`~/.config/strands-code/routing.yaml`) or per repo (`./.agent/routing.yaml`);
   the repo file wins whole-file on conflict.
-- **Decision calls**: before each ask, at idle, the CLI makes up to two
-  sequential decision calls — first a model `choice` over the candidates,
-  then an effort `choice` over only the picked model's levels.
-  Single-candidate strategies skip the model call but still ask the
-  effort question. Each call carries your directives, the candidate
-  criteria prose, and the current ask text only (truncated) — never
-  history, tool results, or file contents. Prices and windows never
-  enter the call; the model judges, code computes.
+- **Decision calls**: before each ask, at idle, multi-candidate routing sends
+  both `pick_model` and an ordered-union `pick_effort` (`off < minimal < low <
+  medium < high < xhigh < max`, plus `auto` if any survivor lists it, `<= 8`
+  choices; omitted when every survivor has `<= 1` level) in a single **1-RTT**
+  `DecisionModel` call. Calibrated probability engines (`native`,
+  `openrouter`, `local`, `decisions_api`) project and renormalize the 1-RTT
+  `pick_effort` distribution onto the picked candidate's `levels`; choice-only
+  `llm` keeps an exact match or snaps to the nearest-rank canonical level in
+  `levels`. A scoped 2nd-call `pick_effort` runs only when the picked
+  candidate declares custom non-canonical levels, or when 1-RTT `pick_effort`
+  is missing, zero-overlap/invalid, or `Uncertain`. Single-candidate strategies
+  skip `pick_model` and ask `pick_effort` only if `> 1` level. Each call
+  carries your directives, candidate criteria prose, the current ask text
+  only (truncated), and—once a prior main turn exists—compact, privacy-safe
+  escalation metadata (`prev_model`, `prev_effort`, `prev_turn_failed`,
+  `consecutive_failures`, omitted on Turn 1 and passed read-only to `/btw`,
+  resetting on successful main turn, `/clear`, or manual `/model` switch),
+  never chat history, tool results, or file contents. Prices and windows
+  never enter the call; the model judges, code computes.
 - **Deterministic pre-filtering**: before building `pick_model`, code
   filters candidates against turn capability requirements (never semantic
   or keyword/length heuristics):
@@ -67,9 +78,17 @@ exactly as before.
   both confidences, `~$/ask` delta); `/cost` carries the compact Routing
   entry including reported decision spend. `quiet: true` suppresses the
   routine line only — hold and failure notes always print.
-- **Tie-break**: when the top two probabilities fall within the
-  `tie_margin` knob, code substitutes the cheaper candidate per live
-  prices and notes it on the line.
+- **Tie-break & SAAR cache economics**: when the top two probabilities fall
+  within `tie_margin` (or on warm sessions when `current_model` trails within
+  `tie_margin`), code breaks near-ties by effective turn cost: cold or small
+  sessions (`< 4,096` accumulated tokens or `> 300s` idle) compare catalog
+  prices, while **warm prefix-cache** sessions (`<= 300s` since the last main
+  turn AND `>= 4,096` accumulated `agent.messages` tokens) price staying on
+  `current_model` at `cache_read_tokens` vs cold switching at
+  `cache_write_tokens` via `cache_prices_for()` (`route_cost_delta()` also
+  uses history-aware warm/cold deltas). An optional `switch_margin` (`0.0..1.0`,
+  default `0.0`) adds warm-cache hysteresis requiring
+  `top_prob - current_prob > switch_margin` before leaving `current_model`.
 
 ## Quick start
 
@@ -156,10 +175,15 @@ engine:
 
 - **`llm` (`LLMDecisionModel`):** closed-choice structured-output routing
   using any configured `provider/model` in `engine.llm_model` (`effort="off"`,
-  `web_search=False`, `caching=False`). Runs with `uncertainty=True` so
-  ambiguous asks hold current immediately (`<engine> uncertain`) instead
-  of guessing or falling back; bypasses numeric `0.62`/`0.04` gating
-  (`model n/a, effort n/a`); and folds estimated USD spend into the
+  `web_search=False`, `caching=False`). Runs with `uncertainty=True` and
+  per-question `Uncertain` preservation: an uncertain `pick_model` (or
+  all-uncertain response) holds current immediately (`<engine> uncertain`)
+  without guessing or falling back; a confident `pick_model` paired with an
+  uncertain 1-RTT `pick_effort` runs a scoped 2nd-call `pick_effort` and, if
+  still `Uncertain`, applies a safe candidate default (`"medium"` if in
+  `levels`, else middle/first valid level passing `validate_routed_effort()`)
+  so the model switch still routes cleanly. Bypasses numeric `0.62`/`0.04`
+  gating (`model n/a, effort n/a`) and folds estimated USD spend into the
   `/cost` **estimated** lane (omitting the `actual` tag).
 
 ```yaml
@@ -224,8 +248,9 @@ engine:
 Manual file edits are allowed and expected — the schema is plain YAML:
 
 - Top level: `candidates` (list, at most 26), `directives` (string),
-  `engine` (mapping), `quiet` (true/false), `tie_margin` and
-  `confidence_threshold` (0..1 numbers; omit to inherit the defaults).
+  `engine` (mapping), `quiet` (true/false), `tie_margin`,
+  `confidence_threshold`, and optional `switch_margin` (`0..1` numbers;
+  defaults `0.04`, `0.62`, and `0.0` — omit any to inherit its default).
   Unknown top-level keys are ignored with a warning.
 - Each candidate needs `id` plus non-empty unique `levels` (and optional
   `tier`, `note`, `criteria`, `benchmarks`; `load_strategy()` also

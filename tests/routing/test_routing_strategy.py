@@ -1866,9 +1866,10 @@ class TestPhase17NyquistStrategyAndCoreBranches:
     def test_nyquist_llm_effort_uncertain_stale_choice_and_effort_faults(
         self, monkeypatch
     ):
+        haiku = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
         strategy = routing_strategy_mod.RoutingStrategy(
             candidates=[
-                RoutingCandidate(id="a/1", levels=["low", "high"]),
+                RoutingCandidate(id=haiku, levels=["low", "high"]),
                 RoutingCandidate(id="b/2", levels=["low"]),
             ],
             directives="d",
@@ -1880,7 +1881,7 @@ class TestPhase17NyquistStrategyAndCoreBranches:
         def _fake_llm(*, llm_model, state, questions, timeout=10):
             if "pick_model" in questions:
                 return routing_transports_mod.EngineResult(
-                    answers={"pick_model": {"type": "llm_choice", "choice": "a/1"}},
+                    answers={"pick_model": {"type": "llm_choice", "choice": haiku}},
                     model=llm_model,
                 )
             return routing_transports_mod.EngineResult(
@@ -1892,10 +1893,34 @@ class TestPhase17NyquistStrategyAndCoreBranches:
             strategy, current_model="b/2", side=False, ask="hi"
         )
         assert (
-            pick is None
+            pick
+            == routing_strategy_mod.RoutingPick(
+                model=haiku,
+                effort="low",
+                model_confidence=None,
+                effort_confidence=None,
+                tie_break=False,
+            )
             and engine == "llm"
             and usage == (0, 0, None)
-            and detail == "llm uncertain"
+            and detail == ""
+        )
+
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_llm",
+            lambda **_kw: routing_transports_mod.EngineResult(
+                answers=None, uncertain=True, error="uncertain"
+            ),
+        )
+        held_pick, held_engine, held_usage, held_detail = routing_mod.decide(
+            strategy, current_model="b/2", side=False, ask="hi"
+        )
+        assert (
+            held_pick is None
+            and held_engine == "llm"
+            and held_usage == (0, 0, None)
+            and held_detail == "llm uncertain"
         )
 
         assert (

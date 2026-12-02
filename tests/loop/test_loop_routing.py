@@ -1069,9 +1069,9 @@ class TestCostRouting:
                 "tie_break": False,
                 "engine": "openrouter",
                 "decision_engine": "openrouter",
-                "input_tokens": 240,  # both decision calls merged
-                "output_tokens": 50,
-                "decision_cost": 0.0002 + 0.0002,
+                "input_tokens": 120,  # 1-RTT unified call
+                "output_tokens": 25,
+                "decision_cost": 0.0002,
                 "held": False,
                 "decision_model": "cheap/decider",
             }
@@ -1258,15 +1258,13 @@ class TestSideRouting:
         events: list = []
         ctx, builds = _side_ctx(monkeypatch, _side_agent(), _engine, events)
         ctx.build("why is the sky blue?")
-        assert len(seen) == 2 and [set(c["questions"]) for c in seen] == [
-            {"pick_model"},
-            {"pick_effort"},
-        ]
-        assert seen[1]["state"] == seen[0]["state"] and all(
-            call["state"]["side"] is True for call in seen
-        )
+        assert len(seen) == 1 and set(seen[0]["questions"]) == {
+            "pick_model",
+            "pick_effort",
+        }
+        assert seen[0]["state"]["side"] is True
         assert seen[0]["state"]["ask"] == "why is the sky blue?"
-        assert set(seen[1]["questions"]["pick_effort"]["criteria"]) == {"low", "high"}
+        assert list(seen[0]["questions"]["pick_effort"]["criteria"]) == ["low", "high"]
         assert (
             len(builds) == 1
             and events[0]["side"] is True
@@ -1276,8 +1274,8 @@ class TestSideRouting:
             events[0]["model_confidence"],
             events[0]["effort_confidence"],
         ) == (0.85, 0.7)
-        assert (events[0]["input_tokens"], events[0]["output_tokens"]) == (80, 16)
-        assert events[0]["decision_cost"] == 0.0001 + 0.0001
+        assert (events[0]["input_tokens"], events[0]["output_tokens"]) == (40, 8)
+        assert events[0]["decision_cost"] == 0.0001
 
     def test_pick_reaches_build_with_resolved_model_and_effort(
         self, monkeypatch, capsys
@@ -1432,11 +1430,11 @@ class TestSideRouting:
         agent = _side_agent()
         ctx, builds = _side_ctx(monkeypatch, agent, _engine, events)
         ctx.build("first question")
-        assert len(calls) == 2  # model call plus effort call
+        assert len(calls) == 1  # single 1-RTT call
         ctx.attach_live(SimpleNamespace(), SimpleNamespace(), "first question")
         assert ctx.has_live is True
         ctx.build("second question")
-        assert len(calls) == 2  # no re-decision while live
+        assert len(calls) == 1  # no re-decision while live
         assert builds[1][0]["model"] is agent.model
         assert len(events) == 1
 
@@ -1541,18 +1539,26 @@ class TestSideRouting:
         assert events[0]["engine"] == "openrouter"
 
     def test_effort_reject_holds_to_parent_silently(self, monkeypatch, capsys):
-        # Call-2-driven hold: the effort top choice sits outside the
-        # picked levels, so the side spawn holds with no note.
+        # Call-2-driven hold: when 1-RTT pick_effort is missing/uncertain and
+        # Call 2 picks an unsupported level, the side spawn holds with no note.
         events: list = []
         agent = _side_agent()
-        ctx, builds = _side_ctx(
-            monkeypatch,
-            agent,
-            lambda **kw: _table_result(
+
+        def _call2_max(**kw):
+            if "pick_model" in kw["questions"]:
+                return EngineResult(
+                    answers={"pick_model": _table_result(HAIKU).answers["pick_model"]}
+                )
+            return _table_result(
                 HAIKU,
                 effort="max",
                 effort_probs={"low": 0.15, "max": 0.85},
-            ),
+            )
+
+        ctx, builds = _side_ctx(
+            monkeypatch,
+            agent,
+            _call2_max,
             events,
         )
         ctx.build("deep refactor?")
@@ -1675,23 +1681,21 @@ class TestOptInEngineLoopAndBtw:
 
         def _dapi_handler(request: httpx.Request) -> httpx.Response:
             qs = json.loads(request.content.decode())["questions"]
-            wants_effort = "pick_effort" in qs
-            key = "pick_effort" if wants_effort else "pick_model"
-            ans = (
-                {
-                    "type": "choice",
-                    "choice": "low",
-                    "probabilities": {"low": 0.8, "high": 0.2},
-                    "confidence": 0.8,
-                }
-                if wants_effort
-                else {
+            answers: dict[str, Any] = {}
+            if "pick_model" in qs:
+                answers["pick_model"] = {
                     "type": "choice",
                     "choice": HAIKU,
                     "probabilities": {HAIKU: 0.9, NOVA_MICRO: 0.1},
                     "confidence": 0.9,
                 }
-            )
+            if "pick_effort" in qs:
+                answers["pick_effort"] = {
+                    "type": "choice",
+                    "choice": "low",
+                    "probabilities": {"low": 0.8, "high": 0.2},
+                    "confidence": 0.8,
+                }
             return httpx.Response(
                 200,
                 json={
@@ -1699,7 +1703,7 @@ class TestOptInEngineLoopAndBtw:
                     "message": "ok",
                     "data": {
                         "result": {
-                            "answers": {key: ans},
+                            "answers": answers,
                             "usage": {"input_tokens": 100, "output_tokens": 12},
                         }
                     },
@@ -1828,10 +1832,10 @@ class TestOptInEngineLoopAndBtw:
         _no_persist(monkeypatch, saved)
 
         def _commit_selector(output_model, text):
-            fields = output_model.model_fields
-            alias = next(f.alias for f in fields.values())
-            val = "low" if alias == "pick_effort" else HAIKU
-            return {alias: {"answer": val}}
+            return {
+                f.alias: {"answer": "low" if f.alias == "pick_effort" else HAIKU}
+                for f in output_model.model_fields.values()
+            }
 
         monkeypatch.setattr(
             resolve_mod,
@@ -1859,8 +1863,10 @@ class TestOptInEngineLoopAndBtw:
 
         # Uncertain holds immediately with history byte-identical
         def _uncertain_selector(output_model, text):
-            alias = next(f.alias for f in output_model.model_fields.values())
-            return {alias: {"answer": "uncertain", "reason": "ambiguous"}}
+            return {
+                f.alias: {"answer": "uncertain", "reason": "ambiguous"}
+                for f in output_model.model_fields.values()
+            }
 
         monkeypatch.setattr(
             resolve_mod,

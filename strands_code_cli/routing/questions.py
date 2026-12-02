@@ -102,6 +102,80 @@ _EFFORT_CRITERIA = {
 }
 """Fixed code-side prose per known effort level (the harness Effort set)."""
 
+CANONICAL_EFFORT_ORDER: tuple[str, ...] = (
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
+"""Canonical ordered effort scale used for 1-RTT union & nearest-rank snapping."""
+
+CANONICAL_EFFORT_SET: frozenset[str] = frozenset(CANONICAL_EFFORT_ORDER) | {"auto"}
+"""Full canonical effort set including unranked ``auto``."""
+
+
+def ordered_union_effort_levels(candidates: list[RoutingCandidate]) -> list[str]:
+    """Ordered canonical union of candidate levels, or [] when all have <= 1."""
+    if all(len(c.levels or []) <= 1 for c in candidates):
+        return []
+    present = {lvl for c in candidates for lvl in (c.levels or [])}
+    union = [lvl for lvl in CANONICAL_EFFORT_ORDER if lvl in present]
+    if "auto" in present:
+        union.append("auto")
+    return union
+
+
+def build_unified_effort_question(
+    *, levels: list[str], directives: str
+) -> dict[str, Any]:
+    """Build the 1-RTT pick_effort choice question over the ordered union (D-04)."""
+    shaped = directives[:ASK_TRUNCATE_CHARS] if directives else ""
+    return {
+        "type": "choice",
+        "instructions": (
+            "How much thinking depth does the ask in `ask` need "
+            "for the chosen model? Judge the ask, not its length. " + shaped
+        ),
+        "criteria": {lvl: _EFFORT_CRITERIA.get(lvl, lvl) for lvl in levels},
+    }
+
+
+def project_effort_probabilities(
+    probs: dict[str, float], candidate_levels: list[str]
+) -> tuple[str, float] | None:
+    """Project and renormalize 1-RTT effort probabilities onto candidate_levels."""
+    subset = {lvl: float(probs[lvl]) for lvl in candidate_levels if lvl in probs}
+    total = sum(subset.values())
+    if total <= 0.0:
+        return None
+    renorm = {lvl: val / total for lvl, val in subset.items()}
+    top, top_prob = sorted(renorm.items(), key=lambda item: (-item[1], item[0]))[0]
+    return (top, float(top_prob))
+
+
+def snap_effort_choice(choice: str, candidate_levels: list[str]) -> str | None:
+    """Keep exact level or snap to nearest-rank canonical level in candidate_levels."""
+    if choice in candidate_levels:
+        return choice
+    if choice not in CANONICAL_EFFORT_ORDER:
+        return None
+    target_idx = CANONICAL_EFFORT_ORDER.index(choice)
+    ranked_candidates = [
+        lvl for lvl in candidate_levels if lvl in CANONICAL_EFFORT_ORDER
+    ]
+    if not ranked_candidates:
+        return None
+    return min(
+        ranked_candidates,
+        key=lambda lvl: (
+            abs(CANONICAL_EFFORT_ORDER.index(lvl) - target_idx),
+            CANONICAL_EFFORT_ORDER.index(lvl),
+        ),
+    )
+
 
 def build_effort_question(
     *, candidate: RoutingCandidate, directives: str

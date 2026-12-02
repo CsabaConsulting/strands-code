@@ -107,7 +107,8 @@ standing rules, local skills + remote HTTPS marketplaces (`/skills` +
 `skills-lock.json`), repo memory (`/init`, `/memory`), multi-provider zero-AWS
 first-run gate, kill-safe `0o600` persistence, `/btw` parallel side channel,
 `DecisionModel` routing (`/route`: `native`, `openrouter`, `local`,
-`decisions_api`, `llm` + calibration), crash-isolated Monty Rust Python VM
+`decisions_api`, `llm`, 1-RTT model+effort decisions, SAAR prefix-cache
+economics, and turn-outcome escalation signals), crash-isolated Monty Rust Python VM
 (`pydantic-monty` for `python_repl` and opt-in `--codeact` / `/codeact`),
 Strands Box Linux containment (`strands-code box init|doctor|run` +
 Dogwood `policy.dw`), `strands-agents-evals` regression & red-team suite

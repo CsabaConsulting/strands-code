@@ -126,10 +126,43 @@ def _effort_payload(
     return _decision_payload(_answer(choice, table), key="pick_effort", **usage)
 
 
+def _unified_payload(
+    choice: str = HAIKU,
+    probs: dict[str, float] | None = None,
+    *,
+    effort: str = "low",
+    effort_probs: dict[str, float] | None = None,
+    input_tokens: int = 384,
+    output_tokens: int = 41,
+    cost: float | None = 0.000016128,
+    model: str = "typesafe/jev-1.13-20260917",
+) -> dict:
+    """Canned 1-RTT payload answering both pick_model and pick_effort."""
+    model_table = probs if probs is not None else {HAIKU: 0.85, NOVA_MICRO: 0.15}
+    e_table = effort_probs if effort_probs is not None else {"low": 0.7, "high": 0.3}
+    usage: dict = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+    if cost is not None:
+        usage["cost"] = cost
+    return {
+        "model": model,
+        "answers": {
+            "pick_model": _answer(choice, model_table),
+            "pick_effort": _answer(effort, e_table),
+        },
+        "usage": usage,
+    }
+
+
 def _wants_effort(request: httpx.Request) -> bool:
     """True when the stubbed POST asks the pick_effort question."""
     body = json.loads(request.content.decode("utf-8"))
     return "pick_effort" in body.get("questions", {})
+
+
+def _wants_effort_only(request: httpx.Request) -> bool:
+    """True when the stubbed POST asks only pick_effort (Call 2 or single-candidate)."""
+    body = json.loads(request.content.decode("utf-8"))
+    return set(body.get("questions", {})) == {"pick_effort"}
 
 
 def _sample_questions() -> dict[str, Any]:
@@ -536,6 +569,22 @@ def _native_effort_payload(choice="low", probs=None, **usage) -> dict:
     return _effort_payload(choice, probs, **usage)
 
 
+def _native_unified_payload(
+    choice: str = HAIKU,
+    probs: dict[str, float] | None = None,
+    *,
+    effort: str = "low",
+    effort_probs: dict[str, float] | None = None,
+    **usage,
+) -> dict:
+    """Canned 1-RTT native payload answering both pick_model and pick_effort."""
+    usage.setdefault("cost", None)
+    usage.setdefault("model", NATIVE_PIN)
+    return _unified_payload(
+        choice=choice, probs=probs, effort=effort, effort_probs=effort_probs, **usage
+    )
+
+
 class TestBodyBound:
     def _payload(self, ask: str, criteria: str = "short") -> dict:
         return {
@@ -596,17 +645,13 @@ class TestEngineChain:
 
         def _fake(request):
             calls.append(request)
-            if _wants_effort(request):
-                return _json_response(
-                    _effort_payload(input_tokens=100, output_tokens=5, cost=0.000004)
-                )
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         pick, engine, usage, detail = decide(
             _strategy(), current_model=SONNET, side=False, ask="hi"
         )
-        assert len(calls) == 2  # model call, then the effort call
+        assert len(calls) == 1  # single 1-RTT call
         assert pick == RoutingPick(
             model=HAIKU,
             effort="low",  # decided level, top of the effort table
@@ -615,7 +660,7 @@ class TestEngineChain:
             tie_break=False,
         )
         assert engine == "openrouter"
-        assert usage == (484, 46, 0.000016128 + 0.000004)
+        assert usage == (384, 41, 0.000016128)
         assert detail == ""
 
     def test_openrouter_posts_decision_contract(self, monkeypatch):
@@ -630,43 +675,38 @@ class TestEngineChain:
                     "timeout": request.extensions["timeout"]["read"],
                 }
             )
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         decide(_strategy(), current_model=SONNET, side=False, ask="hi")
-        assert len(seen) == 2  # model call first, effort call second
-        for call in seen:
-            assert (
-                call["url"]
-                == OPENROUTER_DECISIONS_URL
-                == "https://openrouter.ai/api/alpha/decisions"
-                and call["body"]["model"] == "cheap/decider"
-                and call["auth"] == "Bearer " + "test-key"
-                and call["timeout"] == 10
-            )
-            assert call["body"]["state"] == {
-                "ask": "hi",
-                "directives": "trivial asks go cheap",
-                "side": False,
-            }
-            assert (
-                "response_format" not in call["body"]
-                and "messages" not in call["body"]
-                and "max_tokens" not in call["body"]
-            )
-        first, second = seen[0]["body"], seen[1]["body"]
+        assert len(seen) == 1  # single 1-RTT decision call
+        call = seen[0]
         assert (
-            set(first["questions"]) == {"pick_model"}
-            and first["questions"]["pick_model"]["type"] == "choice"
+            call["url"]
+            == OPENROUTER_DECISIONS_URL
+            == "https://openrouter.ai/api/alpha/decisions"
+            and call["body"]["model"] == "cheap/decider"
+            and call["auth"] == "Bearer " + "test-key"
+            and call["timeout"] == 10
         )
-        assert set(first["questions"]["pick_model"]["criteria"]) == {HAIKU, NOVA_MICRO}
+        assert call["body"]["state"] == {
+            "ask": "hi",
+            "directives": "trivial asks go cheap",
+            "side": False,
+        }
         assert (
-            set(second["questions"]) == {"pick_effort"}
-            and second["questions"]["pick_effort"]["type"] == "choice"
+            "response_format" not in call["body"]
+            and "messages" not in call["body"]
+            and "max_tokens" not in call["body"]
         )
-        assert set(second["questions"]["pick_effort"]["criteria"]) == {"low", "high"}
+        body = call["body"]
+        assert (
+            set(body["questions"]) == {"pick_model", "pick_effort"}
+            and body["questions"]["pick_model"]["type"] == "choice"
+            and body["questions"]["pick_effort"]["type"] == "choice"
+        )
+        assert set(body["questions"]["pick_model"]["criteria"]) == {HAIKU, NOVA_MICRO}
+        assert list(body["questions"]["pick_effort"]["criteria"]) == ["low", "high"]
 
     def test_openrouter_reports_snapshot_and_cost(self, monkeypatch):
         _mock_httpx(
@@ -717,18 +757,16 @@ class TestEngineChain:
 
         def _fake(request):
             calls.append(request)
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
             step = script.pop(0) if script else None
             if step is not None:
                 return step
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         pick, engine, _, _ = decide(
             _strategy(), current_model=SONNET, side=False, ask="hi"
         )
-        assert len(calls) == 3  # one retry on call 1, then call 2
+        assert len(calls) == 2  # one retry, then routes in 1 RTT
         assert pick is not None and pick.model == HAIKU
         assert engine == "openrouter"
 
@@ -768,16 +806,14 @@ class TestEngineChain:
 
         def _fake(request):
             calls.append(request)
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
             step = script.pop(0) if script else None
             if step == "timeout":
                 raise httpx.ReadTimeout("slow engine", request=request)
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         pick, _, _, _ = decide(_strategy(), current_model=SONNET, side=False, ask="hi")
-        assert len(calls) == 3  # one retry on call 1, then call 2
+        assert len(calls) == 2  # one retry, then routes in 1 RTT
         assert pick is not None and pick.model == HAIKU
 
     def test_timeout_exhaustion_holds(self, monkeypatch):
@@ -822,16 +858,14 @@ class TestEngineChain:
 
         def _fake(request):
             calls.append(request)
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
             step = script.pop(0) if script else None
             if step == "timeout":
                 raise httpx.ConnectTimeout("timed out", request=request)
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         pick, _, _, _ = decide(_strategy(), current_model=SONNET, side=False, ask="hi")
-        assert len(calls) == 3  # one retry on call 1, then call 2
+        assert len(calls) == 2  # one retry, then routes in 1 RTT
         assert pick is not None
 
     def test_schema_failures_hold_without_retry(self, monkeypatch):
@@ -861,12 +895,10 @@ class TestEngineChain:
 
     def test_malformed_table_falls_through_to_next_engine(self, monkeypatch):
         def _fake(request):
-            if _wants_effort(request):
-                return _json_response(_effort_payload(cost=None))
             if "openrouter" in str(request.url):
                 bad = _answer(HAIKU, {HAIKU: 0.5, NOVA_MICRO: 0.5, SONNET: 0.5})
                 return _json_response(_decision_payload(bad))
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload(cost=None))
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         strategy = _strategy(
@@ -893,11 +925,15 @@ class TestEngineChain:
 
     def test_threshold_hold_short_circuits_chain(self, monkeypatch):
         urls: list[str] = []
-        weak = _answer(HAIKU, {HAIKU: 0.41, NOVA_MICRO: 0.30, SONNET: 0.29})
 
         def _fake(request):
             urls.append(str(request.url))
-            return _json_response(_decision_payload(weak))
+            return _json_response(
+                _unified_payload(
+                    choice=HAIKU,
+                    probs={HAIKU: 0.41, NOVA_MICRO: 0.30, SONNET: 0.29},
+                )
+            )
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         strategy = _strategy(
@@ -916,7 +952,7 @@ class TestEngineChain:
     def test_first_advertised_level_rejection_holds(self, monkeypatch):
         def _fake(request):
             return _json_response(
-                _route_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
+                _unified_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
             )
 
         _mock_httpx(monkeypatch, _fake)
@@ -945,7 +981,7 @@ class TestEngineChain:
     def test_same_model_pick_enforces_effort_validation(self, monkeypatch):
         def _fake(request):
             return _json_response(
-                _route_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
+                _unified_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
             )
 
         _mock_httpx(monkeypatch, _fake)
@@ -963,9 +999,7 @@ class TestEngineChain:
         def _fake(request):
             body = json.loads(request.content.decode("utf-8"))
             assert body["state"]["side"] is False
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         pick, _, _, _ = decide(_strategy(), current_model=SONNET, ask="hi")
@@ -1046,9 +1080,7 @@ class TestEngineChain:
             posts.append(url)
             if "openrouter" in url:
                 return _http_error(500)
-            if _wants_effort(request):
-                return _json_response(_effort_payload(cost=None))
-            return _json_response(_route_payload(cost=None))
+            return _json_response(_unified_payload(cost=None))
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         strategy = _strategy(
@@ -1058,9 +1090,9 @@ class TestEngineChain:
             strategy, current_model=SONNET, side=False, ask="hi"
         )
         assert pick is not None and pick.model == HAIKU
-        assert engine == "local"  # exhausted openrouter yields per call
-        assert posts.count(OPENROUTER_DECISIONS_URL) == 4  # retry per call
-        assert posts.count(f"{OLLAMA_DEFAULT_HOST}/v1/systemone") == 2
+        assert engine == "local"  # exhausted openrouter yields to local in 1 RTT
+        assert posts.count(OPENROUTER_DECISIONS_URL) == 2
+        assert posts.count(f"{OLLAMA_DEFAULT_HOST}/v1/systemone") == 1
 
     def test_schema_invalid_table_holds_with_validation_detail(self, monkeypatch):
         calls: list = []
@@ -1186,9 +1218,7 @@ class TestEngineChain:
 
         def _fake(request):
             posts.append(json.loads(request.content.decode("utf-8")))
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         strategy = _strategy(
@@ -1221,12 +1251,7 @@ class TestEngineChain:
         assert len(posts[0]["state"]["ask"]) < 1500
 
     def test_normal_ask_routes_without_marker(self, monkeypatch):
-        def _fake(request):
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
-
-        _mock_httpx(monkeypatch, _fake)
+        _mock_httpx(monkeypatch, lambda request: _json_response(_unified_payload()))
         pick, _, _, detail = decide(
             _strategy(), current_model=SONNET, side=False, ask="hi"
         )
@@ -1257,15 +1282,13 @@ class TestLocalEngine:
 
         def _fake(request):
             urls.append(str(request.url))
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         pick, engine, _, _ = decide(
             self._dual(), current_model=SONNET, side=False, ask="hi"
         )
-        assert urls == [OPENROUTER_DECISIONS_URL] * 2  # both calls, no local
+        assert urls == [OPENROUTER_DECISIONS_URL]  # 1-RTT, no local
         assert pick == RoutingPick(
             model=HAIKU,
             effort="low",
@@ -1283,24 +1306,21 @@ class TestLocalEngine:
             urls.append(url)
             if "openrouter" in url:
                 raise httpx.ConnectError("api down", request=request)
-            if _wants_effort(request):
-                return _json_response(
-                    _effort_payload(cost=None, input_tokens=50, output_tokens=6)
-                )
-            return _json_response(self._local_payload())
+            return _json_response(
+                _unified_payload(cost=None, input_tokens=384, output_tokens=41)
+            )
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         pick, engine, usage, _ = decide(
             self._dual(), current_model=SONNET, side=False, ask="hi"
         )
-        assert len(urls) == 4
+        assert len(urls) == 2
+        assert urls[0] == OPENROUTER_DECISIONS_URL
         assert urls[1] == f"{OLLAMA_DEFAULT_HOST}/v1/systemone"
-        assert urls[2] == OPENROUTER_DECISIONS_URL
-        assert urls[3] == f"{OLLAMA_DEFAULT_HOST}/v1/systemone"
         assert pick is not None and pick.model == HAIKU
         assert pick.effort_confidence == 0.7
         assert engine == "local"
-        assert usage == (434, 47, None)  # local spend records as None
+        assert usage == (384, 41, None)  # local spend records as None
 
     def test_offline_dual_strategy_pauses_routing(self, monkeypatch):
         posts: list = []
@@ -1327,16 +1347,14 @@ class TestLocalEngine:
             url = str(request.url)
             urls.append(url)
             assert "openrouter" not in url
-            if _wants_effort(request):
-                return _json_response(_effort_payload(cost=None))
-            return _json_response(self._local_payload())
+            return _json_response(_unified_payload(cost=None))
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         strategy = self._dual(order=["local"])
         pick, engine, _, _ = decide(
             strategy, current_model=SONNET, side=False, ask="hi"
         )
-        assert len(urls) == 2  # both calls stay local
+        assert len(urls) == 1  # 1-RTT stays local
         assert pick is not None and engine == "local"
 
     def test_order_local_failure_holds_without_api_call(self, monkeypatch):
@@ -1444,9 +1462,7 @@ class TestLocalEngine:
         def _fake(request):
             seen["url"] = str(request.url)
             seen["timeout"] = request.extensions["timeout"]["read"]
-            if _wants_effort(request):
-                return _json_response(_effort_payload(cost=None))
-            return _json_response(self._local_payload())
+            return _json_response(_unified_payload(cost=None))
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
         strategy = self._dual(order=["local"])
@@ -1479,17 +1495,8 @@ class TestLocalEngine:
 
     def test_ollama_usage_comes_from_token_counts(self, monkeypatch):
         def _fake(request):
-            if _wants_effort(request):
-                return _json_response(
-                    _effort_payload(cost=None, input_tokens=30, output_tokens=4)
-                )
             return _json_response(
-                _decision_payload(
-                    _answer(HAIKU, {HAIKU: 0.85, NOVA_MICRO: 0.15}),
-                    input_tokens=90,
-                    output_tokens=12,
-                    cost=None,
-                )
+                _unified_payload(input_tokens=90, output_tokens=12, cost=None)
             )
 
         _mock_httpx(monkeypatch, _with_preflight(_fake))
@@ -1501,7 +1508,7 @@ class TestLocalEngine:
         _, _, usage, _ = decide(
             self._dual(order=["local"]), current_model=SONNET, side=False, ask="hi"
         )
-        assert usage == (120, 16, None)  # both local calls summed, still costless
+        assert usage == (90, 12, None)  # single 1-RTT local call, still costless
 
     def test_proxied_host_carries_bearer_key_over_https_only(self, monkeypatch):
         monkeypatch.setenv("OLLAMA_API_KEY", "proxy-secret")
@@ -1582,9 +1589,7 @@ class TestLocalEngine:
 
         def _fake(request):
             posts.append(str(request.url))
-            if _wants_effort(request):
-                return _json_response(_effort_payload(cost=None))
-            return _json_response(self._local_payload())
+            return _json_response(_unified_payload(cost=None))
 
         def _recording(request):
             if str(request.url).endswith(("/api/version", "/api/tags")):
@@ -1599,7 +1604,7 @@ class TestLocalEngine:
         assert engine == "local"
         assert detail == ""
         assert len(gets) == 2  # version plus tags, once per ask
-        assert posts == [f"{OLLAMA_DEFAULT_HOST}/v1/systemone"] * 2
+        assert posts == [f"{OLLAMA_DEFAULT_HOST}/v1/systemone"]
 
     def test_old_daemon_skips_local_link_with_zero_posts(self, monkeypatch):
         gets: list[str] = []
@@ -1774,30 +1779,29 @@ class TestLocalEngine:
 
 
 def _assert_native_calls(seen: list[dict[str, Any]]) -> None:
-    assert len(seen) == 2
-    for call in seen:
-        assert (
-            call["url"]
-            == TYPESAFE_DECISIONS_URL
-            == "https://api.typesafe.ai/v1/systemone"
-        )
-        assert call["body"]["model"] == NATIVE_PIN and isinstance(
-            call["body"]["state"], str
-        )
-        assert json.loads(call["body"]["state"]) == {
-            "ask": "hi",
-            "directives": "trivial asks go cheap",
-            "side": False,
-        }
-        assert call["auth"] == "Bearer " + "test-native-key" and call["timeout"] == 10
+    assert len(seen) == 1
+    call = seen[0]
+    assert (
+        call["url"] == TYPESAFE_DECISIONS_URL == "https://api.typesafe.ai/v1/systemone"
+    )
+    assert call["body"]["model"] == NATIVE_PIN and isinstance(
+        call["body"]["state"], str
+    )
+    assert json.loads(call["body"]["state"]) == {
+        "ask": "hi",
+        "directives": "trivial asks go cheap",
+        "side": False,
+    }
+    assert call["auth"] == "Bearer " + "test-native-key" and call["timeout"] == 10
     assert (
         "Cheap small model for trivial asks"
-        in seen[0]["body"]["questions"]["pick_model"]["instructions"]
+        in call["body"]["questions"]["pick_model"]["instructions"]
     )
-    assert seen[0]["body"]["questions"]["pick_model"]["criteria"] == {
+    assert call["body"]["questions"]["pick_model"]["criteria"] == {
         HAIKU: None,
         NOVA_MICRO: None,
     }
+    assert set(call["body"]["questions"]) == {"pick_model", "pick_effort"}
 
 
 class TestNativeEngine:
@@ -1818,11 +1822,7 @@ class TestNativeEngine:
                     "timeout": request.extensions["timeout"]["read"],
                 }
             )
-            if _wants_effort(request):
-                return _json_response(
-                    _native_effort_payload(input_tokens=100, output_tokens=5)
-                )
-            return _json_response(_native_payload())
+            return _json_response(_native_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         strategy = _strategy(
@@ -1840,9 +1840,9 @@ class TestNativeEngine:
             tie_break=False,
         )
         assert engine == "native"
-        assert usage[0] == 484 and usage[1] == 46
+        assert usage[0] == 384 and usage[1] == 41
         assert usage[2] is not None
-        assert usage[2] == pytest.approx(484 * TYPESAFE_INPUT_USD_PER_MTOK / 1_000_000)
+        assert usage[2] == pytest.approx(384 * TYPESAFE_INPUT_USD_PER_MTOK / 1_000_000)
         assert detail == ""
         line = format_routed_line(
             model=pick.model,
@@ -1904,9 +1904,7 @@ class TestNativeEngine:
             urls.append(url)
             if url == TYPESAFE_DECISIONS_URL:
                 return _http_error(400)
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         strategy = _strategy(
@@ -1933,9 +1931,7 @@ class TestNativeEngine:
 
         def _fake(request):
             urls.append(str(request.url))
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         strategy = _strategy(
@@ -2030,13 +2026,17 @@ class TestNativeEngine:
             calls["n"] += 1
             if calls["n"] == 1:
                 return _json_response(
-                    _route_payload(input_tokens=200, output_tokens=10, cost=0.0020)
+                    _unified_payload(input_tokens=200, output_tokens=10, cost=0.0020)
                 )
             return _http_error(400)
 
         _mock_httpx(monkeypatch, _call2_fail_fake)
         or_strat = _strategy(
-            engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider")
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high", "turbo"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider"),
         )
         pick2, engine2, usage2, _ = decide(
             or_strat, current_model=SONNET, side=False, ask="hi"
@@ -2149,9 +2149,7 @@ class TestNativeFaults:
         assert detail == "native timeout"
 
         def _serve(request):
-            if _wants_effort(request):
-                return _json_response(_native_effort_payload())
-            return _json_response(_native_payload())
+            return _json_response(_native_unified_payload())
 
         _mock_httpx(monkeypatch, _serve)
         pick, engine, _, detail = decide(
@@ -2185,9 +2183,7 @@ class TestNativeFaults:
 
     def test_keyed_native_routes_with_no_skip_note(self, monkeypatch):
         def _serve(request):
-            if _wants_effort(request):
-                return _json_response(_native_effort_payload())
-            return _json_response(_native_payload())
+            return _json_response(_native_unified_payload())
 
         _mock_httpx(monkeypatch, _serve)
         assert chain_skip_notes(self._native_only()) == []
@@ -2251,7 +2247,13 @@ class TestDecisionsAPIAndLLMEngines:
                                     "choice": HAIKU,
                                     "probabilities": {HAIKU: 0.55, NOVA_MICRO: 0.45},
                                     "confidence": 0.55,
-                                }
+                                },
+                                "pick_effort": {
+                                    "type": "choice",
+                                    "choice": "low",
+                                    "probabilities": {"low": 0.7, "high": 0.3},
+                                    "confidence": 0.7,
+                                },
                             },
                             "usage": {"input_tokens": 20, "output_tokens": 5},
                         }
@@ -2532,26 +2534,54 @@ class TestRoutedEffort:
 
         def _fake(request: httpx.Request) -> httpx.Response:
             bodies.append(json.loads(request.content.decode("utf-8")))
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
         pick, _, usage, _ = decide(
             _strategy(), current_model=SONNET, side=False, ask="hi"
         )
-        assert len(bodies) == 2  # exactly two sequential POSTs
-        first, second = bodies
-        assert set(first["questions"]) == {"pick_model"}
-        assert set(second["questions"]) == {"pick_effort"}
-        assert second["state"] == first["state"]  # same state reused
-        assert set(second["questions"]["pick_effort"]["criteria"]) == {
+        assert len(bodies) == 1  # single 1-RTT POST when all levels are canonical
+        first = bodies[0]
+        assert set(first["questions"]) == {"pick_model", "pick_effort"}
+        assert list(first["questions"]["pick_effort"]["criteria"]) == ["low", "high"]
+        assert pick is not None
+        assert pick.effort == "low"
+        assert pick.effort_confidence == 0.7
+        assert usage[0] == 384
+        assert usage[1] == 41
+
+    def test_custom_level_falls_back_to_call_2(self, monkeypatch):
+        bodies: list = []
+
+        def _fake(request: httpx.Request) -> httpx.Response:
+            bodies.append(json.loads(request.content.decode("utf-8")))
+            if _wants_effort_only(request):
+                return _json_response(_effort_payload())
+            return _json_response(_unified_payload())
+
+        _mock_httpx(monkeypatch, _fake)
+        custom_strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high", "turbo"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ]
+        )
+        pick2, _, usage2, _ = decide(
+            custom_strat, current_model=SONNET, side=False, ask="hi"
+        )
+        assert len(bodies) == 2
+        assert set(bodies[0]["questions"]) == {"pick_model", "pick_effort"}
+        assert set(bodies[1]["questions"]) == {"pick_effort"}
+        assert bodies[1]["state"] == bodies[0]["state"]
+        assert set(bodies[1]["questions"]["pick_effort"]["criteria"]) == {
             "low",
             "high",
+            "turbo",
         }
-        assert pick is not None and pick.effort == "low"
-        assert pick.effort_confidence == 0.7
-        assert usage[0] == 384 + 384 and usage[1] == 41 + 41
+        assert pick2 is not None
+        assert pick2.effort == "low"
+        assert usage2[0] == 384 + 384
+        assert usage2[1] == 41 + 41
 
     def test_effort_scoped_to_picked_model_levels_only(self, monkeypatch):
         other = "other/model"
@@ -2559,10 +2589,13 @@ class TestRoutedEffort:
 
         def _fake(request: httpx.Request) -> httpx.Response:
             bodies.append(json.loads(request.content.decode("utf-8")))
-            if _wants_effort(request):
-                return _json_response(_effort_payload())
             return _json_response(
-                _route_payload(choice=HAIKU, probs={HAIKU: 0.9, other: 0.1})
+                _unified_payload(
+                    choice=HAIKU,
+                    probs={HAIKU: 0.9, other: 0.1},
+                    effort="medium",
+                    effort_probs={"low": 0.1, "medium": 0.5, "high": 0.3, "max": 0.1},
+                )
             )
 
         _mock_httpx(monkeypatch, _fake)
@@ -2573,21 +2606,25 @@ class TestRoutedEffort:
             ]
         )
         pick, _, _, _ = decide(strategy, current_model=SONNET, side=False, ask="hi")
-        assert pick is not None and pick.model == HAIKU
-        assert set(bodies[1]["questions"]["pick_effort"]["criteria"]) == {
+        assert len(bodies) == 1
+        assert list(bodies[0]["questions"]["pick_effort"]["criteria"]) == [
             "low",
-            "high",  # the picked levels only, never the runner-up's
-        }
+            "medium",
+            "high",
+            "max",
+        ]
+        assert pick is not None and pick.model == HAIKU
+        # Renormalized onto HAIKU.levels (["low", "high"]): 0.3 / (0.1 + 0.3) = 0.75
+        assert pick.effort == "high"
+        assert pick.effort_confidence == pytest.approx(0.75)
 
     def test_weak_effort_read_still_routes(self, monkeypatch):
         # Only the model confidence gates (D-16): a 51% effort top-1
         # routes with the top level named on the line.
         def _fake(request: httpx.Request) -> httpx.Response:
-            if _wants_effort(request):
-                return _json_response(
-                    _effort_payload("low", {"low": 0.51, "high": 0.49})
-                )
-            return _json_response(_route_payload())
+            return _json_response(
+                _unified_payload(effort="low", effort_probs={"low": 0.51, "high": 0.49})
+            )
 
         _mock_httpx(monkeypatch, _fake)
         pick, _, _, _ = decide(_strategy(), current_model=SONNET, side=False, ask="hi")
@@ -2606,18 +2643,31 @@ class TestRoutedEffort:
         assert "~$" in line and "/ask vs" in line
 
     def test_effort_outside_levels_holds_via_validation(self, monkeypatch):
-        # The effort top choice sits outside the advertised set: the
-        # shape validates, then validate_routed_effort holds current.
+        # Zero overlap on picked candidate's levels triggers Call 2; when
+        # Call 2 returns an unsupported top level, validate_routed_effort holds.
         def _fake(request: httpx.Request) -> httpx.Response:
-            if _wants_effort(request):
+            if _wants_effort_only(request):
                 return _json_response(
                     _effort_payload("max", {"low": 0.15, "max": 0.85})
                 )
-            return _json_response(_route_payload())
+            return _json_response(
+                _unified_payload(
+                    choice=HAIKU,
+                    probs={HAIKU: 0.85, NOVA_MICRO: 0.15},
+                    effort="max",
+                    effort_probs={"low": 0.0, "high": 0.0, "max": 1.0},
+                )
+            )
 
         _mock_httpx(monkeypatch, _fake)
+        strategy = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low", "max"]),
+            ]
+        )
         pick, engine, usage, detail = decide(
-            _strategy(), current_model=SONNET, side=False, ask="hi"
+            strategy, current_model=SONNET, side=False, ask="hi"
         )
         assert pick is None
         assert engine == "openrouter"
@@ -2646,13 +2696,19 @@ class TestRoutedEffort:
 
     def test_failed_effort_call_holds(self, monkeypatch):
         def _fake(request: httpx.Request) -> httpx.Response:
-            if _wants_effort(request):
+            if _wants_effort_only(request):
                 return _json_response(_route_payload())  # no pick_effort key
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
+        strategy = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high", "turbo"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ]
+        )
         pick, engine, usage, detail = decide(
-            _strategy(), current_model=SONNET, side=False, ask="hi"
+            strategy, current_model=SONNET, side=False, ask="hi"
         )
         assert pick is None  # no level to route: hold, never guess
         assert engine == "openrouter"
@@ -2661,14 +2717,18 @@ class TestRoutedEffort:
 
     def test_cost_absent_effort_keeps_call_1_spend(self, monkeypatch):
         def _fake(request: httpx.Request) -> httpx.Response:
-            if _wants_effort(request):
+            if _wants_effort_only(request):
                 return _json_response(_effort_payload(cost=None))
-            return _json_response(_route_payload())
+            return _json_response(_unified_payload())
 
         _mock_httpx(monkeypatch, _fake)
-        pick, _, usage, _ = decide(
-            _strategy(), current_model=SONNET, side=False, ask="hi"
+        strategy = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high", "turbo"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ]
         )
+        pick, _, usage, _ = decide(strategy, current_model=SONNET, side=False, ask="hi")
         assert pick is not None
         assert usage == (768, 82, 0.000016128)  # None side adds $0, never None
 
@@ -2867,15 +2927,11 @@ class TestLiveEngines:
         from http.server import BaseHTTPRequestHandler, HTTPServer
 
         seen: dict = {}
-        canned = _decision_payload(
-            _answer(HAIKU, {HAIKU: 0.85, NOVA_MICRO: 0.15}),
+        canned = _unified_payload(
             input_tokens=90,
             output_tokens=12,
             cost=None,
             model="nimble",
-        )
-        canned_effort = _effort_payload(
-            input_tokens=30, output_tokens=4, cost=None, model="nimble"
         )
 
         class _Handler(BaseHTTPRequestHandler):
@@ -2902,12 +2958,7 @@ class TestLiveEngines:
                 seen.setdefault("bodies", []).append(
                     json.loads(self.rfile.read(length).decode("utf-8"))
                 )
-                payload = (
-                    canned_effort
-                    if ("pick_effort" in seen["bodies"][-1].get("questions", {}))
-                    else canned
-                )
-                body = json.dumps(payload).encode("utf-8")
+                body = json.dumps(canned).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -2944,21 +2995,21 @@ class TestLiveEngines:
             effort_confidence=0.7,
             tie_break=False,
         )
-        assert engine == "local" and usage == (120, 16, None)
+        assert engine == "local" and usage == (90, 12, None)
         assert (
             seen["path"] == "/v1/systemone"
             and seen["gets"] == ["/api/version", "/api/tags"]
-            and len(seen["bodies"]) == 2
+            and len(seen["bodies"]) == 1
         )
-        for body in seen["bodies"]:
-            assert (
-                body["model"] == "stub-model"
-                and body["keep_alive"] == "5m"
-                and set(body["state"]) == {"ask", "directives", "side"}
-            )
-        assert seen["bodies"][0]["questions"]["pick_model"]["type"] == "choice" and set(
-            seen["bodies"][1]["questions"]
-        ) == {"pick_effort"}
+        body = seen["bodies"][0]
+        assert (
+            body["model"] == "stub-model"
+            and body["keep_alive"] == "5m"
+            and set(body["state"]) == {"ask", "directives", "side"}
+        )
+        assert body["questions"]["pick_model"]["type"] == "choice" and set(
+            body["questions"]["pick_effort"]["criteria"]
+        ) == {"low", "high"}
 
     @pytest.mark.integration
     def test_openrouter_live_decision_returns_typed_table(self):
@@ -3418,7 +3469,7 @@ class TestPhase27UnconditionalEffortValidation:
         _mock_httpx(
             monkeypatch,
             lambda _req: _json_response(
-                _route_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
+                _unified_payload(choice=NOVA_MICRO, probs={HAIKU: 0.1, NOVA_MICRO: 0.9})
             ),
         )
         pick, engine, _, detail = decide(
@@ -3999,3 +4050,303 @@ class TestPhase29SaarEconomicsAndEscalationState:
         assert seen_states[0]["prev_effort"] == "high"
         assert seen_states[0]["prev_turn_failed"] is True
         assert seen_states[0]["consecutive_failures"] == 2
+
+
+class TestPhase29Unified1RttRouting:
+    def test_ordered_union_effort_levels_and_single_level_omission(self):
+        from strands_code_cli.routing.questions import (
+            CANONICAL_EFFORT_ORDER,
+            build_unified_effort_question,
+            ordered_union_effort_levels,
+        )
+
+        # Every candidate <= 1 level -> omitted ([]).
+        assert (
+            ordered_union_effort_levels(
+                [
+                    RoutingCandidate(id=HAIKU, levels=["low"]),
+                    RoutingCandidate(id=NOVA_MICRO, levels=[]),
+                ]
+            )
+            == []
+        )
+
+        # Full canonical union plus auto <= 8 choices, canonical order preserved.
+        union = ordered_union_effort_levels(
+            [
+                RoutingCandidate(id=HAIKU, levels=["high", "off", "auto"]),
+                RoutingCandidate(
+                    id=SONNET,
+                    levels=["max", "minimal", "medium", "low", "xhigh", "custom"],
+                ),
+            ]
+        )
+        assert union == [*CANONICAL_EFFORT_ORDER, "auto"]
+        assert len(union) <= 8
+        q = build_unified_effort_question(levels=union, directives="be fast")
+        assert q["type"] == "choice"
+        assert list(q["criteria"]) == union
+        assert "be fast" in q["instructions"]
+
+    def test_project_effort_probabilities_helper(self):
+        from strands_code_cli.routing.questions import project_effort_probabilities
+
+        projected = project_effort_probabilities(
+            {"low": 0.1, "medium": 0.6, "high": 0.3}, ["low", "high"]
+        )
+        assert projected is not None
+        assert projected[0] == "high"
+        assert projected[1] == pytest.approx(0.75)
+
+        assert project_effort_probabilities({"medium": 1.0}, ["low", "high"]) is None
+        assert (
+            project_effort_probabilities({"low": 0.0, "high": 0.0}, ["low", "high"])
+            is None
+        )
+
+    def test_snap_effort_choice_helper(self):
+        from strands_code_cli.routing.questions import snap_effort_choice
+
+        assert snap_effort_choice("high", ["low", "high"]) == "high"
+        assert snap_effort_choice("medium", ["low", "high"]) == "low"
+        assert snap_effort_choice("xhigh", ["low", "max"]) == "max"
+        assert snap_effort_choice("auto", ["low", "high"]) is None
+        assert snap_effort_choice("auto", ["auto", "low"]) == "auto"
+
+    def test_1rtt_calibrated_projection_across_all_four_engines(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+        monkeypatch.setenv("TYPESAFE_API_KEY", "k")
+        monkeypatch.setenv("JEV_API_KEY", "k")
+        monkeypatch.setattr(
+            "strands_code_cli.routing.validate.local_engine_ready", lambda *_: True
+        )
+
+        other = "meta/muse-spark-1.3"
+        cands = [
+            RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+            RoutingCandidate(id=other, levels=["minimal", "medium", "max"]),
+        ]
+        unified_res = EngineResult(
+            answers={
+                "pick_model": _answer(HAIKU, {HAIKU: 0.9, other: 0.1}),
+                "pick_effort": _answer(
+                    "medium",
+                    {
+                        "minimal": 0.05,
+                        "low": 0.1,
+                        "medium": 0.5,
+                        "high": 0.3,
+                        "max": 0.05,
+                    },
+                ),
+            },
+            input_tokens=50,
+            output_tokens=10,
+            cost=0.001,
+        )
+        configs = [
+            (
+                "openrouter",
+                "decide_via_openrouter",
+                RoutingEngine(order=["openrouter"], decision_model="c/d"),
+            ),
+            (
+                "local",
+                "decide_via_ollama",
+                RoutingEngine(order=["local"], local_model="nimble"),
+            ),
+            (
+                "native",
+                "decide_via_typesafe",
+                RoutingEngine(order=["native"], native_model=NATIVE_PIN),
+            ),
+            (
+                "decisions_api",
+                "decide_via_decisions_api",
+                RoutingEngine(order=["decisions_api"]),
+            ),
+        ]
+        for eng_name, fn_name, eng in configs:
+            seen_qs: list[dict[str, Any]] = []
+
+            def _stub(**kw):
+                seen_qs.append(kw["questions"])
+                return unified_res
+
+            monkeypatch.setattr(routing_mod, fn_name, _stub)
+            pick, used_eng, usage, _ = decide(
+                _strategy(candidates=cands, engine=eng),
+                current_model=SONNET,
+                side=False,
+                ask="refactor module",
+            )
+            assert len(seen_qs) == 1
+            assert set(seen_qs[0]) == {"pick_model", "pick_effort"}
+            assert list(seen_qs[0]["pick_effort"]["criteria"]) == [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "max",
+            ]
+            assert used_eng == eng_name
+            assert pick is not None and pick.model == HAIKU and pick.effort == "high"
+            assert pick.effort_confidence == pytest.approx(0.75)
+            assert usage == (50, 10, 0.001)
+
+    def test_1rtt_llm_snapping_and_unranked_auto_fallback(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+
+        other = "meta/muse-spark-1.3"
+        cands = [
+            RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+            RoutingCandidate(id=other, levels=["auto", "medium", "max"]),
+        ]
+        calls: list[dict[str, Any]] = []
+
+        def _llm_snap(*, questions, **_kw):
+            calls.append(questions)
+            return EngineResult(
+                answers={
+                    "pick_model": {"type": "llm_choice", "choice": HAIKU},
+                    "pick_effort": {"type": "llm_choice", "choice": "medium"},
+                },
+                input_tokens=20,
+                output_tokens=5,
+                cost=0.0002,
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_llm", _llm_snap)
+        strat = _strategy(
+            candidates=cands,
+            engine=RoutingEngine(order=["llm"], llm_model="openai/gpt-4o-mini"),
+        )
+        pick, eng, _, _ = decide(strat, current_model=SONNET, side=False, ask="hi")
+        assert len(calls) == 1 and eng == "llm"
+        assert pick is not None and pick.model == HAIKU and pick.effort == "low"
+        assert pick.effort_confidence is None
+
+        # Unranked "auto" outside HAIKU.levels triggers scoped Call 2.
+        calls.clear()
+
+        def _llm_auto_then_call2(*, questions, **_kw):
+            calls.append(questions)
+            if "pick_model" in questions:
+                return EngineResult(
+                    answers={
+                        "pick_model": {"type": "llm_choice", "choice": HAIKU},
+                        "pick_effort": {"type": "llm_choice", "choice": "auto"},
+                    }
+                )
+            return EngineResult(
+                answers={"pick_effort": {"type": "llm_choice", "choice": "high"}}
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_llm", _llm_auto_then_call2)
+        pick2, _, _, _ = decide(strat, current_model=SONNET, side=False, ask="hi")
+        assert len(calls) == 2
+        assert list(calls[1]["pick_effort"]["criteria"]) == ["low", "high"]
+        assert pick2 is not None and pick2.effort == "high"
+
+    def test_1rtt_llm_uncertain_effort_calls_2_and_applies_safe_default(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+
+        strat_medium = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "medium", "high"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            engine=RoutingEngine(order=["llm"], llm_model="openai/gpt-4o-mini"),
+        )
+        calls: list[dict[str, Any]] = []
+
+        def _double_uncertain(*, questions, **_kw):
+            calls.append(questions)
+            if "pick_model" in questions:
+                return EngineResult(
+                    answers={
+                        "pick_model": {"type": "llm_choice", "choice": HAIKU},
+                        "pick_effort": {"type": "uncertain", "reason": "unsure"},
+                    },
+                    input_tokens=30,
+                    output_tokens=6,
+                    cost=0.0003,
+                )
+            return EngineResult(
+                answers=None,
+                uncertain=True,
+                error="still unsure",
+                input_tokens=15,
+                output_tokens=3,
+                cost=0.0001,
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_llm", _double_uncertain)
+        pick, eng, usage, detail = decide(
+            strat_medium, current_model=SONNET, side=False, ask="hi"
+        )
+        assert len(calls) == 2 and eng == "llm" and detail == ""
+        assert pick == RoutingPick(
+            model=HAIKU,
+            effort="medium",
+            model_confidence=None,
+            effort_confidence=None,
+            tie_break=False,
+        )
+        assert usage == (45, 9, pytest.approx(0.0004))
+
+        # Without "medium", safe default picks middle/first valid level ("low" in ["low", "high"]).
+        strat_no_med = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            engine=RoutingEngine(order=["llm"], llm_model="openai/gpt-4o-mini"),
+        )
+        pick_no_med, _, _, _ = decide(
+            strat_no_med, current_model=SONNET, side=False, ask="hi"
+        )
+        assert pick_no_med is not None and pick_no_med.effort == "low"
+
+        # pick_model=Uncertain still holds with "llm uncertain".
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_llm",
+            lambda **_kw: EngineResult(answers=None, uncertain=True, error="uncertain"),
+        )
+        held, held_eng, _, held_detail = decide(
+            strat_medium, current_model=SONNET, side=False, ask="hi"
+        )
+        assert held is None and held_eng == "llm" and held_detail == "llm uncertain"
+
+    def test_1rtt_all_single_level_candidates_omit_pick_effort(self, monkeypatch):
+        import strands_code_cli.routing.core as routing_mod
+
+        seen: list[dict[str, Any]] = []
+
+        def _fake(**kw):
+            seen.append(kw["questions"])
+            return EngineResult(
+                answers={"pick_model": _answer(HAIKU, {HAIKU: 0.9, NOVA_MICRO: 0.1})}
+            )
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake)
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["high"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ]
+        )
+        pick, _, _, _ = decide(strat, current_model=SONNET, side=False, ask="hi")
+        assert len(seen) == 1
+        assert list(seen[0]) == ["pick_model"]
+        assert (
+            pick is not None
+            and pick.effort == "high"
+            and pick.effort_confidence is None
+        )
