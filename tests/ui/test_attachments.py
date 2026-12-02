@@ -929,3 +929,58 @@ class TestInspectTurnAttachments:
             has_documents=False,
             estimated_text_tokens=attachments.ATTACHMENT_MAX_COUNT,
         )
+
+    def test_inspect_dedupes_repeated_tokens_skips_fifo_and_image_false_override(
+        self, tmp_path, monkeypatch
+    ):
+        import strands_code_cli.model.model_capabilities as caps
+        from strands_code_cli.model.model_capabilities import CapabilityOverride
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "notes.txt").write_bytes(b"abcd1234")
+        (ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (ws / "spec.pdf").write_bytes(b"%PDF-1.4")
+
+        # Repeated @notes.txt within cap must not double-count estimated_text_tokens.
+        assert attachments.inspect_turn_attachments(
+            "check @notes.txt and again @notes.txt", cwd=ws
+        ) == attachments.TurnAttachmentSignals(
+            has_images=False, has_documents=False, estimated_text_tokens=2
+        )
+
+        # Non-regular FIFO with .png suffix must be skipped without opening.
+        os.mkfifo(ws / "pipe.png")
+        assert (
+            attachments.inspect_turn_attachments("check @pipe.png", cwd=ws)
+            == attachments.TurnAttachmentSignals()
+        )
+
+        # Inverse split modality (images=False, documents=True) rejects only images.
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [
+                CapabilityOverride(
+                    name_contains="claude-sonnet-4-6",
+                    images=False,
+                    documents=True,
+                )
+            ],
+        )
+        out_doc, err_doc = attachments.prepare_turn_prompt(
+            "read @spec.pdf",
+            "read @spec.pdf",
+            current_model="anthropic/claude-sonnet-4-6",
+            cwd=ws,
+        )
+        assert err_doc is None and isinstance(out_doc, list)
+        out_img, err_img = attachments.prepare_turn_prompt(
+            "see @shot.png and @spec.pdf",
+            "see @shot.png and @spec.pdf",
+            current_model="anthropic/claude-sonnet-4-6",
+            cwd=ws,
+        )
+        assert out_img is None and err_img is not None
+        assert "shot.png" in err_img and "spec.pdf" not in err_img

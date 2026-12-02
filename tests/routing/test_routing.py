@@ -3641,6 +3641,130 @@ class TestPhase28MetaEffortAndHardPreFilter:
         assert hold is None and eng == "filter" and usage == (0, 0, None)
         assert detail == "no candidate fits ~160k token context"
 
+    def test_decide_partial_filtering_multi_reason_hold_and_off_precedence(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+        from strands_code_cli.routing.core import RoutingTurnSignals
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        text_only = "litellm/openrouter/meta-llama/llama-3.3-70b-instruct"
+        muse = "meta/muse-spark-1.3"
+        seen_choices: list[list[str]] = []
+
+        def _fake_openrouter(*, questions, **_kw):
+            if "pick_model" in questions:
+                seen_choices.append(list(questions["pick_model"]["criteria"]))
+                return EngineResult(
+                    answers={
+                        "pick_model": _answer(HAIKU, {HAIKU: 0.7, muse: 0.3}, 0.7)
+                    },
+                    input_tokens=5,
+                    output_tokens=1,
+                    cost=0.0001,
+                    model="cheap/decider",
+                )
+            return EngineResult(
+                answers={"pick_effort": _answer("low", {"low": 0.9, "high": 0.1}, 0.9)},
+                input_tokens=5,
+                output_tokens=1,
+                cost=0.0001,
+                model="cheap/decider",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_openrouter)
+        three = _strategy(
+            candidates=[
+                RoutingCandidate(id=text_only, levels=["off"]),
+                RoutingCandidate(id=muse, levels=["low", "high"]),
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+            ]
+        )
+        pick, engine, _, _ = decide(
+            three,
+            current_model=text_only,
+            side=False,
+            ask="describe image",
+            signals=RoutingTurnSignals(needs_images=True),
+        )
+        assert pick is not None and pick.model == HAIKU and engine == "openrouter"
+        assert seen_choices == [[muse, HAIKU]]
+
+        # Multi-reason zero-survivor hold combines all distinct exclusion reasons.
+        monkeypatch.setattr(
+            routing_mod, "window_for", lambda cid: 10_000 if cid == HAIKU else None
+        )
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: (_ for _ in ()).throw(
+                AssertionError("0-survivor hold must not call engine")
+            ),
+        )
+        hold, eng, _, det = decide(
+            three,
+            current_model=HAIKU,
+            side=False,
+            ask="see png and pdf",
+            signals=RoutingTurnSignals(
+                needs_images=True, needs_documents=True, estimated_tokens=10_000
+            ),
+        )
+        assert hold is None and eng == "filter"
+        assert det == (
+            "no candidate supports image attachments; "
+            "no candidate supports document attachments; "
+            "no candidate fits ~10k token context"
+        )
+
+        # Tiny overflow floors at ~1k; disabled routing returns "off" before filtering.
+        monkeypatch.setattr(routing_mod, "window_for", lambda _cid: 100)
+        hold_tiny, eng_tiny, _, det_tiny = decide(
+            _strategy(candidates=[RoutingCandidate(id=HAIKU, levels=["low"])]),
+            current_model=HAIKU,
+            side=False,
+            ask="hi",
+            signals=RoutingTurnSignals(estimated_tokens=100),
+        )
+        assert hold_tiny is None and eng_tiny == "filter"
+        assert det_tiny == "no candidate fits ~1k token context"
+
+        off_strategy = _strategy(
+            candidates=[RoutingCandidate(id=text_only, levels=["off"])],
+            engine=RoutingEngine(order=[]),
+        )
+        hold_off, eng_off, _, _ = decide(
+            off_strategy,
+            current_model=text_only,
+            side=False,
+            ask="see png",
+            signals=RoutingTurnSignals(needs_images=True),
+        )
+        assert hold_off is None and eng_off == "off"
+
+    def test_meta_none_and_non_chat_and_override_no_thinking(self, monkeypatch):
+        import strands_code_cli.model.model_capabilities as caps
+        from strands_code_cli.model.model_capabilities import CapabilityOverride
+        from strands_code_cli.routing.core import _effort_supported_by_target
+
+        assert _effort_supported_by_target("meta/muse-spark-1.3", "none") is False
+        assert _effort_supported_by_target("meta/llama-3-8b", "high") is False
+        assert _effort_supported_by_target("meta/llama-3-8b", "off") is True
+
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [
+                CapabilityOverride(
+                    name_contains="claude-sonnet-4-6",
+                    effort_levels=("low", "high"),
+                )
+            ],
+        )
+        assert _effort_supported_by_target(SONNET, "auto") is True
+        assert _effort_supported_by_target(SONNET, "off") is True
+        assert _effort_supported_by_target(SONNET, "medium") is False
+
 
 def _pick_live_llm_model() -> str | None:
     import os

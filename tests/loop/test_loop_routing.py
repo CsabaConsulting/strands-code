@@ -2476,3 +2476,143 @@ class TestPhase28PreTurnFiltering:
         assert events[0]["held"] is True and events[0]["engine"] == "filter"
         flat = " ".join(capsys.readouterr().out.split())
         assert "no candidate supports document attachments" in flat
+
+    def test_route_pre_turn_scan_false_raw_none_and_filter_hold_does_not_pause(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.routing_hook import _route_pre_turn
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (ws / "spec.pdf").write_bytes(b"%PDF-1.4")
+        monkeypatch.chdir(ws)
+
+        muse = "meta/muse-spark-1.3"
+        strategy = _strategy(candidates=[RoutingCandidate(id=muse, levels=["low"])])
+        monkeypatch.setattr(
+            routing_strategy_mod, "load_strategy", lambda **kw: strategy
+        )
+
+        seen_signals: list[Any] = []
+
+        def _spy_decide(strat, *, current_model, side=False, ask, signals=None):
+            seen_signals.append(signals)
+            return routing_mod.decide(
+                strat, current_model=current_model, side=side, ask=ask, signals=signals
+            )
+
+        monkeypatch.setattr(routing_mod, "decide", _spy_decide)
+        monkeypatch.setattr(
+            routing_mod,
+            "decide_via_openrouter",
+            lambda **_kw: _table_result(choice=muse, probs={muse: 1.0}, effort="low"),
+        )
+        agent = SimpleNamespace(messages=[], model="sentinel", _session_manager=None)
+        routing = RoutingState(initial="on")
+        events: list = []
+
+        # 1. 0-survivor filter hold on @spec.pdf must NOT pause routing.
+        _route_pre_turn(
+            agent,
+            current_model=muse,
+            ask_text="read @spec.pdf",
+            raw_text="read @spec.pdf",
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=routing,
+            routing_events=events,
+        )
+        assert routing.is_paused() is False
+
+        # 2. scan_attachments=False ignores @spec.pdf and @shot.png.
+        _route_pre_turn(
+            agent,
+            current_model=muse,
+            ask_text="see @shot.png and @spec.pdf",
+            raw_text="see @shot.png and @spec.pdf",
+            scan_attachments=False,
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=routing,
+            routing_events=events,
+        )
+        assert seen_signals[-1].needs_images is False
+        assert seen_signals[-1].needs_documents is False
+
+        # 3. raw_text=None falls back to ask_text for attachment inspection.
+        _route_pre_turn(
+            agent,
+            current_model=muse,
+            ask_text="see @shot.png",
+            raw_text=None,
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=routing,
+            routing_events=events,
+        )
+        assert seen_signals[-1].needs_images is True
+
+    def test_run_routed_attachment_turn_wires_raw_text_and_scan_flag(
+        self, tmp_path, monkeypatch
+    ):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from strands_code_cli.loop.core import _run_routed_attachment_turn
+
+        seen_calls: list[tuple[str, str | None, bool]] = []
+
+        def _fake_route_pre_turn(
+            agent,
+            *,
+            current_model,
+            ask_text,
+            raw_text=None,
+            scan_attachments=True,
+            **_kw,
+        ):
+            seen_calls.append((ask_text, raw_text, scan_attachments))
+            return current_model
+
+        monkeypatch.setattr(loop_routing_mod, "_route_pre_turn", _fake_route_pre_turn)
+        monkeypatch.setattr(
+            loop_mod, "prepare_turn_prompt", lambda *a, **k: (None, "stop-here")
+        )
+        btw_session = SimpleNamespace(has_live=False)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            out_model, ok = _run_routed_attachment_turn(
+                SimpleNamespace(messages=[]),
+                text="raw @shot.png",
+                agent_text="wrapped",
+                routing_ask="clean ask",
+                scan_attachments=False,
+                turn_id="t1",
+                cancel_event=threading.Event(),
+                btw_session=btw_session,
+                both_running=threading.Event(),
+                side_pool=pool,
+                current_model=SONNET,
+                session_turns=[],
+                turn_interface="cli",
+                turn_interfaces=[],
+                mode=SimpleNamespace(),
+                revise_state=SimpleNamespace(),
+                init_state=SimpleNamespace(),
+                curate_queue=SimpleNamespace(),
+                index=SessionIndex(tmp_path / "index"),
+                session_id="s1",
+                rich=SimpleNamespace(),
+                stash_path=None,
+                routing=RoutingState(initial="on"),
+                routing_events=[],
+            )
+        assert out_model == SONNET and ok is False
+        assert seen_calls == [("clean ask", "raw @shot.png", False)]

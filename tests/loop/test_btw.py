@@ -2658,3 +2658,50 @@ class TestPhase28BtwContextFilterAndSplitMedia:
         assert any(
             "[document: spec/pdf, 4 bytes]" in b.get("text", "") for b in prompt_blocks
         )
+
+    def test_fork_btw_history_splits_nested_tool_result_without_mutating_input(self):
+        import copy
+
+        img_block = {"image": {"format": "png", "source": {"bytes": b"\x89PNG"}}}
+        doc_block = {
+            "document": {
+                "name": "spec",
+                "format": "pdf",
+                "source": {"bytes": b"%PDF"},
+            }
+        }
+        history = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "toolUse": {
+                            "toolUseId": "t1",
+                            "name": "read",
+                            "input": {},
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "toolResult": {
+                            "toolUseId": "t1",
+                            "status": "success",
+                            "content": [img_block, doc_block, {"text": "done"}],
+                        }
+                    }
+                ],
+            },
+        ]
+        snapshot = copy.deepcopy(history)
+        forked = fork_btw_history(
+            history, "inspect", allow_images=True, allow_documents=False
+        )
+        assert history == snapshot
+        nested = forked[1]["content"][0]["toolResult"]["content"]
+        assert nested[0] == img_block
+        assert nested[1] == {"text": "[document: spec/pdf, 4 bytes]"}
+        assert nested[2] == {"text": "done"}

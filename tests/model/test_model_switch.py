@@ -6693,3 +6693,72 @@ class TestPhase28SplitModalitiesAndDeclaredEffort:
         doc_kept = convert_media_block(doc_block, images_ok=False, documents_ok=True)
         assert img_dropped == {"text": "[image: png, 3 bytes]"}
         assert doc_kept == doc_block
+
+    def test_two_rule_file_order_video_modality_and_bedrock_resume_split(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import strands_code_cli.model.model_capabilities as caps
+        from strands_code_cli.model.history import (
+            convert_media_block,
+            prepare_resumed_history,
+        )
+        from strands_code_cli.model.model_capabilities import CapabilityOverride
+        from strands_code_cli.model.model_switch import (
+            supports_documents,
+            supports_images,
+        )
+
+        # Two separate rules: earlier media=False wins over later images=True.
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [
+                CapabilityOverride(provider="meta", media=False),
+                CapabilityOverride(provider="meta", images=True),
+            ],
+        )
+        assert supports_images("meta/muse-spark-1.3") is False
+        assert supports_documents("meta/muse-spark-1.3") is False
+
+        # Enabling documents=True on Meta Muse overrides built-in DOCUMENT_LESS_ONLY_RULES.
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [CapabilityOverride(provider="meta", documents=True)],
+        )
+        assert supports_documents("meta/muse-spark-1.3") is True
+
+        video_block = {"video": {"format": "mp4", "source": {"bytes": b"vid"}}}
+        assert (
+            convert_media_block(video_block, images_ok=True, documents_ok=False)
+            == video_block
+        )
+        assert convert_media_block(video_block, images_ok=False, documents_ok=True) == {
+            "text": "[video: mp4, 3 bytes]"
+        }
+
+        # Bedrock target with documents=False override must not skip resume conversion.
+        bedrock_claude = "bedrock/anthropic.claude-sonnet-4-6"
+        monkeypatch.setattr(
+            caps,
+            "active_overrides",
+            lambda: [CapabilityOverride(provider="bedrock", documents=False)],
+        )
+        img_block = {"image": {"format": "png", "source": {"bytes": b"img"}}}
+        doc_block = {
+            "document": {
+                "format": "pdf",
+                "name": "spec",
+                "source": {"bytes": b"pdf"},
+            }
+        }
+        agent = SimpleNamespace(
+            messages=[{"role": "user", "content": [img_block, doc_block]}]
+        )
+        assert prepare_resumed_history(agent, bedrock_claude) is True
+        assert agent.messages[0]["content"] == [
+            img_block,
+            {"text": "[document: spec/pdf, 3 bytes]"},
+        ]
