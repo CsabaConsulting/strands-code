@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.1
 current_phase: "28"
 current_phase_name: "Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)"
-current_plan: 0
-status: planned
-stopped_at: Phase 28 plans created and verified (28-01, 28-02, 28-03, validation)
-last_updated: "2026-12-01T23:18:00Z"
+current_plan: 3
+status: verified
+stopped_at: Phase 28 executed and verified (28-01..03, 28-VERIFICATION.md PASSED at 9c127d9)
+last_updated: "2026-12-02T01:36:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Created and verified Phase 28 execution plans (28-01, 28-02, 28-03, 28-VALIDATION.md, 28-PLAN-CHECK.md)
-state_head: 6eced4a
+last_activity_desc: Executed and verified Phase 28 (28-01 @ 23e083a, 28-02 @ 3ed6bdd, 28-03 @ 9c127d9, 28-VERIFICATION.md PASSED)
+state_head: 9c127d9
 progress:
   total_phases: 7
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 15
-  completed_plans: 12
+  completed_plans: 15
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 28 (3 plans verified, `28-PLAN-CHECK.md` PASSED) — ready for `/gsd-execute-phase 28`
+**Current focus:** Phase 28 executed and verified (`28-VERIFICATION.md` PASSED at `9c127d9`) — ready for `/gsd-verify-work 28`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 28 (Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)) — Planned
-Plan: 0 of 3 in Phase 28
-Status: Planned (`28-PLAN-CHECK.md` PASSED)
-Last activity: 2026-12-01 — Created and verified Phase 28 plans (`28-01`, `28-02`, `28-03`, `28-VALIDATION.md`)
+Phase: 28 (Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)) — Verified
+Plan: 3 of 3 in Phase 28
+Status: Verified (`28-VERIFICATION.md` PASSED)
+Last activity: 2026-12-01 — Executed and verified Phase 28 (`28-01` @ `23e083a`, `28-02` @ `3ed6bdd`, `28-03` @ `9c127d9`, `28-VERIFICATION.md` PASSED)
 
-Progress: [███████░░░] 71%
+Progress: [█████████░] 86%
 
 ## Performance Metrics
 
@@ -66,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-01T23:18:00Z
-Stopped at: Phase 28 plans created and verified (28-01, 28-02, 28-03, validation)
-Resume file: None — Run /gsd-execute-phase 28 next
+Last session: 2026-12-02T01:36:00Z
+Stopped at: Phase 28 executed and verified (28-01..03, 28-VERIFICATION.md PASSED at 9c127d9)
+Resume file: None — Run /gsd-verify-work 28 next

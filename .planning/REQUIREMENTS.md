@@ -41,8 +41,8 @@
 
 ### Declarative Capabilities & Smart Routing — vSR-Inspired (`Phases 28–29`)
 
-- [ ] **ROUTE-06**: Single declarative `reasoning_families` / capability table consolidating per-family effort levels (closing Meta effort bypass in `routing/core.py` & OpenAI family drift between `resolve.py` and `cost_context.py`), separate image vs document modality flags, streaming-tool support, and context windows across `model/model_capabilities.py`, `model/model_switch.py`, `model/resolve.py`, and `routing/core.py`
-- [ ] **ROUTE-07**: Zero-file-read `inspect_turn_attachments()` in `dispatch/attachments.py` + `agent.messages` token-fit check via `window_for()` deterministically pre-filtering candidates *before* `build_model_question()`, keeping `ask_text` unmodified and `prepare_turn_prompt()` post-routing as the authoritative media gate
+- [x] **ROUTE-06**: Single declarative `reasoning_families` / capability table consolidating per-family effort levels (closing Meta effort bypass in `routing/core.py` & OpenAI family drift between `resolve.py` and `cost_context.py`), separate image vs document modality flags, streaming-tool support, and context windows across `model/model_capabilities.py`, `model/model_switch.py`, `model/resolve.py`, and `routing/core.py`
+- [x] **ROUTE-07**: Zero-file-read `inspect_turn_attachments()` in `dispatch/attachments.py` + `agent.messages` token-fit check via `window_for()` deterministically pre-filtering candidates *before* `build_model_question()`, keeping `ask_text` unmodified and `prepare_turn_prompt()` post-routing as the authoritative media gate
 - [ ] **ROUTE-08**: SAAR prefix-cache-aware economics in `routing/core.py:gate_model()` and `routing/questions.py:route_cost_delta()` using `cache_prices_for()`, `estimate_messages_tokens(agent.messages)`, and `last_turn_monotonic` TTL decay (cache-sticky near-ties favoring `current_model`, history-aware cost deltas, optional `switch_margin` hysteresis on warm contexts; restricted-module hygiene preserved)
 - [ ] **ROUTE-09**: Multi-turn `user_feedback` / escalation metadata (`prev_model`, `prev_effort`, `prev_turn_failed`, `consecutive_failures`) in `routing/questions.py:build_decision_state()` fed from loop state `st`, never sending chat history, tool results, or file contents
 - [ ] **ROUTE-10**: Unified 1-RTT multi-question (`pick_model` + canonical `pick_effort`) routing across all 5 `DecisionModel` engines with level snapping & fallback-to-2nd-call only for non-standard candidate level sets, plus per-question uncertainty handling in `routing/transports.py:decision_result_to_engine_result` so weak/uncertain effort on `llm` still routes when `pick_model` is confident
@@ -98,8 +98,8 @@
 | ROUTE-04 | Phase 27 | Complete (Phase 27) |
 | ROUTE-05 | Phase 27 | Complete (Phase 27) |
 | MODEL-10 | Phase 27 | Complete (Phase 27) |
-| ROUTE-06 | Phase 28 | Pending |
-| ROUTE-07 | Phase 28 | Pending |
+| ROUTE-06 | Phase 28 | Complete (`28-VERIFICATION.md` PASSED) |
+| ROUTE-07 | Phase 28 | Complete (`28-VERIFICATION.md` PASSED) |
 | ROUTE-08 | Phase 29 | Pending |
 | ROUTE-09 | Phase 29 | Pending |
 | ROUTE-10 | Phase 29 | Pending |

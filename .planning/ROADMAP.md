@@ -155,11 +155,11 @@ Plans:
   2. Zero-file-read `inspect_turn_attachments()` in `dispatch/attachments.py` detects image/document tokens and estimates `@file` text tokens via extension + `os.stat` without altering `ask_text` or weakening post-routing `prepare_turn_prompt()` enforcement.
   3. Before building `pick_model`, candidates unable to serve detected attachment modalities or fit `estimate_messages_tokens(agent.messages) + ask/attachment estimate` within `window_for()` are excluded deterministically (holding cleanly with a clear reason if zero candidates remain viable).
 
-**Plans**: 3 plans (`28-PLAN-CHECK.md` PASSED)
+**Plans**: 3/3 plans complete (`28-VERIFICATION.md` PASSED)
 
-- [ ] [28-01-PLAN.md](phases/28-declarative-capabilities-hard-pre-filtering/28-01-PLAN.md) — Wave 1 (`ROUTE-06`, `D-01`): Declarative capability table (`REASONING_FAMILIES`, `OPENAI_PREFIX_EFFORT_SPECS`, `META_EFFORT_SPEC`, split `images`/`documents`, `NO_STREAMING_TOOLS_RULES`), expanded `model-capabilities.yaml` schema (`images`, `documents`, `effort_levels`), `supports_images`/`supports_documents`/`declared_effort_levels`, split `convert_history()`, and `cost/cost_context.py` `MODEL_LIMITS` alignment
-- [ ] [28-02-PLAN.md](phases/28-declarative-capabilities-hard-pre-filtering/28-02-PLAN.md) — Wave 1 (`ROUTE-07`, `D-02`): Zero-file-read `TurnAttachmentSignals` & `inspect_turn_attachments()` in `dispatch/attachments.py` reusing confinement/symlink/policy checks + `os.lstat` (`st.st_size // 4`)
-- [ ] [28-03-PLAN.md](phases/28-declarative-capabilities-hard-pre-filtering/28-03-PLAN.md) — Wave 2 (`ROUTE-06`, `ROUTE-07`, `D-01`, `D-03`..`D-05`): Meta effort bypass closure, `RoutingTurnSignals` & deterministic pre-filtering (`80%` `AUTO_COMPACT_PCT` + modality, 1-survivor single-candidate & 0-survivor `"filter"` hold), split `prepare_turn_prompt()` / `fork_btw_history()`, main/`/btw` signal wiring, `docs/ROUTING.md` sync, and full CI gates
+- [x] [28-01-PLAN.md](phases/28-declarative-capabilities-hard-pre-filtering/28-01-PLAN.md) — Wave 1 (`ROUTE-06`, `D-01`): Declarative capability table (`REASONING_FAMILIES`, `OPENAI_PREFIX_EFFORT_SPECS`, `META_EFFORT_SPEC`, split `images`/`documents`, `NO_STREAMING_TOOLS_RULES`), expanded `model-capabilities.yaml` schema (`images`, `documents`, `effort_levels`), `supports_images`/`supports_documents`/`declared_effort_levels`, split `convert_history()`, and `cost/cost_context.py` `MODEL_LIMITS` alignment (`23e083a`)
+- [x] [28-02-PLAN.md](phases/28-declarative-capabilities-hard-pre-filtering/28-02-PLAN.md) — Wave 1 (`ROUTE-07`, `D-02`): Zero-file-read `TurnAttachmentSignals` & `inspect_turn_attachments()` in `dispatch/attachments.py` reusing confinement/symlink/policy checks + `os.lstat` (`st.st_size // 4`) (`3ed6bdd`)
+- [x] [28-03-PLAN.md](phases/28-declarative-capabilities-hard-pre-filtering/28-03-PLAN.md) — Wave 2 (`ROUTE-06`, `ROUTE-07`, `D-01`, `D-03`..`D-05`): Meta effort bypass closure, `RoutingTurnSignals` & deterministic pre-filtering (`80%` `AUTO_COMPACT_PCT` + modality, 1-survivor single-candidate & 0-survivor `"filter"` hold), split `prepare_turn_prompt()` / `fork_btw_history()`, main/`/btw` signal wiring, `docs/ROUTING.md` sync, and full CI gates (`9c127d9`)
 
 ---
 
@@ -189,5 +189,5 @@ Plans:
 | 25.1. Strands Ecosystem Upgrade & Dependency Consolidation | 2/2 | Complete | 2026-11-30 |
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 2/2 | Complete | 2026-12-01 |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 3/3 | Complete | 2026-12-01 |
-| 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 0/3 | Planned | - |
+| 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 3/3 | Verified | 2026-12-01 |
 | 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/? | Not started | - |
