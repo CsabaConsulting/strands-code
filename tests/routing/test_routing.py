@@ -4411,3 +4411,261 @@ class TestPhase29Unified1RttRouting:
             and pick.effort == "high"
             and pick.effort_confidence is None
         )
+
+
+class TestPhase29NyquistEdgeCoverage:
+    def test_is_warm_prefix_cache_exact_zero_and_non_finite_rejected(self):
+        from strands_code_cli.routing.questions import is_warm_prefix_cache
+
+        assert is_warm_prefix_cache(1000.0, 4096, now=1000.0) is True
+        assert is_warm_prefix_cache(float("nan"), 10_000, now=1000.0) is False
+        assert is_warm_prefix_cache(float("inf"), 10_000, now=1000.0) is False
+        assert is_warm_prefix_cache(float("-inf"), 10_000, now=1000.0) is False
+
+    def test_route_cost_delta_warm_unpriced_returns_na(self, monkeypatch):
+        import strands_code_cli.cost.cost_context as cost_context
+        from strands_code_cli.routing.questions import route_cost_delta
+
+        monkeypatch.setattr(cost_context, "price_for", lambda *_a, **_kw: None)
+        monkeypatch.setattr(cost_context, "cache_prices_for", lambda *_a, **_kw: None)
+        assert (
+            route_cost_delta(
+                "unpriced/a", "unpriced/b", "fix", context_tokens=60_000, warm=True
+            )
+            == "n/a"
+        )
+
+    def test_saar_3rd_place_tie_and_switch_margin_holds_when_current_is_top(
+        self, monkeypatch
+    ):
+        import strands_code_cli.cost.cost_context as cost_context
+        import strands_code_cli.routing.core as routing_mod
+
+        opus = "anthropic/claude-opus-4-6"
+        rates = {
+            HAIKU: (1.0, 0.1, 1.25, 5.0),
+            SONNET: (3.0, 0.3, 3.75, 15.0),
+            opus: (15.0, 1.5, 18.75, 75.0),
+            NOVA_MICRO: (0.035, 0.0035, 0.035, 0.14),
+        }
+        monkeypatch.setattr(
+            cost_context,
+            "price_for",
+            lambda mid, _r=None: (rates[mid][0], rates[mid][3]),
+        )
+        monkeypatch.setattr(routing_mod, "price_for", cost_context.price_for)
+        monkeypatch.setattr(
+            cost_context, "cache_prices_for", lambda mid, _r=None: rates.get(mid)
+        )
+
+        # 3rd-place warm current_model within tie_margin wins via warm cache read.
+        strat_3way = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=opus, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+            ],
+            confidence_threshold=0.3,
+            tie_margin=0.05,
+        )
+        ans_3way = _answer(HAIKU, {HAIKU: 0.36, opus: 0.33, SONNET: 0.31})
+        win3, tb3, det3 = gate_model(
+            ans_3way, strat_3way, current_model=SONNET, context_tokens=60_000, warm=True
+        )
+        assert (win3, tb3) == (SONNET, True)
+        assert det3 == f"tie 36% vs 31% → {SONNET} (warm cache)"
+
+        # When switch_margin > 0.0 and top == current_model, never tie-break to cheaper 2nd.
+        strat_top = _strategy(
+            candidates=[
+                RoutingCandidate(id=SONNET, levels=["low"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            confidence_threshold=0.5,
+            tie_margin=0.05,
+            switch_margin=0.15,
+        )
+        ans_top = _answer(SONNET, {SONNET: 0.52, NOVA_MICRO: 0.48})
+        assert gate_model(
+            ans_top, strat_top, current_model=SONNET, context_tokens=60_000, warm=True
+        ) == (SONNET, False, "")
+
+    def test_gate_model_confidence_threshold_precedes_switch_margin(self):
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+            ],
+            confidence_threshold=0.62,
+            switch_margin=0.15,
+        )
+        ans = _answer(SONNET, {SONNET: 0.50, HAIKU: 0.45})
+        assert gate_model(
+            ans, strat, current_model=HAIKU, context_tokens=60_000, warm=True
+        ) == (None, False, "confidence 50% < 62%")
+
+    def test_build_decision_state_empty_prev_effort_and_single_candidate_signals(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+        from strands_code_cli.routing.core import RoutingTurnSignals
+
+        state_empty = build_decision_state(
+            ask="retry",
+            directives="d",
+            side=False,
+            prev_model=HAIKU,
+            prev_effort="",
+            prev_turn_failed=True,
+            consecutive_failures=1,
+        )
+        assert state_empty["prev_effort"] is None
+
+        seen_states: list[dict[str, Any]] = []
+
+        def _fake_openrouter(*, state, **_kw):
+            seen_states.append(state)
+            return EngineResult(answers={"pick_effort": _answer("high", {"high": 1.0})})
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_openrouter)
+        single = _strategy(
+            candidates=[RoutingCandidate(id=HAIKU, levels=["low", "high"])]
+        )
+        pick, _, _, _ = decide(
+            single,
+            current_model=HAIKU,
+            side=False,
+            ask="retry",
+            signals=RoutingTurnSignals(
+                prev_model=HAIKU,
+                prev_effort="low",
+                prev_turn_failed=True,
+                consecutive_failures=2,
+            ),
+        )
+        assert pick is not None and pick.effort == "high"
+        assert seen_states[0]["prev_model"] == HAIKU
+        assert seen_states[0]["consecutive_failures"] == 2
+
+    def test_snap_unranked_only_and_custom_only_union_omits_pick_effort(self):
+        from strands_code_cli.routing.questions import (
+            ordered_union_effort_levels,
+            snap_effort_choice,
+        )
+
+        assert snap_effort_choice("medium", ["auto"]) is None
+        assert (
+            ordered_union_effort_levels(
+                [RoutingCandidate(id=HAIKU, levels=["turbo", "eco"])]
+            )
+            == []
+        )
+
+    def test_1rtt_llm_uncertain_call2_valid_and_unsupported_safe_default_holds(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            engine=RoutingEngine(order=["llm"], llm_model="openai/gpt-4o-mini"),
+        )
+        calls: list[dict[str, Any]] = []
+
+        def _unc_then_valid(*, questions, **_kw):
+            calls.append(questions)
+            if "pick_model" in questions:
+                return EngineResult(
+                    answers={
+                        "pick_model": {"type": "llm_choice", "choice": HAIKU},
+                        "pick_effort": {"type": "uncertain", "reason": "unsure"},
+                    }
+                )
+            return EngineResult(
+                answers={"pick_effort": {"type": "llm_choice", "choice": "high"}}
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_llm", _unc_then_valid)
+        pick, eng, _, detail = decide(strat, current_model=SONNET, side=False, ask="hi")
+        assert len(calls) == 2 and eng == "llm" and detail == ""
+        assert pick is not None and pick.effort == "high"
+
+        # When all levels on the picked non-reasoning candidate fail validate_routed_effort,
+        # _safe_default_effort returns None and decide() holds cleanly.
+        strat_bad = _strategy(
+            candidates=[
+                RoutingCandidate(id=NOVA_MICRO, levels=["low", "high"]),
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+            ],
+            engine=RoutingEngine(order=["llm"], llm_model="openai/gpt-4o-mini"),
+        )
+
+        def _double_unc_bad(*, questions, **_kw):
+            if "pick_model" in questions:
+                return EngineResult(
+                    answers={
+                        "pick_model": {"type": "llm_choice", "choice": NOVA_MICRO},
+                        "pick_effort": {"type": "uncertain", "reason": "unsure"},
+                    }
+                )
+            return EngineResult(answers=None, uncertain=True, error="still unsure")
+
+        monkeypatch.setattr(routing_mod, "decide_via_llm", _double_unc_bad)
+        held, held_eng, _, held_detail = decide(
+            strat_bad, current_model=SONNET, side=False, ask="hi"
+        )
+        assert held is None and held_eng == "llm" and held_detail == "llm uncertain"
+
+    def test_1rtt_calibrated_uncertain_effort_calls_2_and_holds_and_single_level_pick(
+        self, monkeypatch
+    ):
+        import strands_code_cli.routing.core as routing_mod
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+        calls: list[dict[str, Any]] = []
+
+        def _or_unc(*, questions, **_kw):
+            calls.append(questions)
+            if "pick_model" in questions:
+                return EngineResult(
+                    answers={
+                        "pick_model": _answer(HAIKU, {HAIKU: 0.9, NOVA_MICRO: 0.1}),
+                        "pick_effort": {"type": "uncertain", "reason": "unsure"},
+                    }
+                )
+            return EngineResult(answers=None, uncertain=True, error="still unsure")
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _or_unc)
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low", "high"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["off"]),
+            ]
+        )
+        held, eng, _, detail = decide(strat, current_model=SONNET, side=False, ask="hi")
+        assert len(calls) == 2
+        assert held is None and eng == "openrouter" and detail == "openrouter uncertain"
+
+        # Multi-candidate sends pick_effort (>1 survivor levels), but picking a 1-level
+        # candidate returns in 1 RTT without Call 2.
+        calls.clear()
+
+        def _pick_single(*, questions, **_kw):
+            calls.append(questions)
+            return EngineResult(
+                answers={
+                    "pick_model": _answer(NOVA_MICRO, {NOVA_MICRO: 0.9, HAIKU: 0.1}),
+                    "pick_effort": _answer("high", {"low": 0.2, "high": 0.8}),
+                }
+            )
+
+        monkeypatch.setattr(routing_mod, "decide_via_openrouter", _pick_single)
+        pick, _, _, _ = decide(strat, current_model=SONNET, side=False, ask="hi")
+        assert len(calls) == 1
+        assert set(calls[0]) == {"pick_model", "pick_effort"}
+        assert pick is not None and pick.model == NOVA_MICRO and pick.effort == "off"
+        assert pick.effort_confidence is None

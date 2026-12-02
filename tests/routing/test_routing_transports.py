@@ -1640,3 +1640,35 @@ class TestPhase29PerQuestionUnlistedAndUncertain:
             "pick_model": {"type": "llm_choice", "choice": "a/1"},
             "pick_effort": {"type": "uncertain", "reason": "ambiguous effort"},
         }
+
+    def test_bytes_allow_unlisted_fails_closed_and_empty_uncertain_reason_defaults(
+        self, monkeypatch
+    ):
+        _patch_httpx(
+            monkeypatch,
+            lambda _req: httpx.Response(200, json=_bundle_payload()),
+        )
+        dm = OpenRouterDecisionModel(api_key="or-secret", model_id="cheap/decider")
+        sdk_q, _ = build_sdk_questions_and_criteria(
+            _bundle_raw_questions(), uncertainty=False
+        )
+        with pytest.raises(StructuredOutputException):
+            asyncio.run(dm.ask("fix bug", sdk_q, allow_unlisted_choices=b"pick_effort"))
+
+        assert (
+            transports._question_allows_unlisted(b"pick_effort", "pick_effort") is False
+        )
+
+        dr_empty = DecisionResult(
+            answers={"pick_model": Uncertain(""), "pick_effort": "low"},
+            metadata=DecisionMetadata(latency_ms=8, model_id="m"),
+        )
+        er = decision_result_to_engine_result(
+            dr_empty,
+            raw_questions=_bundle_raw_questions(),
+            cost=None,
+            truncated=False,
+        )
+        assert er.answers is None
+        assert er.uncertain is True
+        assert er.error == "uncertain"

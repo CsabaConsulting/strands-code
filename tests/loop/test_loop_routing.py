@@ -2883,3 +2883,55 @@ class TestPhase29TurnOutcomeAndWarmRouting:
         assert seen_decide[0].prev_model == HAIKU
         assert seen_decide[0].consecutive_failures == 1
         assert seen_fmt[0][0] >= 4096 and seen_fmt[0][1] is True
+
+    def test_failed_model_switch_and_compact_leave_turn_outcome_untouched(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.history import RichHistory
+        from strands_code_cli.policy.mode import ModeState
+
+        index = SessionIndex(tmp_path / "index")
+        sid = index.mint()
+        agent = SimpleNamespace(
+            messages=[], model="sentinel", _active_effort="high", _session_manager=None
+        )
+        outcome = {
+            "last_turn_monotonic": 123.4,
+            "prev_model": SONNET,
+            "prev_effort": "high",
+            "prev_turn_failed": True,
+            "consecutive_failures": 2,
+        }
+        snapshot_before = dict(outcome)
+        monkeypatch.setattr(
+            loop_mod.loop_history_mod,
+            "apply_model_action",
+            lambda *a, **k: (None, "No matching model."),
+        )
+        out = loop_mod._handle_model_switch_action(
+            agent,
+            "model",
+            "bogus/model",
+            current_model=SONNET,
+            rich=RichHistory(),
+            index=index,
+            session_id=sid,
+            stash_path=None,
+            routing=None,
+            turn_outcome=outcome,
+        )
+        assert out == SONNET
+        assert outcome == snapshot_before
+
+        loop_mod._handle_reply_action(
+            agent,
+            "Compacted.",
+            ModeState(),
+            "/compact",
+            sid,
+            index,
+            RichHistory(),
+            None,
+            turn_outcome=outcome,
+        )
+        assert outcome == snapshot_before
