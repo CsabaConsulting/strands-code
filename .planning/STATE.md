@@ -4,12 +4,12 @@ milestone: v2.1
 current_phase: "29"
 current_phase_name: "Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)"
 current_plan: 3
-status: verified
-stopped_at: Phase 29 UAT complete (5/5 passed at b580381; UAT fix b580381)
-last_updated: "2026-12-02T07:07:00Z"
+status: archived
+stopped_at: Milestone v2.1 archived (tag v2.1)
+last_updated: "2026-12-02T07:51:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Completed Phase 29 UAT (5/5 passed; UAT fix b580381; 2,393 tests passing)
-state_head: b580381
+last_activity_desc: Archived Milestone v2.1 (Phases 24-29 + 25.1, 18/18 plans, 22/22 requirements, audit PASSED)
+state_head: 0f11649
 progress:
   total_phases: 7
   completed_phases: 7
@@ -21,18 +21,18 @@ progress:
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
+See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-01)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 29 UAT complete (`5/5` passed at `b580381`, `2,393` tests green) — ready for `/gsd-secure-phase 29`, `/gsd-validate-phase 29`, or `/gsd-complete-milestone`
+**Current focus:** Milestone `v2.1` complete & archived — ready for `/gsd-new-milestone`
 
 ## Current Position
 
-Milestone: `v2.1` (Stabilization & Smart Routing) — `7/7` phases verified (`22/22` requirements complete)
-Phase: 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — UAT Complete
+Milestone: `v2.1` (Stabilization & Smart Routing) — Archived (`v2.1`)
+Phase: 29 of 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — Complete
 Plan: 3 of 3 in Phase 29
-Status: Verified & UAT Complete (`29-VERIFICATION.md` PASSED, `29-UAT.md` `5/5` passed)
-Last activity: 2026-12-01 — Completed Phase 29 UAT (`5/5` passed; UAT fix `b580381`; `2,393` tests passing)
+Status: Archived
+Last activity: 2026-12-01 — Archived Milestone `v2.1` (`18/18` plans, `22/22` requirements, audit `PASSED`)
 
 Progress: [██████████] 100%
 
@@ -40,19 +40,13 @@ Progress: [██████████] 100%
 
 - `v1.0` shipped 2026-10-16: 12 phases, 41 plans, 129 tasks ([v1.0 Archive](MILESTONES.md))
 - `v2.0` shipped 2026-11-28: 13 phases, 43 plans, 89 tasks, `17/17` requirements, `2,189` default tests ([v2.0 Archive](MILESTONES.md))
+- `v2.1` shipped 2026-12-01: 7 phases (incl. `25.1`), 18 plans, 42 tasks, `22/22` requirements, `2,403` default tests ([v2.1 Archive](MILESTONES.md))
 
 ## Accumulated Context
 
 ### Decisions
 
-All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJECT.md) and [.planning/MILESTONES.md](MILESTONES.md).
-- **Phase 24 (`D-01`..`D-04`):** Closed all 6 policy, security, and symlink-boundary findings (`SEC-01`..`SEC-04`) across `policy/scope.py`, `policy/core.py`, `policy/codeact.py`, `platform_io.py`, `dispatch/attachments.py`, and `memory/memory_file.py`; archived `2026-11-29-fix-policy-security-bugs.md`.
-- **Phase 25 (`D-01`..`D-05`):** Closed all 16 loop, subagent, `/btw`, memory revise, cost/compaction/pricing, history conversion, and `SessionIndex` findings (`LOOP-07`, `LOOP-08`, `COST-03`, `HIST-01`, `SESS-02`); archived `2026-11-29-fix-loop-history-and-cost-bugs.md`.
-- **Phase 25.1 (`D-01`..`D-05`):** Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` + Dependabot `#23`–`#26` (including `openai 3.51.0`), strict `"manage_background_task"` rename (`#6528`), defense-in-depth signature stripping + `providerData` preservation (`#6608`), and keep `pydantic-monty==0.0.23` via upstream harness pin.
-- **Phase 26 (`D-01`..`D-05`):** Closed all 8 sandbox `box init`, skills marketplace/registry, and slash-dispatch findings (`SANDBOX-03`, `SKILL-05`, `DISP-01`) across `sandbox/{providers,render}.py`, `memory/{_github,skills,_lock}.py`, `dispatch/{skills_cmd,memory_cmd}.py`, `loop/{memory_review,core}.py`, and `docs/QUICKSTART.md` + `strands-agents/box v0.3.3` compatibility verification; archived `2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md`.
-- **Phase 27 (`D-01`..`D-05`):** Closed all 11 routing setup, same-model effort, and provider endpoint findings (`ROUTE-04`, `ROUTE-05`, `MODEL-10`) across `routing/{core,strategy,validate}.py`, `loop/{routing_hook,core,subagent}.py`, `dispatch/{route_setup,model_picker}.py`, `model/{credentials,resolve,provider_id,model_capabilities,discovery}.py`, `entry/{main,first_run}.py`, and `docs/{ROUTING,QUICKSTART}.md`; archived both Phase 27 todos (`27-VERIFICATION.md` PASSED).
-- **Phase 28 (`D-01`..`D-05`):** Locked single declarative capability table + `model-capabilities.yaml` (`images`/`documents`/`effort_levels`) + Meta bypass closure + `MODEL_LIMITS` OpenAI alignment (`D-01`), zero-file-read `inspect_turn_attachments()` (`D-02`), 80% `AUTO_COMPACT_PCT` + modality deterministic pre-filtering via `RoutingTurnSignals` (`D-03`), 1-survivor single-candidate & 0-survivor hold behavior (`D-04`), and context-only pre-filtering for `/btw` (`D-05`).
-- **Phase 29 (`D-01`..`D-05`):** Locked `<= 300s` + `>= 4,096`-token warm prefix-cache threshold (`D-01`), default-on SAAR cache-sticky tie-breaks & history-aware `route_cost_delta()` plus optional `switch_margin` defaulting to `0.0` (`D-02`), non-history `{prev_model, prev_effort, prev_turn_failed, consecutive_failures}` omitted on Turn 1 & read-only on `/btw` (`D-03`), ordered-union 1-RTT `pick_effort` with per-question `allow_unlisted` & level snapping across all 5 engines (`D-04`), and per-question `Uncertain` preservation on `llm` with 2nd-call fallback to safe candidate default (`D-05`).
+All `v1.0`, `v2.0`, and `v2.1` key decisions are archived in [.planning/PROJECT.md](PROJECT.md) and [.planning/MILESTONES.md](MILESTONES.md).
 
 ### Pending Todos
 
@@ -66,6 +60,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-02T07:07:00Z
-Stopped at: Phase 29 UAT complete (5/5 passed at b580381; UAT fix b580381)
-Resume file: None — Run /gsd-secure-phase 29, /gsd-validate-phase 29, or /gsd-complete-milestone next
+Last session: 2026-12-02T07:51:00Z
+Stopped at: Milestone v2.1 archived (tag v2.1)
+Resume file: None — Milestone v2.1 archived; run /gsd-new-milestone to start next milestone

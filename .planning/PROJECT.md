@@ -14,6 +14,8 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 
 **Shipped `v2.0` (2026-11-28, archived `v2.0`):** All 13 `v2.0` phases (43 plans across Phases 13–23, plus `v1.0` Phases 1–12) shipped end-to-end on `strands-agents >=1.66.0` & `strands-harness >=0.5.0`, delivering native multi-provider APIs (`bedrock`, `bedrock-mantle`, `google`, `openai`, `anthropic`, `meta`, `litellm`), `DecisionModel` routing, deny-first remote skills marketplaces, Strands Box Linux OS containment, crash-isolated Monty Rust Python VM (`pydantic-monty`), `/help` + `@file`/`/file` + `/review`, `strands-agents-evals` red-team & regression suite, and a strict 7-layer DAG (`import-linter` 5/5 contracts, `xenon --max-absolute B` `CC <= 10`, `2,189` default tests, `PASSED` milestone audit). See `.planning/MILESTONES.md`, `.planning/INVARIANTS.md`, and `.planning/codebase/`.
 
+**Shipped `v2.1` (2026-12-01, archived `v2.1`):** All 7 `v2.1` phases (18 plans across Phases 24–29 incl. inserted Phase 25.1; `22/22` requirements) burned down all 41 post-`v2.0` codebase bugs, upgraded lockstep to `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` (+ Dependabot `#23`–`#26`), unified provider endpoints & declarative model capabilities (`model/model_capabilities.py`), and delivered zero-file-read pre-filtering, SAAR prefix-cache economics, privacy-safe non-history escalation metadata, and 1-RTT joint `{pick_model, pick_effort}` routing across all 5 `DecisionModel` engines (`2,403` default tests, `5/5` `import-linter`, `xenon --max-absolute B`, `PASSED` milestone audit). See [.planning/MILESTONES.md](MILESTONES.md).
+
 ## Requirements
 
 ### Validated
@@ -53,13 +55,17 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 - ✓ **LOOP-06 / TOOL-05 / REVIEW-01**: Declarative `/help`, gitignore-confined `@file` / `/file` attachments (`"document"` conversion + 3-site `RejectCallerToolUseHook` CVE-2026-18830 guard), and read-only `/review` (`<untrusted_git_diff>`) — Phase 21
 - ✓ **EVAL-01**: Automated behavioral & Crescendo/GOAT/PAIR red-team suite on `strands-agents-evals >=1.10` under `scripts/evals/` & `tests/evals/` — Phase 22
 - ✓ **STRUCT-02 / CLEANUP-02**: Strict 7-layer DAG (`5` `import-linter` contracts), hard-split of 6 >1,500-LOC monoliths, `xenon --max-absolute B` (`CC <= 10`) repo-wide, `ContextManager` auto-compaction, `D-09` DRY leaves & doc/codebase-map resync — Phase 23
+- ✓ **SEC-01..SEC-04**: Policy exact-file scope isolation, strict read-only `git fetch` allowlist, unified `env -S<payload>` + POSIX assignment `[[deny]]` unwrapping across `codeact_shell` & `shell`, and symlink-boundary parity (`platform_io`, `@file` attachments, `scan_repo`) — Phase 24
+- ✓ **LOOP-07 / LOOP-08 / COST-03 / HIST-01 / SESS-02**: Parallel/nested subagent Monty cleanup, `/btw` subagent Ctrl-C cancel & exit ordering, memory `revise` + failed Plan guard, binary-safe token estimation & Bedrock alternation compaction, nested `toolResult` / forked media conversion & `#6608` reasoning parity, and `fcntl.flock` `SessionIndex` concurrency safety — Phase 25
+- ✓ **DEPS-01 / DEPS-02**: Lockstep `strands-agents >=1.68.0` / `strands-harness >=0.6.0` / `strands-agents-evals >=1.13.2` (`#6088`, `#6509`, `#6528`, `#6608`), Dependabot `#23`–`#26` (`pyyaml 6.0.4`, `pandas 3.1.2`, `import-linter 2.17`, `openai 3.61.0`), and documented `pydantic-monty==0.0.23` harness pin — Phase 25.1
+- ✓ **SANDBOX-03 / SKILL-05 / DISP-01**: Dynamic `openrouter` `LITELLM_API_KEY` egress ref & read-only cross-repo CLI venv in Strands Box, slash-containing GitHub `@ref` specs + containment-verified local skill removal + symlink drift message parity, and fail-soft slash `ValueError` handling — Phase 26
+- ✓ **ROUTE-04 / ROUTE-05 / MODEL-10**: Live same-model routed effort switching (`apply_switch`), `/route setup` `litellm/openrouter/` prefixing & `default_levels_for_model()`, strict `/route validate`, keyless `_openrouter_attempt` diagnostics, and unified `litellm/` gateway keys + `OPENAI_BASE_URL` `api_mode: chat` across all 5 active call sites + custom discovery — Phase 27
+- ✓ **ROUTE-06 / ROUTE-07**: Single declarative `model/model_capabilities.py` table (closing Meta effort bypass & OpenAI `MODEL_LIMITS` drift, split `images`/`documents`) + zero-file-read `inspect_turn_attachments()` & deterministic 80% context/modality pre-filtering — Phase 28
+- ✓ **ROUTE-08 / ROUTE-09 / ROUTE-10**: SAAR warm prefix-cache economics (`<= 300s` & `>= 4,096` tokens, hysteresis & `_MARGIN_EPS`), privacy-safe non-history `prev_*` escalation metadata, and unified 1-RTT `{pick_model, pick_effort}` routing with level snapping & per-question `Uncertain` preservation across all 5 engines — Phase 29
 
 ### Active
 
-**Milestone `v2.1 — Stabilization & Smart Routing` (Phases 24–29):**
-- Burn down all 41 verified codebase bugs across policy/security/symlinks (`Phase 24`), REPL/subagent/history/cost/session (`Phase 25`), Strands Box/skills/slash-dispatch (`Phase 26`), and `/route setup`/same-model effort/provider endpoints (`Phase 27`)
-- Add 5 vSR-inspired routing & effort intelligence upgrades: declarative capability/`reasoning_families` table & deterministic attachment/context pre-filtering (`Phase 28`), plus SAAR prefix-cache economics, privacy-safe multi-turn escalation metadata, and 1-RTT joint model+effort decisions (`Phase 29`)
-- See [.planning/REQUIREMENTS.md](REQUIREMENTS.md) and [.planning/ROADMAP.md](ROADMAP.md)
+None — run `/gsd-new-milestone` to define next milestone requirements (see `Future (v2.2+)` below and archived [v2.1 Requirements](milestones/v2.1-REQUIREMENTS.md)).
 
 ### Future (`v2.2+`)
 
@@ -83,7 +89,7 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 
 - Forked from `aws-samples/sample-strands-code-agent` (library); the CLI is new construction on top. Upstream remote configured for refreshes (byproduct-only PRs when mutually useful).
 - Direction and competitive analysis: `docs/competitive-gap-analysis.md`. Ecosystem v2 brief: `.planning/research/V2-ALIGNMENT.md`. Codebase map: `.planning/codebase/`.
-- `v1.0` shipped on `strands-harness 0.1.2` and `strands-agents 1.58.1` (`strands-agents>=0.1.0`, `strands-harness>=0.1`); `v2.0` targets `strands-agents >=1.66.0` & `strands-harness >=0.5.0` (package `0.6.0`). Both remain flagged Experimental upstream — keep wrappers thin.
+- `v1.0` shipped on `strands-harness 0.1.2` and `strands-agents 1.58.1` (`strands-agents>=0.1.0`, `strands-harness>=0.1`); `v2.0` moved to `strands-agents >=1.66.0` & `strands-harness >=0.5.0`; `v2.1` targets `strands-agents >=1.68.0`, `strands-harness >=0.6.0`, and `strands-agents-evals >=1.13.2` (with `pydantic-monty==0.0.23` pinned by harness). Both remain flagged Experimental upstream — keep wrappers thin.
 - Harness `context_manager` (`auto`/`agentic`/off) and presets cover context handling; `memory={"stores": [...]}` seam covers memory tiers, with local markdown the only backend (Hindsight and OpenViking evaluated and rejected in Phase 12).
 - `pyproject.toml` moved to package version `0.6.0` and `requires-python >=3.11` during `v2.0` convergence.
 
@@ -123,6 +129,10 @@ A single ask — spec it, build it, test it, open the PR — completes end to en
 | Scoped `D-05` revisit for external host-side Dogwood inside Strands Box | Allows deterministic OS-level `policy.dw` egress/temporal enforcement underneath Python HITL while keeping in-process CLI rules TOML+Python only | ✓ Good (Phase 19) |
 | Converge routing transports onto `DecisionModel` keeping `apply_model_action` | Reuses upstream `strands.decisions` transports while preserving `convert_history()`, `RichHistory`, `0.62`/`0.04` gating, and hold-on-failure | ✓ Good (Phase 17) |
 | Strict 7-layer DAG (`5` `import-linter` contracts) + `xenon --max-absolute B` | Eliminates inter/intra-package cycles, keeps all 6 monoliths hard-split with zero facades, and enforces `CC <= 10` across CLI, tests, and scripts | ✓ Good (Phase 23) |
+| Strict read-only `git fetch` allowlist + shared `env -S` unwrapping | Closes abbreviated `--upload=`/`+` refspec & bundled `env -S` `[[deny]]` bypasses identically across `codeact_shell` and `shell` | ✓ Good (Phase 24) |
+| Lockstep Strands `1.68.0`/`0.6.0` upgrade keeping `pydantic-monty==0.0.23` pin | Adopts `#6088`/`#6509`/`#6528`/`#6608` cleanly without fighting upstream `strands-harness` dependency metadata | ✓ Good (Phase 25.1) |
+| Declarative `model_capabilities.py` + zero-file-read pre-filtering | Single source of truth closes Meta effort bypass & `MODEL_LIMITS` drift while excluding impossible candidates before `DecisionModel` without reading file contents | ✓ Good (Phase 28) |
+| SAAR warm prefix-cache economics, privacy-safe `prev_*` escalation & 1-RTT routing | Cuts routing overhead to 1 RTT across all 5 engines while preserving prefix caches (`<= 300s`, `>= 4,096` tok), hysteresis (`_MARGIN_EPS`), and restricted-module privacy/hygiene | ✓ Good (Phase 29) |
 
 ## Evolution
 
@@ -142,4 +152,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-29 — Milestone v2.1 initialized (Phases 24–29)*
+*Last updated: 2026-12-01 — Milestone v2.1 shipped & archived (Phases 24–29)*
