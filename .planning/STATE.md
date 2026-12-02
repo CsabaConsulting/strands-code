@@ -1,15 +1,15 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.1
-current_phase: "28"
-current_phase_name: "Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)"
-current_plan: 3
-status: verified
-stopped_at: Phase 28 UAT complete (5/5 passed at a357699; UAT fixes 490534b & a357699)
-last_updated: "2026-12-02T04:44:00Z"
+current_phase: "29"
+current_phase_name: "Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)"
+current_plan: 0
+status: discussed
+stopped_at: Phase 29 context locked (29-CONTEXT.md D-01..D-05)
+last_updated: "2026-12-02T05:29:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Completed Phase 28 UAT (5/5 passed; UAT fixes 490534b & a357699; 2,352 tests passing)
-state_head: a357699
+last_activity_desc: Locked Phase 29 design decisions (29-CONTEXT.md D-01..D-05)
+state_head: bf843ff
 progress:
   total_phases: 7
   completed_phases: 6
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 28 UAT complete (`5/5` passed at `a357699`, `2,352` tests green) — ready for `/gsd-secure-phase 28`, `/gsd-validate-phase 28`, or `/gsd-discuss-phase 29`
+**Current focus:** Phase 29 context locked (`29-CONTEXT.md` `D-01`..`D-05`) — ready for `/gsd-plan-phase 29`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 28 (Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1)) — UAT Complete
-Plan: 3 of 3 in Phase 28
-Status: Verified & UAT Complete (`28-VERIFICATION.md` PASSED, `28-UAT.md` `5/5` passed)
-Last activity: 2026-12-01 — Completed Phase 28 UAT (`5/5` passed; UAT fixes `490534b` & `a357699`, `2,352` tests passing)
+Phase: 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — Discussed
+Plan: 0 of ? in Phase 29
+Status: Discussed (`29-CONTEXT.md` `D-01`..`D-05` locked)
+Last activity: 2026-12-01 — Locked Phase 29 design decisions (`29-CONTEXT.md` `D-01`..`D-05`)
 
 Progress: [█████████░] 86%
 
@@ -52,6 +52,7 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 - **Phase 26 (`D-01`..`D-05`):** Closed all 8 sandbox `box init`, skills marketplace/registry, and slash-dispatch findings (`SANDBOX-03`, `SKILL-05`, `DISP-01`) across `sandbox/{providers,render}.py`, `memory/{_github,skills,_lock}.py`, `dispatch/{skills_cmd,memory_cmd}.py`, `loop/{memory_review,core}.py`, and `docs/QUICKSTART.md` + `strands-agents/box v0.3.3` compatibility verification; archived `2026-11-29-fix-sandbox-skills-and-dispatch-bugs.md`.
 - **Phase 27 (`D-01`..`D-05`):** Closed all 11 routing setup, same-model effort, and provider endpoint findings (`ROUTE-04`, `ROUTE-05`, `MODEL-10`) across `routing/{core,strategy,validate}.py`, `loop/{routing_hook,core,subagent}.py`, `dispatch/{route_setup,model_picker}.py`, `model/{credentials,resolve,provider_id,model_capabilities,discovery}.py`, `entry/{main,first_run}.py`, and `docs/{ROUTING,QUICKSTART}.md`; archived both Phase 27 todos (`27-VERIFICATION.md` PASSED).
 - **Phase 28 (`D-01`..`D-05`):** Locked single declarative capability table + `model-capabilities.yaml` (`images`/`documents`/`effort_levels`) + Meta bypass closure + `MODEL_LIMITS` OpenAI alignment (`D-01`), zero-file-read `inspect_turn_attachments()` (`D-02`), 80% `AUTO_COMPACT_PCT` + modality deterministic pre-filtering via `RoutingTurnSignals` (`D-03`), 1-survivor single-candidate & 0-survivor hold behavior (`D-04`), and context-only pre-filtering for `/btw` (`D-05`).
+- **Phase 29 (`D-01`..`D-05`):** Locked `<= 300s` + `>= 4,096`-token warm prefix-cache threshold (`D-01`), default-on SAAR cache-sticky tie-breaks & history-aware `route_cost_delta()` plus optional `switch_margin` defaulting to `0.0` (`D-02`), non-history `{prev_model, prev_effort, prev_turn_failed, consecutive_failures}` omitted on Turn 1 & read-only on `/btw` (`D-03`), ordered-union 1-RTT `pick_effort` with per-question `allow_unlisted` & level snapping across all 5 engines (`D-04`), and per-question `Uncertain` preservation on `llm` with 2nd-call fallback to safe candidate default (`D-05`).
 
 ### Pending Todos
 
@@ -66,6 +67,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-02T04:44:00Z
-Stopped at: Phase 28 UAT complete (5/5 passed at a357699; UAT fixes 490534b & a357699)
-Resume file: None — Run /gsd-secure-phase 28, /gsd-validate-phase 28, or /gsd-discuss-phase 29 next
+Last session: 2026-12-02T05:29:00Z
+Stopped at: Phase 29 context locked (29-CONTEXT.md D-01..D-05)
+Resume file: None — Run /gsd-plan-phase 29 next
