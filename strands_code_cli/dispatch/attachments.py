@@ -693,11 +693,11 @@ def _stat_regular_within_bounds(
 
 def _classify_inspected_target(
     target: Path, total_bytes: int
-) -> tuple[bool, bool, int, int]:
+) -> tuple[bool, bool, int, int] | None:
     """Classify one resolved attachment via stat + suffix without opening file bytes."""
     bounded = _stat_regular_within_bounds(target, total_bytes)
     if bounded is None:
-        return (False, False, total_bytes, 0)
+        return None
     file_size, new_total = bounded
     suffix = target.suffix.lower()
     if suffix in IMAGE_EXT_FORMATS:
@@ -734,10 +734,11 @@ def _collect_inspected_signals(
         )
         if err is not None or target is None or target in seen:
             continue
+        classified = _classify_inspected_target(target, total_bytes)
+        if classified is None:
+            continue
         seen.add(target)
-        is_img, is_doc, total_bytes, tok_est = _classify_inspected_target(
-            target, total_bytes
-        )
+        is_img, is_doc, total_bytes, tok_est = classified
         has_images |= is_img
         has_documents |= is_doc
         text_tokens += tok_est

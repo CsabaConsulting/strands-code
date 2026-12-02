@@ -898,3 +898,34 @@ class TestInspectTurnAttachments:
             attachments.inspect_turn_attachments("check @ok.png", cwd=ws)
             == attachments.TurnAttachmentSignals()
         )
+
+    def test_inspect_skipped_dirs_and_oversized_do_not_consume_count_cap(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "fakehome"))
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        dir_refs = []
+        for idx in range(attachments.ATTACHMENT_MAX_COUNT):
+            (ws / f"dir_{idx}").mkdir()
+            dir_refs.append(f"@dir_{idx}")
+        oversized = ws / "oversized.txt"
+        with open(oversized, "wb") as handle:
+            handle.truncate(attachments.ATTACHMENT_MAX_FILE_BYTES + 1)
+        (ws / "café.PNG").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+        assert attachments.inspect_turn_attachments(
+            " ".join([*dir_refs, "@oversized.txt", "@café.PNG"]), cwd=ws
+        ) == attachments.TurnAttachmentSignals(has_images=True)
+
+        file_refs = []
+        for idx in range(attachments.ATTACHMENT_MAX_COUNT):
+            (ws / f"r{idx}.txt").write_bytes(b"1234")
+            file_refs.append(f"@r{idx}.txt")
+        assert attachments.inspect_turn_attachments(
+            " ".join([*file_refs, "@café.PNG"]), cwd=ws
+        ) == attachments.TurnAttachmentSignals(
+            has_images=False,
+            has_documents=False,
+            estimated_text_tokens=attachments.ATTACHMENT_MAX_COUNT,
+        )
