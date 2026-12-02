@@ -174,7 +174,11 @@ Plans:
   2. `build_decision_state()` carries lightweight non-history turn-outcome signals (`prev_model`, `prev_effort`, `prev_turn_failed`, `consecutive_failures`) so short correction/retry asks escalate appropriately without sending conversation transcripts, tool results, or file contents.
   3. Multi-candidate routing sends `pick_model` + canonical `pick_effort` in 1 RTT across all 5 `DecisionModel` engines (snapping/validating against the picked candidate's `levels`, falling back to a 2nd call only when needed for non-standard level sets, and handling per-question uncertainty on `llm` so uncertain effort does not discard a confident model pick), with `docs/ROUTING.md` and `README.md` resynced and all `v2.1` todos archived.
 
-**Plans**: TBD — run `/gsd-discuss-phase 29` or `/gsd-plan-phase 29`
+**Plans**: 3 plans (`29-PLAN-CHECK.md` PASSED)
+
+- [ ] [29-01-PLAN.md](phases/29-smart-routing-economics-escalation-1-rtt-decisions/29-01-PLAN.md) — Wave 1 (`ROUTE-08`, `ROUTE-09`, `D-01`..`D-03`): SAAR warm prefix-cache economics (`<= 300s` & `>= 4,096` tokens), cache-sticky `gate_model()`, optional `switch_margin`, history-aware `route_cost_delta()`, and privacy-safe `prev_*` escalation metadata across main turns & `/btw`
+- [ ] [29-02-PLAN.md](phases/29-smart-routing-economics-escalation-1-rtt-decisions/29-02-PLAN.md) — Wave 1 (`ROUTE-10`, `D-04`, `D-05`): Transport-level per-question `allow_unlisted_choices` (`frozenset({"pick_effort"})`, fail-closed on non-collections) and per-question `Uncertain` preservation in `decision_result_to_engine_result()`
+- [ ] [29-03-PLAN.md](phases/29-smart-routing-economics-escalation-1-rtt-decisions/29-03-PLAN.md) — Wave 2 (`ROUTE-10`, `D-01`..`D-05`): Unified 1-RTT `{pick_model, pick_effort}` across all 5 engines, canonical union & level snapping, scoped Call-2 / `llm` double-`Uncertain` fallback, legacy 2-RTT test migration, `docs/ROUTING.md` & `README.md` sync, todo archival, and full CI gates
 
 ---
 
@@ -190,4 +194,4 @@ Plans:
 | 26. Sandbox `box init`, Skills & Slash-Dispatch Hardening | 2/2 | Complete | 2026-12-01 |
 | 27. Routing Setup, Same-Model Effort & Provider Endpoint Fixes | 3/3 | Complete | 2026-12-01 |
 | 28. Declarative Capabilities & Hard Pre-Filtering (vSR #5 & #1) | 3/3 | Verified | 2026-12-01 |
-| 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/? | Not started | - |
+| 29. Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4) | 0/3 | Planned | - |

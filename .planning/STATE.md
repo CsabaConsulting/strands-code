@@ -4,16 +4,16 @@ milestone: v2.1
 current_phase: "29"
 current_phase_name: "Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)"
 current_plan: 0
-status: discussed
-stopped_at: Phase 29 context locked (29-CONTEXT.md D-01..D-05)
-last_updated: "2026-12-02T05:29:00Z"
+status: planned
+stopped_at: Phase 29 plans created and verified (29-01..03, 29-VALIDATION.md, 29-PLAN-CHECK.md PASSED)
+last_updated: "2026-12-02T05:47:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Locked Phase 29 design decisions (29-CONTEXT.md D-01..D-05)
-state_head: bf843ff
+last_activity_desc: Created and verified Phase 29 execution plans (29-01..03, 29-VALIDATION.md, 29-PLAN-CHECK.md PASSED)
+state_head: e104569
 progress:
   total_phases: 7
   completed_phases: 6
-  total_plans: 15
+  total_plans: 18
   completed_plans: 15
 ---
 
@@ -24,15 +24,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 29 context locked (`29-CONTEXT.md` `D-01`..`D-05`) — ready for `/gsd-plan-phase 29`
+**Current focus:** Phase 29 (3 plans verified, `29-PLAN-CHECK.md` PASSED) — ready for `/gsd-execute-phase 29`
 
 ## Current Position
 
 Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — Discussed
-Plan: 0 of ? in Phase 29
-Status: Discussed (`29-CONTEXT.md` `D-01`..`D-05` locked)
-Last activity: 2026-12-01 — Locked Phase 29 design decisions (`29-CONTEXT.md` `D-01`..`D-05`)
+Phase: 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — Planned
+Plan: 0 of 3 in Phase 29
+Status: Planned (`29-PLAN-CHECK.md` PASSED)
+Last activity: 2026-12-01 — Created and verified Phase 29 plans (`29-01`, `29-02`, `29-03`, `29-VALIDATION.md`)
 
 Progress: [█████████░] 86%
 
@@ -67,6 +67,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-02T05:29:00Z
-Stopped at: Phase 29 context locked (29-CONTEXT.md D-01..D-05)
-Resume file: None — Run /gsd-plan-phase 29 next
+Last session: 2026-12-02T05:47:00Z
+Stopped at: Phase 29 plans created and verified (29-01..03, 29-VALIDATION.md, 29-PLAN-CHECK.md PASSED)
+Resume file: None — Run /gsd-execute-phase 29 next
