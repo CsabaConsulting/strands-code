@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.1
 current_phase: "29"
 current_phase_name: "Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)"
-current_plan: 0
-status: planned
-stopped_at: Phase 29 plans created and verified (29-01..03, 29-VALIDATION.md, 29-PLAN-CHECK.md PASSED)
-last_updated: "2026-12-02T05:47:00Z"
+current_plan: 3
+status: verified
+stopped_at: Phase 29 executed and verified (29-01..03, 29-VERIFICATION.md PASSED at bd6776b)
+last_updated: "2026-12-02T06:21:00Z"
 last_activity: 2026-12-01
-last_activity_desc: Created and verified Phase 29 execution plans (29-01..03, 29-VALIDATION.md, 29-PLAN-CHECK.md PASSED)
-state_head: e104569
+last_activity_desc: Executed and verified Phase 29 (29-01 @ 35935b9, 29-02 @ 362fb63, 29-03 @ bd6776b, 29-VERIFICATION.md PASSED)
+state_head: bd6776b
 progress:
   total_phases: 7
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 18
-  completed_plans: 15
+  completed_plans: 18
 ---
 
 # Project State
@@ -24,17 +24,17 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-11-28)
 
 **Core value:** A single ask — spec it, build it, test it, open the PR — completes end to end without the user leaving the conversation.
-**Current focus:** Phase 29 (3 plans verified, `29-PLAN-CHECK.md` PASSED) — ready for `/gsd-execute-phase 29`
+**Current focus:** Phase 29 executed and verified (`29-VERIFICATION.md` PASSED at `bd6776b`) — ready for `/gsd-verify-work 29`
 
 ## Current Position
 
-Milestone: `v2.1` (Stabilization & Smart Routing) — Active (`Phases 24–29 + 25.1`, `22` requirements)
-Phase: 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — Planned
-Plan: 0 of 3 in Phase 29
-Status: Planned (`29-PLAN-CHECK.md` PASSED)
-Last activity: 2026-12-01 — Created and verified Phase 29 plans (`29-01`, `29-02`, `29-03`, `29-VALIDATION.md`)
+Milestone: `v2.1` (Stabilization & Smart Routing) — `7/7` phases verified (`22/22` requirements complete)
+Phase: 29 (Smart Routing Economics, Escalation & 1-RTT Decisions (vSR #2, #3, #4)) — Verified
+Plan: 3 of 3 in Phase 29
+Status: Verified (`29-VERIFICATION.md` PASSED)
+Last activity: 2026-12-01 — Executed and verified Phase 29 (`29-01` @ `35935b9`, `29-02` @ `362fb63`, `29-03` @ `bd6776b`, `29-VERIFICATION.md` PASSED; archived vSR todo)
 
-Progress: [█████████░] 86%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -56,7 +56,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ### Pending Todos
 
-- [vSR-inspired model routing and thinking effort enhancements](todos/pending/2026-11-29-vsr-inspired-routing-and-effort-enhancements.md) (`routing`, medium — modality/context pre-filtering, SAAR cache-stickiness, `user_feedback` escalation, 1-RTT joint decision, declarative capability table)
 - Monitor upstream issues `strands-agents/harness-sdk#6510` (`configure_gemini_for_model`), `#6521` (auto-retiring `build_meta_model`), and `#6522` (PR `#6525` — retire `configure_openai_for_model()` bridge in `strands_code_cli/model/resolve.py` once upstream `_openai_levels` releases, keeping `bedrock-mantle/openai.*` until upstream Mantle follow-up).
 - Track retireable bridge `strands_code_cli/loop/subagent.py` (upstream `strands-agents/harness-sdk` `build_default_subagent` live-model & consumer post-init hook enhancement) and `strands_code_cli/policy/diff_gate.py:make_safe_search_tool` (`aws-samples/sample-strands-code-agent`).
 - Track upstream `strands-agents/harness-sdk` `pydantic-monty==0.0.23` pin in `harness-py/pyproject.toml` — upgrade `pydantic-monty` (`1.7.0+`) once `strands-harness` lifts the pre-1.0 exact pin.
@@ -67,6 +66,6 @@ All `v1.0` and `v2.0` key decisions are archived in [.planning/PROJECT.md](PROJE
 
 ## Session Continuity
 
-Last session: 2026-12-02T05:47:00Z
-Stopped at: Phase 29 plans created and verified (29-01..03, 29-VALIDATION.md, 29-PLAN-CHECK.md PASSED)
-Resume file: None — Run /gsd-execute-phase 29 next
+Last session: 2026-12-02T06:21:00Z
+Stopped at: Phase 29 executed and verified (29-01..03, 29-VERIFICATION.md PASSED at bd6776b)
+Resume file: None — Run /gsd-verify-work 29 next
