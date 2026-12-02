@@ -3974,6 +3974,67 @@ class TestPhase29SaarEconomicsAndEscalationState:
             warm=True,
         ) == (SONNET, False, "")
 
+    def test_exact_decimal_margin_boundaries_resist_float_drift(self, monkeypatch):
+        import strands_code_cli.cost.cost_context as cost_context
+        import strands_code_cli.routing.core as routing_mod
+
+        rates = {
+            HAIKU: (1.0, 0.1, 1.25, 5.0),
+            SONNET: (3.0, 0.3, 3.75, 15.0),
+            NOVA_MICRO: (0.035, 0.0035, 0.035, 0.14),
+        }
+        monkeypatch.setattr(
+            cost_context,
+            "price_for",
+            lambda mid, _r=None: (
+                (rates[mid][0], rates[mid][3]) if mid in rates else None
+            ),
+        )
+        monkeypatch.setattr(routing_mod, "price_for", cost_context.price_for)
+        monkeypatch.setattr(
+            cost_context, "cache_prices_for", lambda mid, _r=None: rates.get(mid)
+        )
+
+        # 0.52 - 0.48 == 0.040000000000000036 in IEEE-754 float; still inside tie_margin=0.04.
+        tie_strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+            ],
+            confidence_threshold=0.5,
+            tie_margin=0.04,
+        )
+        tie_winner, tie_tb, tie_det = gate_model(
+            _answer(HAIKU, {HAIKU: 0.52, SONNET: 0.48}),
+            tie_strat,
+            current_model=SONNET,
+            context_tokens=60_000,
+            warm=True,
+        )
+        assert (tie_winner, tie_tb) == (SONNET, True)
+        assert "warm cache" in tie_det
+
+        # 0.62 - 0.32 == 0.30000000000000004 in IEEE-754 float; still inside switch_margin=0.30.
+        sm_strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            confidence_threshold=0.5,
+            tie_margin=0.04,
+            switch_margin=0.30,
+        )
+        sm_winner, sm_tb, sm_det = gate_model(
+            _answer(HAIKU, {HAIKU: 0.62, SONNET: 0.32, NOVA_MICRO: 0.06}),
+            sm_strat,
+            current_model=SONNET,
+            context_tokens=60_000,
+            warm=True,
+        )
+        assert (sm_winner, sm_tb) == (SONNET, False)
+        assert "warm cache sticky" in sm_det
+
     def test_build_decision_state_turn1_omission_and_bounds(self):
         turn1 = build_decision_state(
             ask="hello", directives="d", side=False, prev_model=None

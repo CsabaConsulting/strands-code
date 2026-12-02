@@ -255,6 +255,9 @@ def _effective_candidate_cost(
         return None
 
 
+_MARGIN_EPS = 1e-9
+
+
 def _warm_switch_margin_hold(
     ranked: list[tuple[str, float]],
     strategy: RoutingStrategy,
@@ -276,7 +279,7 @@ def _warm_switch_margin_hold(
     top, top_prob = ranked[0]
     if top == current_model:
         return None
-    if top_prob - current_prob <= strategy.switch_margin:
+    if top_prob - current_prob <= strategy.switch_margin + _MARGIN_EPS:
         return (
             current_model,
             False,
@@ -298,7 +301,7 @@ def _saar_challengers(
     challengers = [second]
     if warm_active and current_model and current_model not in (top, second):
         cur_prob = dict(ranked).get(current_model)
-        if cur_prob is not None and top_prob - cur_prob <= tie_margin:
+        if cur_prob is not None and top_prob - cur_prob <= tie_margin + _MARGIN_EPS:
             challengers.append(current_model)
     return challengers
 
@@ -345,7 +348,7 @@ def _saar_tie_winner(
 ) -> tuple[str, bool, str]:
     """Resolve near-ties using SAAR warm cache read/write economics (D-02)."""
     top, top_prob = ranked[0]
-    if len(ranked) == 1 or top_prob - ranked[1][1] > strategy.tie_margin:
+    if len(ranked) == 1 or top_prob - ranked[1][1] > strategy.tie_margin + _MARGIN_EPS:
         return (top, False, "")
     warm_active = _is_warm_saar(warm, context_tokens)
     if warm_active and strategy.switch_margin > 0.0 and top == current_model:
