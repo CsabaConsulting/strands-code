@@ -423,7 +423,11 @@ def declared_effort_levels(model_id: str) -> tuple[str, ...] | None:
         spec = openai_effort_spec(tail)
         return spec.levels if spec is not None else None
     if _provider_of(normalized) == "meta":
-        return META_EFFORT_SPEC.levels
+        return (
+            META_EFFORT_SPEC.levels
+            if _is_meta_chat_model(_base_key(normalized))
+            else ()
+        )
     return None
 
 

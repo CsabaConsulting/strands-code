@@ -2033,5 +2033,10 @@ def test_openai_model_limits_parity(monkeypatch):
         "openai/gpt-5.5",
     ):
         assert cost_context.window_for(model_id) == 400_000, model_id
-    for model_id in ("openai/gpt-5.4", "openai/gpt-5.4-pro", "openai/gpt-5.6-terra"):
+    for model_id in (
+        "openai/gpt-5.4",
+        "openai/gpt-5.4-pro",
+        "openai/gpt-5.6",
+        "openai/gpt-5.6-terra",
+    ):
         assert cost_context.window_for(model_id) == 1_050_000, model_id

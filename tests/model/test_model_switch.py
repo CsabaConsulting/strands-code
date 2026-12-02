@@ -6647,6 +6647,8 @@ class TestPhase28SplitModalitiesAndDeclaredEffort:
             "max",
         )
         assert declared_effort_levels("openai/gpt-4o") == ()
+        assert declared_effort_levels("meta/llama-3-8b") == ()
+        assert declared_effort_levels("meta/muse-embedding") == ()
         assert declared_effort_levels("anthropic/claude-sonnet-4-6") is None
 
     def test_convert_history_splits_image_and_document_blocks(self):
