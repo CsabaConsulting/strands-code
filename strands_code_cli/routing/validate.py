@@ -19,6 +19,7 @@ from strands_code_cli.routing.strategy import (
     _TOP_LEVEL_KEYS,
     _VALID_ORDER_ENGINES,
     DEFAULT_CONFIDENCE_THRESHOLD,
+    DEFAULT_SWITCH_MARGIN,
     DEFAULT_TIE_MARGIN,
     MAX_CANDIDATES,
     NATIVE_JEV_PIN,
@@ -393,6 +394,7 @@ def _validate_knobs(data: dict[str, Any], lines: list[str]) -> bool:
     for knob, default in (
         ("tie_margin", DEFAULT_TIE_MARGIN),
         ("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD),
+        ("switch_margin", DEFAULT_SWITCH_MARGIN),
     ):
         raw_knob = data.get(knob)
         if raw_knob is None:

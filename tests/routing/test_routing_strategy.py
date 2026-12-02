@@ -1367,18 +1367,22 @@ class TestRouteValidate:
         text = report.format()
         assert "tie_margin: 0.04 (default)" in text
         assert "confidence_threshold: 0.62 (default)" in text
+        assert "switch_margin: 0.0 (default)" in text
 
     def test_explicit_knobs_reported(self, tmp_path):
         _seed_decision_ids(tmp_path, ["cheap/decider"])
         path = _write(
             tmp_path / "repo.yaml",
-            _valid_strategy_yaml(extra="tie_margin: 0.1\nconfidence_threshold: 0.6\n"),
+            _valid_strategy_yaml(
+                extra="tie_margin: 0.1\nconfidence_threshold: 0.6\nswitch_margin: 0.05\n"
+            ),
         )
         report = validate_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
         assert report.valid is True
         text = report.format()
         assert "tie_margin: 0.1" in text
         assert "confidence_threshold: 0.6" in text
+        assert "switch_margin: 0.05" in text
         assert "(default)" not in text
 
     def test_criteria_wrong_type_fails_with_fix(self, tmp_path):
@@ -2181,3 +2185,71 @@ class TestPhase27RouteValidateAndDedup:
             ),
         )
         assert routing_strategy_mod.chain_skip_notes(strategy) == []
+
+
+class TestPhase29SwitchMarginSchemaAndValidation:
+    @pytest.fixture(autouse=True)
+    def _empty_cache(self, tmp_path, monkeypatch):
+        cache = tmp_path / "cache"
+        cache.mkdir(exist_ok=True)
+        monkeypatch.setenv("STRANDS_CODE_CACHE_DIR", str(cache))
+
+    def test_switch_margin_default_and_valid_parse(self, tmp_path):
+        default_path = _write(tmp_path / "default.yaml", _valid_strategy_yaml())
+        default_loaded = load_strategy(
+            global_path=tmp_path / "absent.yaml", repo_path=default_path
+        )
+        assert default_loaded is not None
+        assert default_loaded.switch_margin == 0.0
+
+        explicit_path = _write(
+            tmp_path / "explicit.yaml",
+            _valid_strategy_yaml(extra="switch_margin: 0.15\n"),
+        )
+        explicit_loaded = load_strategy(
+            global_path=tmp_path / "absent.yaml", repo_path=explicit_path
+        )
+        assert explicit_loaded is not None
+        assert explicit_loaded.switch_margin == 0.15
+
+    @pytest.mark.parametrize("raw_val", ["true", "wide", "-0.1", "1.5", ".nan"])
+    def test_switch_margin_invalid_warns_and_defaults(self, tmp_path, caplog, raw_val):
+        import logging
+
+        path = _write(
+            tmp_path / "bad.yaml",
+            _valid_strategy_yaml(extra=f"switch_margin: {raw_val}\n"),
+        )
+        with caplog.at_level(
+            logging.WARNING, logger="strands_code_cli.routing.strategy"
+        ):
+            loaded = load_strategy(global_path=tmp_path / "absent.yaml", repo_path=path)
+        assert loaded is not None
+        assert loaded.switch_margin == 0.0
+        assert "switch_margin" in caplog.text
+
+    def test_validate_strategy_switch_margin_pass_and_fail(self, tmp_path):
+        _seed_decision_ids(tmp_path, ["cheap/decider"])
+        good_path = _write(
+            tmp_path / "good.yaml",
+            _valid_strategy_yaml(extra="switch_margin: 0.2\n"),
+        )
+        good_report = validate_strategy(
+            global_path=tmp_path / "absent.yaml", repo_path=good_path
+        )
+        assert good_report.valid is True
+        assert "switch_margin: 0.2" in good_report.format()
+
+        for extra, expected in (
+            ("switch_margin: 1.2\n", "switch_margin: INVALID — 1.2 is outside 0..1"),
+            ("switch_margin: true\n", "switch_margin: INVALID — True is not a number"),
+            ("switch_margin: bad\n", "switch_margin: INVALID — 'bad' is not a number"),
+        ):
+            bad_path = _write(tmp_path / "bad.yaml", _valid_strategy_yaml(extra=extra))
+            bad_report = validate_strategy(
+                global_path=tmp_path / "absent.yaml", repo_path=bad_path
+            )
+            assert bad_report.valid is False
+            text = bad_report.format()
+            assert expected in text
+            assert "fix: set switch_margin to a number between 0 and 1" in text

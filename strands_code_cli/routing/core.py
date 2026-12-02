@@ -7,7 +7,12 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from strands_code_cli.cost.cost_context import AUTO_COMPACT_PCT, price_for, window_for
+from strands_code_cli.cost.cost_context import (
+    AUTO_COMPACT_PCT,
+    cost_for,
+    price_for,
+    window_for,
+)
 from strands_code_cli.model.model_switch import (
     declared_effort_levels,
     normalize_model_ref,
@@ -18,6 +23,7 @@ from strands_code_cli.model.model_switch import (
 from strands_code_cli.routing import transports as _transports
 from strands_code_cli.routing import validate as _validate
 from strands_code_cli.routing.questions import (
+    WARM_CACHE_MIN_TOKENS,
     build_decision_state,
     build_effort_question,
     build_model_question,
@@ -210,8 +216,170 @@ def _price_total(model_id: str) -> float | None:
     return prices[0] + prices[1]
 
 
+def _is_warm_saar(warm: bool, context_tokens: int) -> bool:
+    """Return True when warm SAAR prefix-cache economics apply (D-01)."""
+    return warm and context_tokens >= WARM_CACHE_MIN_TOKENS
+
+
+def _effective_candidate_cost(
+    model_id: str,
+    *,
+    current_model: str | None,
+    context_tokens: int,
+    warm: bool,
+) -> float | None:
+    """Warm cache read/write turn USD cost when warm, else catalog price (D-02)."""
+    if not _is_warm_saar(warm, context_tokens):
+        return _price_total(model_id)
+    ask_tok = 256
+    try:
+        if model_id == current_model:
+            return cost_for(
+                context_tokens + ask_tok,
+                ask_tok,
+                model_id,
+                cache_read_tokens=context_tokens,
+            )
+        return cost_for(
+            context_tokens + ask_tok,
+            ask_tok,
+            model_id,
+            cache_write_tokens=context_tokens,
+        )
+    except Exception:
+        return None
+
+
+def _warm_switch_margin_hold(
+    ranked: list[tuple[str, float]],
+    strategy: RoutingStrategy,
+    *,
+    current_model: str | None,
+    warm: bool,
+    context_tokens: int,
+) -> tuple[str | None, bool, str] | None:
+    """Hold current_model on warm sessions unless top_prob leads by > switch_margin."""
+    if (
+        not _is_warm_saar(warm, context_tokens)
+        or strategy.switch_margin <= 0.0
+        or not current_model
+    ):
+        return None
+    current_prob = dict(ranked).get(current_model)
+    if current_prob is None:
+        return None
+    top, top_prob = ranked[0]
+    if top == current_model:
+        return None
+    if top_prob - current_prob <= strategy.switch_margin:
+        return (
+            current_model,
+            False,
+            f"warm cache sticky ({top} {top_prob:.0%} vs {current_model} {current_prob:.0%}, margin {strategy.switch_margin:.0%})",
+        )
+    return None
+
+
+def _saar_challengers(
+    ranked: list[tuple[str, float]],
+    tie_margin: float,
+    *,
+    current_model: str | None,
+    warm_active: bool,
+) -> list[str]:
+    """Return tie-break challengers: second place plus warm current_model if near-tie."""
+    top, top_prob = ranked[0]
+    second = ranked[1][0]
+    challengers = [second]
+    if warm_active and current_model and current_model not in (top, second):
+        cur_prob = dict(ranked).get(current_model)
+        if cur_prob is not None and top_prob - cur_prob <= tie_margin:
+            challengers.append(current_model)
+    return challengers
+
+
+def _cheaper_challenger(
+    challengers: list[str],
+    top_cost: float,
+    *,
+    current_model: str | None,
+    context_tokens: int,
+    warm: bool,
+) -> str | None:
+    """Return the strictly cheapest challenger below top_cost, else None."""
+    best_cand: str | None = None
+    best_cost = top_cost
+    for cand in challengers:
+        cost = _effective_candidate_cost(
+            cand,
+            current_model=current_model,
+            context_tokens=context_tokens,
+            warm=warm,
+        )
+        if cost is not None and cost < best_cost:
+            best_cand, best_cost = cand, cost
+    return best_cand
+
+
+def _tie_reason_tag(
+    winner: str, *, current_model: str | None, warm_active: bool
+) -> str:
+    """Return tie-break tag ('warm cache' vs 'cheaper')."""
+    if warm_active and winner == current_model:
+        return "warm cache"
+    return "cheaper"
+
+
+def _saar_tie_winner(
+    ranked: list[tuple[str, float]],
+    strategy: RoutingStrategy,
+    *,
+    current_model: str | None,
+    context_tokens: int,
+    warm: bool,
+) -> tuple[str, bool, str]:
+    """Resolve near-ties using SAAR warm cache read/write economics (D-02)."""
+    top, top_prob = ranked[0]
+    if len(ranked) == 1 or top_prob - ranked[1][1] > strategy.tie_margin:
+        return (top, False, "")
+    warm_active = _is_warm_saar(warm, context_tokens)
+    if warm_active and strategy.switch_margin > 0.0 and top == current_model:
+        return (top, False, "")
+    top_cost = _effective_candidate_cost(
+        top,
+        current_model=current_model,
+        context_tokens=context_tokens,
+        warm=warm,
+    )
+    if top_cost is None:
+        return (top, False, "")
+    challengers = _saar_challengers(
+        ranked,
+        strategy.tie_margin,
+        current_model=current_model,
+        warm_active=warm_active,
+    )
+    winner = _cheaper_challenger(
+        challengers,
+        top_cost,
+        current_model=current_model,
+        context_tokens=context_tokens,
+        warm=warm,
+    )
+    if winner is None:
+        return (top, False, "")
+    win_prob = dict(ranked)[winner]
+    tag = _tie_reason_tag(winner, current_model=current_model, warm_active=warm_active)
+    return (winner, True, f"tie {top_prob:.0%} vs {win_prob:.0%} → {winner} ({tag})")
+
+
 def gate_model(
-    answer: dict[str, Any], strategy: RoutingStrategy
+    answer: dict[str, Any],
+    strategy: RoutingStrategy,
+    *,
+    current_model: str | None = None,
+    context_tokens: int = 0,
+    warm: bool = False,
 ) -> tuple[str | None, bool, str]:
     """Gate one validated model table: (model|None, tie_break, detail)."""
     ranked = sorted(
@@ -224,19 +392,21 @@ def gate_model(
             False,
             f"confidence {top_prob:.0%} < {strategy.confidence_threshold:.0%}",
         )
-    if len(ranked) == 1:
-        return (top, False, "")
-    second, second_prob = ranked[1]
-    if top_prob - second_prob > strategy.tie_margin:
-        return (top, False, "")
-    top_price = _price_total(top)
-    second_price = _price_total(second)
-    if top_price is None or second_price is None or second_price >= top_price:
-        return (top, False, "")
-    return (
-        second,
-        True,
-        f"tie {top_prob:.0%} vs {second_prob:.0%} → {second} (cheaper)",
+    sticky = _warm_switch_margin_hold(
+        ranked,
+        strategy,
+        current_model=current_model,
+        warm=warm,
+        context_tokens=context_tokens,
+    )
+    if sticky is not None:
+        return sticky
+    return _saar_tie_winner(
+        ranked,
+        strategy,
+        current_model=current_model,
+        context_tokens=context_tokens,
+        warm=warm,
     )
 
 
@@ -519,12 +689,33 @@ def _decide_effort(
     return (None, None, spent, failed, detail, truncated)
 
 
+def _state_from_signals(
+    ask: str,
+    directives: str,
+    side: bool,
+    signals: RoutingTurnSignals | None,
+) -> dict[str, Any]:
+    """Build outbound decision state forwarding privacy-safe escalation metadata."""
+    if signals is None:
+        return build_decision_state(ask=ask, directives=directives, side=side)
+    return build_decision_state(
+        ask=ask,
+        directives=directives,
+        side=side,
+        prev_model=signals.prev_model,
+        prev_effort=signals.prev_effort,
+        prev_turn_failed=signals.prev_turn_failed,
+        consecutive_failures=signals.consecutive_failures,
+    )
+
+
 def _decide_single_candidate(
     strategy: RoutingStrategy,
     *,
     current_model: str,
     side: bool,
     ask: str,
+    signals: RoutingTurnSignals | None = None,
 ) -> tuple[RoutingPick | None, str, tuple[int, int, float | None], str]:
     """Route the degenerate one-candidate strategy (D-15 fast path)."""
     only = strategy.candidates[0]
@@ -551,7 +742,7 @@ def _decide_single_candidate(
                 f"effort {only.levels[0]!r} unsupported by {only.id}",
             )
         return (fast, "none", (0, 0, None), "")
-    state = build_decision_state(ask=ask, directives=strategy.directives, side=side)
+    state = _state_from_signals(ask, strategy.directives, side, signals)
     chain = _chain_for(strategy)
     if not chain:
         order = _effective_order(strategy.engine)
@@ -637,8 +828,32 @@ def _find_candidate(strategy: RoutingStrategy, model_id: str) -> RoutingCandidat
     return next(entry for entry in strategy.candidates if entry.id == model_id)
 
 
+def _gate_from_signals(
+    answer: dict[str, Any],
+    strategy: RoutingStrategy,
+    *,
+    current_model: str | None,
+    signals: RoutingTurnSignals | None,
+) -> tuple[str | None, bool, str]:
+    """Call gate_model() with SAAR warm-cache fields extracted from signals."""
+    context_tokens = 0 if signals is None else signals.context_tokens
+    warm = False if signals is None else signals.warm_cache
+    return gate_model(
+        answer,
+        strategy,
+        current_model=current_model,
+        context_tokens=context_tokens,
+        warm=warm,
+    )
+
+
 def _select_model_from_result(
-    name: str, result: EngineResult, strategy: RoutingStrategy
+    name: str,
+    result: EngineResult,
+    strategy: RoutingStrategy,
+    *,
+    current_model: str | None = None,
+    signals: RoutingTurnSignals | None = None,
 ) -> tuple[str | None, float | None, bool, str] | None:
     raw = (result.answers or {}).get("pick_model")
     if name == "llm" and isinstance(raw, dict) and raw.get("type") == "llm_choice":
@@ -650,7 +865,9 @@ def _select_model_from_result(
     answer = validate_choice_answer(raw, strategy.candidates)
     if answer is None:
         return None
-    model_id, tie_break, gate_detail = gate_model(answer, strategy)
+    model_id, tie_break, gate_detail = _gate_from_signals(
+        answer, strategy, current_model=current_model, signals=signals
+    )
     if model_id is None:
         return None, None, False, gate_detail
     return model_id, float(answer["probabilities"][model_id]), tie_break, gate_detail
@@ -664,12 +881,20 @@ def _evaluate_model_answer(
     chain: list[tuple[str, EngineAttempt]],
     current_model: str,
     truncated_any: bool,
+    *,
+    signals: RoutingTurnSignals | None = None,
 ) -> tuple[
     bool, tuple[RoutingPick | None, str, tuple[int, int, float | None], str] | None
 ]:
     """Gate and resolve effort for one non-empty model decision result."""
     call1_usage = (result.input_tokens, result.output_tokens, result.cost)
-    selection = _select_model_from_result(name, result, strategy)
+    selection = _select_model_from_result(
+        name,
+        result,
+        strategy,
+        current_model=current_model,
+        signals=signals,
+    )
     if selection is None:
         return False, None
     model_id, model_confidence, tie_break, gate_detail = selection
@@ -787,6 +1012,8 @@ def _run_chain(
     questions: dict[str, Any],
     chain: list[tuple[str, EngineAttempt]],
     current_model: str,
+    *,
+    signals: RoutingTurnSignals | None = None,
 ) -> tuple[RoutingPick | None, str, tuple[int, int, float | None], str]:
     """Attempt each engine link in order; first valid table routes (D-08)."""
     failed = chain[0][0]
@@ -811,7 +1038,14 @@ def _run_chain(
         if result.model:
             logger.debug("Routing decision via %s served by %s", name, result.model)
         handled, verdict = _evaluate_model_answer(
-            name, result, strategy, state, chain, current_model, truncated_any
+            name,
+            result,
+            strategy,
+            state,
+            chain,
+            current_model,
+            truncated_any,
+            signals=signals,
         )
         if handled and verdict is not None:
             return _merge_prior_verdict(prior_spent, verdict)
@@ -825,11 +1059,17 @@ def _run_chain(
 
 @dataclass(frozen=True)
 class RoutingTurnSignals:
-    """Pre-routing modality and context-size signals for candidate filtering (ROUTE-07)."""
+    """Pre-routing modality, context-size, cache, and escalation signals."""
 
     needs_images: bool = False
     needs_documents: bool = False
     estimated_tokens: int = 0
+    context_tokens: int = 0
+    warm_cache: bool = False
+    prev_model: str | None = None
+    prev_effort: str | None = None
+    prev_turn_failed: bool = False
+    consecutive_failures: int = 0
 
 
 _ZERO_SURVIVOR_LABELS: tuple[tuple[str, str], ...] = (
@@ -907,9 +1147,13 @@ def decide(
     )
     if len(active.candidates) == 1:
         return _decide_single_candidate(
-            active, current_model=current_model, side=side, ask=ask
+            active,
+            current_model=current_model,
+            side=side,
+            ask=ask,
+            signals=signals,
         )
-    state = build_decision_state(ask=ask, directives=active.directives, side=side)
+    state = _state_from_signals(ask, active.directives, side, signals)
     questions = {
         "pick_model": build_model_question(
             candidates=active.candidates, directives=active.directives
@@ -919,7 +1163,7 @@ def decide(
     if not chain:
         head = order[0]
         return (None, head, (0, 0, None), f"{head} failed")
-    return _run_chain(active, state, questions, chain, current_model)
+    return _run_chain(active, state, questions, chain, current_model, signals=signals)
 
 
 _EFFORT_NO_THINKING = ("auto", "off")

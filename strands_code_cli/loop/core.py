@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -156,11 +157,70 @@ def _history() -> History:
         return InMemoryHistory()
 
 
+def _new_turn_outcome() -> dict[str, Any]:
+    """Return initial Turn-1 outcome metadata for warm-cache and escalation routing."""
+    return {
+        "last_turn_monotonic": None,
+        "prev_model": None,
+        "prev_effort": None,
+        "prev_turn_failed": False,
+        "consecutive_failures": 0,
+    }
+
+
+def _reset_turn_outcome(
+    turn_outcome: dict[str, Any] | None, *, clear_prev_model: bool
+) -> None:
+    """Reset failure/cache counters on /clear or manual /model switch."""
+    if turn_outcome is None:
+        return
+    turn_outcome["last_turn_monotonic"] = None
+    turn_outcome["prev_turn_failed"] = False
+    turn_outcome["consecutive_failures"] = 0
+    if clear_prev_model:
+        turn_outcome["prev_model"] = None
+        turn_outcome["prev_effort"] = None
+    elif turn_outcome.get("prev_model") is not None:
+        turn_outcome["prev_effort"] = None
+
+
+def _record_turn_outcome(
+    turn_outcome: dict[str, Any] | None,
+    *,
+    agent: Any,
+    current_model: str,
+    failed: bool,
+) -> None:
+    """Record completed or failed main-turn routing outcome metadata."""
+    if turn_outcome is None:
+        return
+    turn_outcome["prev_model"] = current_model
+    turn_outcome["prev_effort"] = loop_routing_mod._active_effort_of(agent)
+    turn_outcome["prev_turn_failed"] = failed
+    if failed:
+        turn_outcome["consecutive_failures"] = (
+            int(turn_outcome.get("consecutive_failures", 0)) + 1
+        )
+    else:
+        turn_outcome["consecutive_failures"] = 0
+        turn_outcome["last_turn_monotonic"] = time.monotonic()
+
+
+def _snapshot_turn_outcome(
+    turn_outcome: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return a read-only shallow snapshot of turn_outcome, or None."""
+    if turn_outcome is None:
+        return None
+    return dict(turn_outcome)
+
+
 def _btw_context_for(
     agent: Any,
     *,
     routing: routing_strategy_mod.RoutingState | None = None,
     routing_events: list | None = None,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> BtwContext:
     """Session side-channel state closing over the parent factory kwargs."""
     parent_kwargs = dict(getattr(agent, "_harness_kwargs", {}) or {})
@@ -195,6 +255,7 @@ def _btw_context_for(
                 routing,
                 routing_events,
                 history=list(history),
+                turn_outcome=_snapshot_turn_outcome(turn_outcome),
             )
         return build_btw_agent(kwargs, list(history), question)
 
@@ -614,6 +675,7 @@ def _handle_reply_action(
     stash_path: Path | None,
     *,
     btw: BtwContext | None = None,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> None:
     """Serve one router reply: print, re-sync the gate, flush on mutation."""
     if message:
@@ -623,6 +685,7 @@ def _handle_reply_action(
     if head in ("/compact", "/clear"):
         if head == "/clear":
             _reset_btw_on_clear(btw)
+            _reset_turn_outcome(turn_outcome, clear_prev_model=True)
         loop_metrics_mod.explicit_save(agent)
         loop_metrics_mod.flush_memory(agent)
         index.ensure(session_id)
@@ -985,11 +1048,21 @@ def _handle_prefill_or_reply(
     rich: RichHistory,
     stash_path: Path | None,
     btw: BtwContext | None = None,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> str:
     if action == "prefill":
         return str(message or "")
     _handle_reply_action(
-        agent, message, mode, text, session_id, index, rich, stash_path, btw=btw
+        agent,
+        message,
+        mode,
+        text,
+        session_id,
+        index,
+        rich,
+        stash_path,
+        btw=btw,
+        turn_outcome=turn_outcome,
     )
     return ""
 
@@ -1035,6 +1108,7 @@ def _run_routed_attachment_turn(
     stash_path: Path | None,
     routing: routing_strategy_mod.RoutingState | None,
     routing_events: list,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> tuple[str, bool]:
     """Run routing, resolve attachments post-routing, invoke agent, and consume follow-ups."""
     current_model = loop_routing_mod._route_pre_turn(
@@ -1049,6 +1123,7 @@ def _run_routed_attachment_turn(
         routing_events=routing_events,
         raw_text=text,
         scan_attachments=scan_attachments,
+        turn_outcome=_snapshot_turn_outcome(turn_outcome),
     )
     turn_prompt, attach_err = prepare_turn_prompt(
         text,
@@ -1077,6 +1152,9 @@ def _run_routed_attachment_turn(
     )
     if failed:
         _drop_armed_on_failure(revise_state, init_state)
+        _record_turn_outcome(
+            turn_outcome, agent=agent, current_model=current_model, failed=True
+        )
         return current_model, False
     _consume_followup_rounds(
         agent,
@@ -1092,6 +1170,9 @@ def _run_routed_attachment_turn(
         turn_interfaces,
     )
     _finish_successful_turn(agent, before, attempts)
+    _record_turn_outcome(
+        turn_outcome, agent=agent, current_model=current_model, failed=False
+    )
     return current_model, True
 
 
@@ -1189,6 +1270,7 @@ def _handle_model_switch_action(
     session_id: str,
     stash_path: Path | None,
     routing: routing_strategy_mod.RoutingState | None,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> str:
     """Apply a user-confirmed /model switch and return the updated model id."""
     if action == "model" and message is not None:
@@ -1208,6 +1290,7 @@ def _handle_model_switch_action(
             current_model = message
             loop_routing_mod._set_active_effort(agent, None)
             _clear_agent_base_url_on_provider_change(agent, message)
+            _reset_turn_outcome(turn_outcome, clear_prev_model=False)
             try:
                 ProviderConfig.load().save_model_choice(message)
             except ValueError as exc:
@@ -1270,11 +1353,15 @@ def _boot_loop_session(
     index.set_model(session_id, current_model)
     _set_gate_mode(agent, mode.mode)
     routing_events: list = []
+    turn_outcome = _new_turn_outcome()
     broker = broker_for(agent)
     session_cancel = threading.Event()
     session_pump = _enter_session_pump(broker, session_cancel)
     btw_session = _btw_context_for(
-        agent, routing=routing, routing_events=routing_events
+        agent,
+        routing=routing,
+        routing_events=routing_events,
+        turn_outcome=turn_outcome,
     )
     return {
         "skills": skills,
@@ -1297,6 +1384,7 @@ def _boot_loop_session(
         "session_turns": [],
         "turn_interfaces": [],
         "routing_events": routing_events,
+        "turn_outcome": turn_outcome,
         "stash_path": stash_path,
         "rich": rich,
         "slot": _steering_slot_for(agent),
@@ -1394,6 +1482,7 @@ def _next_agent_turn(
                 rich=st["rich"],
                 stash_path=st["stash_path"],
                 btw=st["btw_session"],
+                turn_outcome=st.get("turn_outcome"),
             )
             continue
         if action == "model" and message is not None:
@@ -1407,6 +1496,7 @@ def _next_agent_turn(
                 session_id=session_id,
                 stash_path=st["stash_path"],
                 routing=st["routing"],
+                turn_outcome=st.get("turn_outcome"),
             )
             continue
         return (action, message, text)
@@ -1494,6 +1584,7 @@ def run_loop(
                     stash_path=st["stash_path"],
                     routing=st["routing"],
                     routing_events=st["routing_events"],
+                    turn_outcome=st.get("turn_outcome"),
                 )
                 note_plan = note_plan and did_run
         except KeyboardInterrupt:

@@ -46,6 +46,9 @@ DEFAULT_TIE_MARGIN = 0.04
 DEFAULT_CONFIDENCE_THRESHOLD = 0.62
 """Model gate: top-1 probability below this holds current (D-16)."""
 
+DEFAULT_SWITCH_MARGIN = 0.0
+"""Warm prefix-cache hysteresis: probability lead needed to switch (D-02)."""
+
 MAX_CANDIDATES = 26
 """Hard candidate cap: the binding ``choice`` option limit is 26."""
 
@@ -56,6 +59,7 @@ _TOP_LEVEL_KEYS = {
     "quiet",
     "tie_margin",
     "confidence_threshold",
+    "switch_margin",
 }
 _CANDIDATE_KEYS = {"id", "tier", "note", "levels", "benchmarks", "criteria"}
 _BENCHMARK_KEYS = {"swe_verified", "lmarena_coding", "aa_index", "pulled"}
@@ -123,6 +127,7 @@ class RoutingStrategy:
     quiet: bool = False
     tie_margin: float = DEFAULT_TIE_MARGIN
     confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD
+    switch_margin: float = DEFAULT_SWITCH_MARGIN
     source: Path | None = None
 
 
@@ -370,6 +375,11 @@ def _parse_strategy(data: dict[str, Any], source: Path) -> RoutingStrategy:
             data.get("confidence_threshold"),
             "confidence_threshold",
             DEFAULT_CONFIDENCE_THRESHOLD,
+        ),
+        switch_margin=_parse_knob(
+            data.get("switch_margin"),
+            "switch_margin",
+            DEFAULT_SWITCH_MARGIN,
         ),
         source=source,
     )

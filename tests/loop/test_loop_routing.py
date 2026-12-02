@@ -2616,3 +2616,264 @@ class TestPhase28PreTurnFiltering:
             )
         assert out_model == SONNET and ok is False
         assert seen_calls == [("clean ask", "raw @shot.png", False)]
+
+
+def _setup_outcome_turn_harness(monkeypatch, attempt_script, seen_outcomes):
+    def _fake_route_pre_turn(agent, *, current_model, turn_outcome=None, **_kw):
+        snap = None if turn_outcome is None else dict(turn_outcome)
+        seen_outcomes.append(snap)
+        return current_model
+
+    def _fake_attempts(*_a, **_k):
+        return SimpleNamespace(), next(attempt_script), 1, 0
+
+    monkeypatch.setattr(loop_routing_mod, "_route_pre_turn", _fake_route_pre_turn)
+    monkeypatch.setattr(loop_mod, "_consume_followup_rounds", lambda *a, **k: None)
+    monkeypatch.setattr(loop_mod, "_finish_successful_turn", lambda *a, **k: None)
+    monkeypatch.setattr(loop_mod, "_drop_armed_on_failure", lambda *a, **k: None)
+    monkeypatch.setattr(loop_mod, "_run_turn_attempts", _fake_attempts)
+
+
+def _run_outcome_turn(monkeypatch, agent, index, rich, outcome, attach_err=None):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from strands_code_cli.loop.core import _run_routed_attachment_turn
+
+    prompt_res = (None, attach_err) if attach_err else ("prompt", None)
+    monkeypatch.setattr(loop_mod, "prepare_turn_prompt", lambda *a, **k: prompt_res)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return _run_routed_attachment_turn(
+            agent,
+            text="ask",
+            agent_text="ask",
+            routing_ask="ask",
+            scan_attachments=True,
+            turn_id="t1",
+            cancel_event=threading.Event(),
+            btw_session=SimpleNamespace(has_live=False),
+            both_running=threading.Event(),
+            side_pool=pool,
+            current_model=SONNET,
+            session_turns=[],
+            turn_interface="cli",
+            turn_interfaces=[],
+            mode=SimpleNamespace(),
+            revise_state=SimpleNamespace(),
+            init_state=SimpleNamespace(),
+            curate_queue=SimpleNamespace(),
+            index=index,
+            session_id="s1",
+            rich=rich,
+            stash_path=None,
+            routing=RoutingState(initial="on"),
+            routing_events=[],
+            turn_outcome=outcome,
+        )
+
+
+class TestPhase29TurnOutcomeAndWarmRouting:
+    def test_turn_outcome_success_and_attachment_hold(self, tmp_path, monkeypatch):
+        from strands_code_cli.loop.core import _new_turn_outcome
+        from strands_code_cli.loop.history import RichHistory
+
+        seen_outcomes: list[dict[str, Any] | None] = []
+        _setup_outcome_turn_harness(monkeypatch, iter([False]), seen_outcomes)
+        outcome = _new_turn_outcome()
+        agent = SimpleNamespace(messages=[], _active_effort="high")
+        index = SessionIndex(tmp_path / "index")
+        rich = RichHistory()
+
+        assert _run_outcome_turn(monkeypatch, agent, index, rich, outcome) == (
+            SONNET,
+            True,
+        )
+        assert seen_outcomes[0]["prev_model"] is None
+        t1_ts = outcome["last_turn_monotonic"]
+        assert isinstance(t1_ts, float)
+        assert outcome == {
+            "last_turn_monotonic": t1_ts,
+            "prev_model": SONNET,
+            "prev_effort": "high",
+            "prev_turn_failed": False,
+            "consecutive_failures": 0,
+        }
+
+        # Pre-turn attachment hold leaves turn_outcome untouched.
+        assert _run_outcome_turn(
+            monkeypatch, agent, index, rich, outcome, attach_err="blocked"
+        ) == (SONNET, False)
+        assert outcome["last_turn_monotonic"] == t1_ts
+        assert outcome["consecutive_failures"] == 0
+
+    def test_turn_outcome_failures_increment_and_recovery_resets(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.core import _new_turn_outcome
+        from strands_code_cli.loop.history import RichHistory
+
+        seen_outcomes: list[dict[str, Any] | None] = []
+        _setup_outcome_turn_harness(
+            monkeypatch, iter([True, True, False]), seen_outcomes
+        )
+        outcome = _new_turn_outcome()
+        outcome["last_turn_monotonic"] = 10.0
+        agent = SimpleNamespace(messages=[], _active_effort="high")
+        index = SessionIndex(tmp_path / "index")
+        rich = RichHistory()
+
+        assert _run_outcome_turn(monkeypatch, agent, index, rich, outcome) == (
+            SONNET,
+            False,
+        )
+        assert (
+            outcome["prev_turn_failed"],
+            outcome["consecutive_failures"],
+            outcome["last_turn_monotonic"],
+        ) == (True, 1, 10.0)
+
+        assert _run_outcome_turn(monkeypatch, agent, index, rich, outcome) == (
+            SONNET,
+            False,
+        )
+        assert outcome["consecutive_failures"] == 2
+        assert (
+            seen_outcomes[1]["prev_turn_failed"],
+            seen_outcomes[1]["consecutive_failures"],
+        ) == (True, 1)
+
+        assert _run_outcome_turn(monkeypatch, agent, index, rich, outcome) == (
+            SONNET,
+            True,
+        )
+        assert outcome["prev_turn_failed"] is False
+        assert outcome["consecutive_failures"] == 0
+        assert outcome["last_turn_monotonic"] > 10.0
+
+    def test_clear_and_manual_model_switch_reset_turn_outcome(
+        self, tmp_path, monkeypatch
+    ):
+        from strands_code_cli.loop.history import RichHistory
+        from strands_code_cli.policy.mode import ModeState
+
+        index = SessionIndex(tmp_path / "index")
+        sid = index.mint()
+        agent = SimpleNamespace(
+            messages=[], model="sentinel", _active_effort="high", _session_manager=None
+        )
+        outcome = {
+            "last_turn_monotonic": 123.4,
+            "prev_model": SONNET,
+            "prev_effort": "high",
+            "prev_turn_failed": True,
+            "consecutive_failures": 3,
+        }
+        monkeypatch.setattr(
+            loop_mod.loop_history_mod,
+            "apply_model_action",
+            lambda *a, **k: (HAIKU, f"Switched to {HAIKU}"),
+        )
+        monkeypatch.setattr(ProviderConfig, "save_model_choice", lambda self, m: None)
+        monkeypatch.setattr(loop_mod, "_finish_model_switch", lambda *a, **k: None)
+
+        out = loop_mod._handle_model_switch_action(
+            agent,
+            "model",
+            HAIKU,
+            current_model=SONNET,
+            rich=RichHistory(),
+            index=index,
+            session_id=sid,
+            stash_path=None,
+            routing=None,
+            turn_outcome=outcome,
+        )
+        assert out == HAIKU
+        assert outcome["consecutive_failures"] == 0
+        assert outcome["prev_turn_failed"] is False
+        assert outcome["last_turn_monotonic"] is None
+        assert outcome["prev_effort"] is None
+        assert outcome["prev_model"] == SONNET
+
+        outcome["last_turn_monotonic"] = 200.0
+        outcome["prev_turn_failed"] = True
+        outcome["consecutive_failures"] = 1
+        loop_mod._handle_reply_action(
+            agent,
+            "Cleared.",
+            ModeState(),
+            "/clear",
+            sid,
+            index,
+            RichHistory(),
+            None,
+            turn_outcome=outcome,
+        )
+        assert outcome == {
+            "last_turn_monotonic": None,
+            "prev_model": None,
+            "prev_effort": None,
+            "prev_turn_failed": False,
+            "consecutive_failures": 0,
+        }
+
+    def test_route_pre_turn_forwards_warm_context_to_routed_note(
+        self, tmp_path, monkeypatch
+    ):
+        import time
+
+        big_text = "x" * 20_000  # ~5,000 tokens (>= 4096)
+        agent = SimpleNamespace(
+            messages=[{"role": "user", "content": [{"text": big_text}]}],
+            _active_effort=None,
+            _session_manager=None,
+        )
+        strat = _strategy()
+        monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: strat)
+        monkeypatch.setattr(
+            loop_routing_mod, "_apply_pick_for_turn", lambda *a, **k: (NOVA_MICRO, True)
+        )
+        seen_decide: list[Any] = []
+
+        def _fake_decide(_s, *, current_model, side, ask, signals=None):
+            seen_decide.append(signals)
+            return (
+                routing_strategy_mod.RoutingPick(model=NOVA_MICRO, effort="low"),
+                "openrouter",
+                (10, 5, 0.001),
+                "",
+            )
+
+        monkeypatch.setattr(routing_mod, "decide", _fake_decide)
+        seen_fmt: list[tuple[int, bool]] = []
+
+        def _fake_fmt(**kw):
+            seen_fmt.append((kw["context_tokens"], kw["warm"]))
+            return "Routed note"
+
+        monkeypatch.setattr(
+            loop_routing_mod.routing_questions_mod, "format_routed_line", _fake_fmt
+        )
+        loop_routing_mod._route_pre_turn(
+            agent,
+            current_model=HAIKU,
+            ask_text="hi",
+            rich=None,
+            index=SessionIndex(tmp_path / "index"),
+            session_id="s1",
+            stash_path=None,
+            routing=RoutingState(initial="on"),
+            routing_events=[],
+            turn_outcome={
+                "last_turn_monotonic": time.monotonic(),
+                "prev_model": HAIKU,
+                "prev_effort": "low",
+                "prev_turn_failed": True,
+                "consecutive_failures": 1,
+            },
+        )
+        assert seen_decide[0].warm_cache is True
+        assert seen_decide[0].context_tokens >= 4096
+        assert seen_decide[0].prev_model == HAIKU
+        assert seen_decide[0].consecutive_failures == 1
+        assert seen_fmt[0][0] >= 4096 and seen_fmt[0][1] is True

@@ -3778,3 +3778,224 @@ def _pick_live_llm_model() -> str | None:
     if os.environ.get("MODEL_API_KEY") or os.environ.get("META_API_KEY"):
         return "meta/muse-spark-1.3-contributor"
     return None
+
+
+class TestPhase29SaarEconomicsAndEscalationState:
+    def test_is_warm_prefix_cache_ttl_and_token_boundaries(self):
+        from strands_code_cli.routing.questions import (
+            WARM_CACHE_MIN_TOKENS,
+            WARM_CACHE_TTL_SECONDS,
+            is_warm_prefix_cache,
+        )
+
+        assert WARM_CACHE_TTL_SECONDS == 300.0
+        assert WARM_CACHE_MIN_TOKENS == 4096
+        assert is_warm_prefix_cache(None, 10_000, now=1000.0) is False
+        assert is_warm_prefix_cache(True, 10_000, now=1000.0) is False  # type: ignore[arg-type]
+        assert is_warm_prefix_cache(990.0, 4095, now=1000.0) is False
+        assert is_warm_prefix_cache(700.0, 4096, now=1000.0) is True
+        assert is_warm_prefix_cache(699.999, 4096, now=1000.0) is False
+        assert is_warm_prefix_cache(1000.1, 4096, now=1000.0) is False
+
+    def test_route_cost_delta_cold_vs_warm_history(self, monkeypatch):
+        import strands_code_cli.cost.cost_context as cost_context
+        from strands_code_cli.routing.questions import route_cost_delta
+
+        rates = {
+            HAIKU: (1.0, 0.1, 1.25, 5.0),
+            SONNET: (3.0, 0.3, 3.75, 15.0),
+        }
+        monkeypatch.setattr(
+            cost_context,
+            "price_for",
+            lambda mid, _r=None: (rates[mid][0], rates[mid][3]),
+        )
+        monkeypatch.setattr(
+            cost_context, "cache_prices_for", lambda mid, _r=None: rates.get(mid)
+        )
+
+        cold = route_cost_delta(
+            SONNET, HAIKU, "fix typo", context_tokens=60_000, warm=False
+        )
+        small = route_cost_delta(
+            SONNET, HAIKU, "fix typo", context_tokens=4095, warm=True
+        )
+        assert cold == small == "+0.0000"  # tiny single-ask rounds to +0.0000
+
+        stay_warm = route_cost_delta(
+            HAIKU, HAIKU, "fix typo", context_tokens=60_000, warm=True
+        )
+        assert stay_warm == "+0.0000"
+
+        switch_warm = route_cost_delta(
+            SONNET, HAIKU, "fix typo", context_tokens=60_000, warm=True
+        )
+        # 60k SONNET cache write ($0.2250) vs 60k HAIKU cache read ($0.0060) -> +$0.2190
+        assert float(switch_warm) > 0.2
+
+    def test_saar_gate_model_warm_cache_sticky_and_ultra_cheap_switch(
+        self, monkeypatch
+    ):
+        import strands_code_cli.cost.cost_context as cost_context
+        import strands_code_cli.routing.core as routing_mod
+
+        rates = {
+            HAIKU: (1.0, 0.1, 1.25, 5.0),
+            SONNET: (3.0, 0.3, 3.75, 15.0),
+            NOVA_MICRO: (0.035, 0.0035, 0.035, 0.14),
+        }
+        monkeypatch.setattr(
+            cost_context,
+            "price_for",
+            lambda mid, _r=None: (
+                (rates[mid][0], rates[mid][3]) if mid in rates else None
+            ),
+        )
+        monkeypatch.setattr(routing_mod, "price_for", cost_context.price_for)
+        monkeypatch.setattr(
+            cost_context, "cache_prices_for", lambda mid, _r=None: rates.get(mid)
+        )
+
+        # Warm near-tie: HAIKU (top=52%) vs SONNET (48%, current_model=SONNET).
+        # SONNET cache read ($0.30/1M) beats HAIKU cache write ($1.25/1M) at 60k tokens!
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+                RoutingCandidate(id=NOVA_MICRO, levels=["low"]),
+            ],
+            confidence_threshold=0.4,
+            tie_margin=0.05,
+        )
+        ans = _answer(HAIKU, {HAIKU: 0.52, SONNET: 0.48})
+        warm_win, warm_tb, warm_det = gate_model(
+            ans, strat, current_model=SONNET, context_tokens=60_000, warm=True
+        )
+        assert (warm_win, warm_tb) == (SONNET, True)
+        assert warm_det == f"tie 52% vs 48% → {SONNET} (warm cache)"
+
+        # Cold/small falls back to raw catalog pricing: HAIKU is cheaper than SONNET.
+        cold_win, cold_tb, cold_det = gate_model(
+            ans, strat, current_model=SONNET, context_tokens=4095, warm=True
+        )
+        assert (cold_win, cold_tb) == (HAIKU, False)
+        assert cold_det == ""
+
+        # Ultra-cheap challenger (NOVA_MICRO write $0.035/1M) still beats SONNET read ($0.30/1M).
+        ultra_ans = _answer(SONNET, {SONNET: 0.52, NOVA_MICRO: 0.48})
+        ultra_win, ultra_tb, ultra_det = gate_model(
+            ultra_ans, strat, current_model=SONNET, context_tokens=60_000, warm=True
+        )
+        assert (ultra_win, ultra_tb) == (NOVA_MICRO, True)
+        assert ultra_det == f"tie 52% vs 48% → {NOVA_MICRO} (cheaper)"
+
+    def test_switch_margin_hysteresis_warm_vs_cold_and_missing_current(self):
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+            ],
+            confidence_threshold=0.5,
+            tie_margin=0.04,
+            switch_margin=0.15,
+        )
+        narrow = _answer(SONNET, {SONNET: 0.55, HAIKU: 0.45})
+        held, held_tb, held_det = gate_model(
+            narrow, strat, current_model=HAIKU, context_tokens=60_000, warm=True
+        )
+        assert (held, held_tb) == (HAIKU, False)
+        assert "warm cache sticky" in held_det
+
+        wide = _answer(SONNET, {SONNET: 0.65, HAIKU: 0.35})
+        assert gate_model(
+            wide, strat, current_model=HAIKU, context_tokens=60_000, warm=True
+        ) == (SONNET, False, "")
+
+        # Cold sessions bypass switch_margin; missing current_model bypasses switch_margin.
+        assert gate_model(
+            narrow, strat, current_model=HAIKU, context_tokens=60_000, warm=False
+        ) == (SONNET, False, "")
+        assert gate_model(
+            narrow,
+            strat,
+            current_model="other/excluded",
+            context_tokens=60_000,
+            warm=True,
+        ) == (SONNET, False, "")
+
+    def test_build_decision_state_turn1_omission_and_bounds(self):
+        turn1 = build_decision_state(
+            ask="hello", directives="d", side=False, prev_model=None
+        )
+        assert turn1 == {"ask": "hello", "directives": "d", "side": False}
+
+        later = build_decision_state(
+            ask="retry",
+            directives="d",
+            side=False,
+            prev_model="m" * 250,
+            prev_effort="e" * 80,
+            prev_turn_failed=True,
+            consecutive_failures=-3,
+        )
+        assert set(later) == {
+            "ask",
+            "directives",
+            "side",
+            "prev_model",
+            "prev_effort",
+            "prev_turn_failed",
+            "consecutive_failures",
+        }
+        assert len(later["prev_model"]) == 200
+        assert len(later["prev_effort"]) == 50
+        assert later["prev_turn_failed"] is True
+        assert later["consecutive_failures"] == 0
+
+    def test_decide_forwards_escalation_and_warm_cache(self, monkeypatch):
+        from strands_code_cli.routing.core import RoutingTurnSignals
+
+        seen_states: list[dict[str, Any]] = []
+
+        def _fake_openrouter(*, state, **_kw):
+            seen_states.append(state)
+            return EngineResult(
+                answers={
+                    "pick_model": _answer(SONNET, {SONNET: 0.55, HAIKU: 0.45}),
+                    "pick_effort": _answer("low", {"low": 1.0}),
+                }
+            )
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+        monkeypatch.setattr(
+            "strands_code_cli.routing.core.decide_via_openrouter", _fake_openrouter
+        )
+        strat = _strategy(
+            candidates=[
+                RoutingCandidate(id=HAIKU, levels=["low"]),
+                RoutingCandidate(id=SONNET, levels=["low"]),
+            ],
+            confidence_threshold=0.5,
+            switch_margin=0.15,
+        )
+        pick, _, _, detail = decide(
+            strat,
+            current_model=HAIKU,
+            side=False,
+            ask="retry step",
+            signals=RoutingTurnSignals(
+                context_tokens=60_000,
+                warm_cache=True,
+                prev_model=HAIKU,
+                prev_effort="high",
+                prev_turn_failed=True,
+                consecutive_failures=2,
+            ),
+        )
+        assert pick is not None
+        assert pick.model == HAIKU
+        assert "warm cache sticky" in detail
+        assert seen_states[0]["prev_model"] == HAIKU
+        assert seen_states[0]["prev_effort"] == "high"
+        assert seen_states[0]["prev_turn_failed"] is True
+        assert seen_states[0]["consecutive_failures"] == 2

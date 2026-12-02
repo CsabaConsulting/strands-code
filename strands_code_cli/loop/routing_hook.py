@@ -120,39 +120,76 @@ def _emit_chain_skip_notes(strategy: routing_strategy_mod.RoutingStrategy) -> No
             print_plain(console, note)
 
 
+def _signal_turn_outcome(
+    turn_outcome: dict[str, Any] | None, context_tokens: int
+) -> dict[str, Any]:
+    """Extract warm-cache and bounded escalation metadata from turn_outcome."""
+    if turn_outcome is None:
+        return {
+            "warm_cache": False,
+            "prev_model": None,
+            "prev_effort": None,
+            "prev_turn_failed": False,
+            "consecutive_failures": 0,
+        }
+    return {
+        "warm_cache": routing_questions_mod.is_warm_prefix_cache(
+            turn_outcome.get("last_turn_monotonic"), context_tokens
+        ),
+        "prev_model": turn_outcome.get("prev_model"),
+        "prev_effort": turn_outcome.get("prev_effort"),
+        "prev_turn_failed": bool(turn_outcome.get("prev_turn_failed", False)),
+        "consecutive_failures": int(turn_outcome.get("consecutive_failures", 0)),
+    }
+
+
+def _note_cost_context(
+    signals: routing_mod.RoutingTurnSignals | None,
+) -> tuple[int, bool]:
+    """Extract (context_tokens, warm) for format_routed_line()."""
+    if signals is None:
+        return (0, False)
+    return (signals.context_tokens, signals.warm_cache)
+
+
 def _build_main_turn_signals(
     agent: Any,
     ask_text: str,
     raw_text: str | None,
     scan_attachments: bool,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> routing_mod.RoutingTurnSignals:
-    """Compute zero-file-read attachment and context-size signals for main turns."""
+    """Compute zero-file-read attachment, context-size, and escalation signals."""
     raw_ask = ask_text if raw_text is None else raw_text
     attach = inspect_turn_attachments(raw_ask, scan_attachments=scan_attachments)
     messages = getattr(agent, "messages", None)
     msg_list = list(messages) if isinstance(messages, (list, tuple)) else []
-    estimated = (
-        estimate_messages_tokens(msg_list)
-        + len(ask_text) // 4
-        + attach.estimated_text_tokens
-    )
+    history_tokens = estimate_messages_tokens(msg_list)
+    estimated = history_tokens + len(ask_text) // 4 + attach.estimated_text_tokens
     return routing_mod.RoutingTurnSignals(
         needs_images=attach.has_images,
         needs_documents=attach.has_documents,
         estimated_tokens=estimated,
+        context_tokens=history_tokens,
+        **_signal_turn_outcome(turn_outcome, history_tokens),
     )
 
 
 def _build_side_turn_signals(
-    history: list | None, question: str
+    history: list | None,
+    question: str,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> routing_mod.RoutingTurnSignals:
-    """Compute context-only signals for /btw side spawns (no attachment scan)."""
+    """Compute context and escalation signals for /btw side spawns."""
     msg_list = list(history) if isinstance(history, (list, tuple)) else []
-    estimated = estimate_messages_tokens(msg_list) + len(question) // 4
+    history_tokens = estimate_messages_tokens(msg_list)
+    estimated = history_tokens + len(question) // 4
     return routing_mod.RoutingTurnSignals(
         needs_images=False,
         needs_documents=False,
         estimated_tokens=estimated,
+        context_tokens=history_tokens,
+        **_signal_turn_outcome(turn_outcome, history_tokens),
     )
 
 
@@ -343,6 +380,7 @@ def _route_side_spawn(
     routing_events: list | None,
     *,
     history: list | None = None,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> None:
     """One spawn-time side decision mutating the replayed kwargs (D-04)."""
     if routing is not None and not routing.is_on():
@@ -361,7 +399,7 @@ def _route_side_spawn(
         )
         return
     kwargs["model"] = live_model
-    signals = _build_side_turn_signals(history, question)
+    signals = _build_side_turn_signals(history, question, turn_outcome=turn_outcome)
     pick, engine, usage, detail = _decide_side_pick(
         strategy,
         question,
@@ -389,6 +427,7 @@ def _route_side_spawn(
         held=False,
     )
     if not strategy.quiet:
+        context_tokens, warm = _note_cost_context(signals)
         print_plain(
             console,
             routing_questions_mod.format_routed_line(
@@ -401,6 +440,8 @@ def _route_side_spawn(
                 prev_model=current_model,
                 ask=question,
                 side=True,
+                context_tokens=context_tokens,
+                warm=warm,
             ),
             style="dim",
         )
@@ -636,10 +677,13 @@ def _print_routed_note(
     detail: str,
     prev_model: str,
     ask_text: str,
+    *,
+    signals: routing_mod.RoutingTurnSignals | None = None,
 ) -> None:
     """Print the one routed-ask transcript line (suppressed under quiet)."""
     if strategy.quiet:
         return
+    context_tokens, warm = _note_cost_context(signals)
     try:
         routed_line = routing_questions_mod.format_routed_line(
             model=pick.model,
@@ -650,6 +694,8 @@ def _print_routed_note(
             truncated=routing_transports_mod.TRUNCATION_MARKER in detail,
             prev_model=prev_model,
             ask=ask_text,
+            context_tokens=context_tokens,
+            warm=warm,
         )
     except Exception as exc:  # noqa: BLE001 — a failed note must not kill the turn
         logger.warning("Routed note failed (%s); switch stands", exc)
@@ -670,6 +716,7 @@ def _route_pre_turn(
     routing_events: list | None = None,
     raw_text: str | None = None,
     scan_attachments: bool = True,
+    turn_outcome: dict[str, Any] | None = None,
 ) -> str:
     """Pre-turn routing hook: decide, switch, note; returns the model id."""
     if routing is not None and not routing.is_on():
@@ -685,7 +732,13 @@ def _route_pre_turn(
     _emit_chain_skip_notes(strategy)
     if routing is not None:
         routing.resume()  # a new ask attempts fresh; pause covers one ask
-    signals = _build_main_turn_signals(agent, ask_text, raw_text, scan_attachments)
+    signals = _build_main_turn_signals(
+        agent,
+        ask_text,
+        raw_text,
+        scan_attachments,
+        turn_outcome=turn_outcome,
+    )
     pick, engine, usage, detail = _decide_routed_pick(
         strategy,
         current_model,
@@ -725,7 +778,14 @@ def _route_pre_turn(
             usage=usage,
             held=False,
         )
-        _print_routed_note(strategy, pick, detail, prev_model, ask_text)
+        _print_routed_note(
+            strategy,
+            pick,
+            detail,
+            prev_model,
+            ask_text,
+            signals=signals,
+        )
     return current_model
 
 

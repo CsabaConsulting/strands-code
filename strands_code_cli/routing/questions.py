@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from strands_code_cli.cost.cost_context import (
@@ -17,14 +18,54 @@ _MODEL_INSTRUCTIONS_BASE = (
     "Judge the ask, not its length. "
 )
 
+WARM_CACHE_TTL_SECONDS = 300.0
+"""Idle TTL window (seconds) for an active warm prefix cache (D-01)."""
 
-def build_decision_state(*, ask: str, directives: str, side: bool) -> dict[str, Any]:
-    """Build the Decision-API state for one ask (T-08-23)."""
-    return {
+WARM_CACHE_MIN_TOKENS = 4096
+"""Minimum accumulated history tokens for warm prefix-cache economics (D-01)."""
+
+
+def is_warm_prefix_cache(
+    last_turn_monotonic: float | None,
+    context_tokens: int,
+    *,
+    now: float | None = None,
+) -> bool:
+    """Return True iff history meets both the token floor and 300s TTL (D-01)."""
+    if (
+        last_turn_monotonic is None
+        or isinstance(last_turn_monotonic, bool)
+        or context_tokens < WARM_CACHE_MIN_TOKENS
+    ):
+        return False
+    elapsed = (time.monotonic() if now is None else now) - last_turn_monotonic
+    return 0.0 <= elapsed <= WARM_CACHE_TTL_SECONDS
+
+
+def build_decision_state(
+    *,
+    ask: str,
+    directives: str,
+    side: bool,
+    prev_model: str | None = None,
+    prev_effort: str | None = None,
+    prev_turn_failed: bool = False,
+    consecutive_failures: int = 0,
+) -> dict[str, Any]:
+    """Build the Decision-API state for one ask (T-08-23, D-03)."""
+    state: dict[str, Any] = {
         "ask": ask[:ASK_TRUNCATE_CHARS],
         "directives": directives[:ASK_TRUNCATE_CHARS] if directives else "",
         "side": side,
     }
+    if prev_model is not None:
+        state["prev_model"] = prev_model[:200]
+        state["prev_effort"] = (
+            prev_effort[:50] if isinstance(prev_effort, str) and prev_effort else None
+        )
+        state["prev_turn_failed"] = bool(prev_turn_failed)
+        state["consecutive_failures"] = max(0, int(consecutive_failures))
+    return state
 
 
 def _criteria_text(candidate: RoutingCandidate) -> str:
@@ -81,14 +122,56 @@ def build_effort_question(
     }
 
 
-def route_cost_delta(new_model: str, prev_model: str, ask: str) -> str:
+def _turn_cost_estimate(
+    model_id: str,
+    ask_tokens: int,
+    context_tokens: int,
+    *,
+    warm_read: bool,
+) -> float | None:
+    """Estimate one turn's USD cost under warm cache read vs cold write (D-02)."""
+    if warm_read:
+        return cost_for(
+            context_tokens + ask_tokens,
+            ask_tokens,
+            model_id,
+            cache_read_tokens=context_tokens,
+        )
+    return cost_for(
+        context_tokens + ask_tokens,
+        ask_tokens,
+        model_id,
+        cache_write_tokens=context_tokens,
+    )
+
+
+def route_cost_delta(
+    new_model: str,
+    prev_model: str,
+    ask: str,
+    *,
+    context_tokens: int = 0,
+    warm: bool = False,
+) -> str:
     """``+0.0123``-style per-ask delta of new vs prev, or ``n/a``."""
     try:
         estimate = estimate_messages_tokens(
             [{"role": "user", "content": [{"text": ask}]}]
         )
-        new_cost = cost_for(estimate, estimate, new_model)
-        prev_cost = cost_for(estimate, estimate, prev_model)
+        if warm and context_tokens >= WARM_CACHE_MIN_TOKENS:
+            prev_cost = _turn_cost_estimate(
+                prev_model, estimate, context_tokens, warm_read=True
+            )
+            new_cost = (
+                prev_cost
+                if new_model == prev_model
+                else _turn_cost_estimate(
+                    new_model, estimate, context_tokens, warm_read=False
+                )
+            )
+        else:
+            new_cost = cost_for(estimate, estimate, new_model)
+            prev_cost = cost_for(estimate, estimate, prev_model)
     except Exception:
         return "n/a"
     if new_cost is None or prev_cost is None:
@@ -107,9 +190,13 @@ def format_routed_line(
     prev_model: str,
     ask: str,
     side: bool = False,
+    context_tokens: int = 0,
+    warm: bool = False,
 ) -> str:
     """One transcript line for a routed ask (D-12)."""
-    delta = route_cost_delta(model, prev_model, ask)
+    delta = route_cost_delta(
+        model, prev_model, ask, context_tokens=context_tokens, warm=warm
+    )
     head = "Routed (btw)" if side else "Routed"
     line = (
         f"{head} \u2192 {model} ({effort}): "

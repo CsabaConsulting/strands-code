@@ -2705,3 +2705,128 @@ class TestPhase28BtwContextFilterAndSplitMedia:
         assert nested[0] == img_block
         assert nested[1] == {"text": "[document: spec/pdf, 4 bytes]"}
         assert nested[2] == {"text": "done"}
+
+
+def _setup_phase29_btw_routing(monkeypatch):
+    import strands_code_cli.loop.btw as btw_mod
+    import strands_code_cli.loop.core as loop_mod
+    import strands_code_cli.loop.routing_hook as hook_mod
+    import strands_code_cli.routing.core as routing_mod
+    import strands_code_cli.routing.strategy as routing_strategy_mod
+    from strands_code_cli.routing.strategy import (
+        RoutingCandidate,
+        RoutingEngine,
+        RoutingStrategy,
+    )
+    from strands_code_cli.routing.transports import EngineResult
+
+    monkeypatch.setattr(btw_mod, "create_harness", lambda **_kw: SimpleNamespace())
+    monkeypatch.setattr(btw_mod, "_configure_btw_agent", lambda *a, **k: None)
+    monkeypatch.setattr(
+        loop_mod,
+        "build_btw_agent",
+        lambda kw, hist, q: (SimpleNamespace(kw=dict(kw)), hist),
+    )
+    monkeypatch.setattr(
+        hook_mod,
+        "_resolve_side_routed_model",
+        lambda pick, _kw: SimpleNamespace(config=SimpleNamespace(model_id=pick.model)),
+    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+
+    seen_states: list[dict[str, Any]] = []
+    seen_signals: list[Any] = []
+    orig_decide = routing_mod.decide
+
+    def _spy_decide(strategy, *, current_model, side=False, ask, signals=None):
+        seen_signals.append(signals)
+        return orig_decide(
+            strategy, current_model=current_model, side=side, ask=ask, signals=signals
+        )
+
+    def _fake_openrouter(*, state, **_kw):
+        seen_states.append(dict(state))
+        return EngineResult(
+            answers={
+                "pick_model": {
+                    "type": "choice",
+                    "choice": "anthropic/claude-haiku-4-5",
+                    "probabilities": {
+                        "anthropic/claude-haiku-4-5": 0.9,
+                        "anthropic/claude-sonnet-4-6": 0.1,
+                    },
+                },
+                "pick_effort": {
+                    "type": "choice",
+                    "choice": "low",
+                    "probabilities": {"low": 1.0},
+                },
+            }
+        )
+
+    monkeypatch.setattr(routing_mod, "decide", _spy_decide)
+    monkeypatch.setattr(routing_mod, "decide_via_openrouter", _fake_openrouter)
+    strat = RoutingStrategy(
+        candidates=[
+            RoutingCandidate(id="anthropic/claude-haiku-4-5", levels=["low"]),
+            RoutingCandidate(id="anthropic/claude-sonnet-4-6", levels=["low", "high"]),
+        ],
+        directives="d",
+        engine=RoutingEngine(order=["openrouter"], decision_model="cheap/decider"),
+    )
+    monkeypatch.setattr(routing_strategy_mod, "load_strategy", lambda **kw: strat)
+    live = SimpleNamespace(
+        config=SimpleNamespace(model_id="anthropic/claude-sonnet-4-6")
+    )
+    agent = SimpleNamespace(
+        messages=[{"role": "user", "content": [{"text": "w" * 20_000}]}],
+        model=live,
+        _harness_kwargs={"model": live, "session": True},
+    )
+    return agent, seen_states, seen_signals
+
+
+class TestPhase29BtwReadOnlyEscalationSnapshot:
+    def test_btw_turn1_omits_escalation_metadata(self, monkeypatch):
+        import strands_code_cli.loop.core as loop_mod
+        from strands_code_cli.routing.strategy import RoutingState
+
+        agent, seen_states, seen_signals = _setup_phase29_btw_routing(monkeypatch)
+        loop_mod._btw_context_for(
+            agent,
+            routing=RoutingState(initial="on"),
+            routing_events=[],
+            turn_outcome=loop_mod._new_turn_outcome(),
+        ).build("quick check")
+        assert set(seen_states[0]) == {"ask", "directives", "side"}
+        assert seen_states[0]["side"] is True
+        assert seen_signals[0].warm_cache is False
+
+    def test_btw_forwards_escalation_snapshot_without_mutating_outcome(
+        self, monkeypatch
+    ):
+        import strands_code_cli.loop.core as loop_mod
+        from strands_code_cli.routing.strategy import RoutingState
+
+        agent, seen_states, seen_signals = _setup_phase29_btw_routing(monkeypatch)
+        outcome = {
+            "last_turn_monotonic": time.monotonic(),
+            "prev_model": "anthropic/claude-sonnet-4-6",
+            "prev_effort": "high",
+            "prev_turn_failed": True,
+            "consecutive_failures": 2,
+        }
+        snapshot_before = dict(outcome)
+        loop_mod._btw_context_for(
+            agent,
+            routing=RoutingState(initial="on"),
+            routing_events=[],
+            turn_outcome=outcome,
+        ).build("why did it fail?")
+        assert seen_signals[0].warm_cache is True
+        assert seen_states[0]["side"] is True
+        assert seen_states[0]["prev_model"] == "anthropic/claude-sonnet-4-6"
+        assert seen_states[0]["prev_effort"] == "high"
+        assert seen_states[0]["prev_turn_failed"] is True
+        assert seen_states[0]["consecutive_failures"] == 2
+        assert outcome == snapshot_before
